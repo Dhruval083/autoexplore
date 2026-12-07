@@ -1,0 +1,15 @@
+journey: Broken 7, a page that throws an error
+tags: [broken]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - click: Wealth
+    target: header > link=/wealthHome
+  - on screen: Wealth
+    route: /wealthHome
+  - click: Insurance
+    target: main > card[4]
+  - on screen: Insurance
+    route: /insuranceHome

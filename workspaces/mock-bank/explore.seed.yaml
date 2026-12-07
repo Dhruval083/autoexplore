@@ -1,0 +1,22 @@
+# Starting hints for the explorer on the sample bank. Used from Phase 4 on.
+# The runner reads one line of this file: "upload file".
+entry points: [Accounts, Pay & transfer, Wealth, Services]
+do not click:
+  - Log out
+  - route: /auth/logout
+  - external links
+  - links that open a new tab
+dropdowns:
+  pick one at random: [From, To, Payee, Pay from]
+  try every option: []
+limits:
+  steps per journey: 25
+  options to try: 10
+  rows per list: 1
+  total screens: 600
+when stuck: ask
+ask timeout: 5 minutes
+verify new journeys: yes
+otp: "123456"
+upload file: fixtures/sample-upload.pdf
+random seed: 20261206

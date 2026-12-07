@@ -1,0 +1,16 @@
+journey: Check, an element that is found only by its visible text
+about: English only. The card has no test id and the journey names it by its text.
+tags: [exit-check]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - click: Pay & transfer
+    target: testid=nav-pay
+  - on screen: Pay & transfer
+    route: /paymentTransfer
+  - click: To my accounts
+    target: text=To my accounts
+  - on screen: Transfer to my accounts
+    route: /transferToOwnAccount

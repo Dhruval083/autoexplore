@@ -1,0 +1,9 @@
+# Sample values for form fields on the sample bank. Used by the explorer from Phase 4 on.
+rules:
+  - field looks like: [amount, amt]
+    use: "25.00"
+    invalid: ["0", "-5", "abc", "999999999999"]
+  - field looks like: [mobile, phone]
+    use: "+6581234567"
+  - field looks like: [email]
+    use: test.user@example.com

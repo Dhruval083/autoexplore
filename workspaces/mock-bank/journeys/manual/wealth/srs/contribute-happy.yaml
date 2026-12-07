@@ -1,0 +1,40 @@
+journey: Contribute to the SRS account
+about: Contributes 1000 SGD to the SRS account. The Wealth area loads slowly and shows the bank's own loader.
+tags: [wealth, srs, positive]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - click: Wealth
+    target: header > link=/wealthHome
+  - on screen: Wealth
+    route: /wealthHome
+  - snapshot
+  - click: Contribute to SRS
+    target: testid=wealth-srs
+  - on screen: Contribute to SRS Account (information)
+    route: /contributeToSRS
+  - click: Next
+    target: testid=srs-info-next
+  - on screen: Contribute to SRS Account (form)
+    route: /contributeToSRS/precapture
+  - select: From
+    target: testid=srs-from
+    option: 1
+  - fill: Amount (SGD)
+    target: name=contributionAmount
+    with: 1000
+  - click: Next
+    target: testid=srs-next
+  - on screen: Review and confirm (SRS)
+    route: /investmentsReviewConfirm
+  - snapshot
+  - click: Confirm
+    target: testid=review-confirm
+  - on screen: Submitted (SRS)
+    route: /investmentsAcknowledgement
+  - snapshot: Submitted (SRS)
+    ignore:
+      - testid=transfer-reference
+      - testid=transfer-time

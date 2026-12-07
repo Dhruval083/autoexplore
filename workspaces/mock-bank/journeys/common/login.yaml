@@ -1,0 +1,15 @@
+flow: Log in
+steps:
+  - open: /auth/
+  - on screen: Login
+    route: /auth/
+  - fill: Username
+    target: form > textbox[1]
+    with: ${login.username}
+  - fill: Password
+    target: type=password
+    with: ${login.password}
+  - click: Log in
+    target: id=loginButton
+  - on screen: Accounts dashboard
+    route: /accountsDashboard

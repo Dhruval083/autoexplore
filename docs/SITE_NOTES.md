@@ -1,0 +1,155 @@
+# Site notes: what we know about the target app
+
+Sources: 23 photos of the app running on `http://localhost:3000` (taken 4 Dec 2026), and one
+read-only look at the public login page of the live site on 6 Dec 2026. Nobody signed in to the
+live site and nothing was submitted. These notes exist so future work does not need to re-read
+the photos, and so the mock bank can be modelled on the real thing.
+
+**The photos cover only a small part of the app.** The owner shared a few screens as examples.
+The real app has many more areas, screens and journeys (the target is 1,500 to 2,000
+journeys). Nothing in the tool may assume that the routes and flows listed here are complete.
+
+## 1. Facts from the live login page DOM
+
+| Fact | Evidence | What it means for the tool |
+|---|---|---|
+| React 18 or newer | `#root` carries a `__reactContainer$…` key | Click handlers can be read from `__reactProps$…` on DOM nodes |
+| React Router 7 | `window.__reactRouterVersion` is `7.18.2` | Client-side routing; route changes do not reload the page |
+| Material UI with Emotion | Classes like `MuiButton-root` next to `css-15v65ck`; `data-emotion` style tags | `Mui*` classes are safe for recognizing component kinds. `css-*` hashes change per build and must never appear in a target |
+| Material UI v5 or v6 | `MuiGrid2-*` classes | Build the mock bank on the same major line so class names match |
+| Own design-system layer | `data-uds-*` attributes, custom typography variants (`bodyMd`, `bodyLg`, `note`, `buttonLg`) | Components may differ from stock MUI. Adapters must be checked on the real app |
+| Module federation | `remoteEntry.js` for the host and for `web-login`, `web-ofm`, `web-overseas-transfer`; `window.__MF_REMOTE_LOADS__` | Areas load lazily. Expect slower first visits and a white page if a remote fails |
+| Username and password inputs have no `id`, no `name`, no test id, no `aria-label` | Only `type`, `maxlength` and a translated `placeholder` | The structural fallback tier is needed on the very first screen: `form > textbox[1]`, `type=password` |
+| One test id on the whole page, and it is empty | `data-testid=""` on a layout box | Treat empty test ids as missing and list them in the worklist |
+| The login button's `id` sits on an inner `span` | `<button aria-describedby="loginButton"><span id="loginButton">` | When a target hits a non-clickable node, use its nearest clickable ancestor |
+| Log in is disabled until both fields are filled | `disabled` attribute on the button | "Main button becomes enabled" is a usable, text-free signal that a form is valid |
+| No `<label>` elements | Field labels are plain typography | Human names come from nearby text; nothing links label to input |
+| Links open other sites in a new tab | `target="_blank"` to `forms.…` and `www.…` hosts | Never follow off-origin or new-tab links; list them as external |
+| Footer links have an empty `href` and a click handler | `href=""`, `target="_blank"` | Classify as external; do not click |
+| Hidden iframes for analytics and fraud tools | Three iframes, zero size or hidden | Ignore hidden and off-origin frames |
+| Extra scripts: device fingerprint and a "security guard" | `fp-clientlib`, `security-guard.js` | The owner confirmed on 7 Dec 2026 that they cause no trouble for an automated browser on localhost (D-33). `doctor` reports whether they load |
+| No language toggle on the login page | Not present in the DOM | The owner says the toggle is before login (D-29), so it sits somewhere this one page view did not show. First runs are English only; the exact place is confirmed when a second language is needed |
+
+## 2. Routes seen in the photos
+
+Routes are flat. A flow's steps do not share a prefix, which is why the explorer follows
+clicks and not URL structure.
+
+| Area | Route | Screen heading | Notes |
+|---|---|---|---|
+| Auth | `/auth/` | Login | Static password on localhost |
+| Auth | `/auth/logout` | You have been logged out | "Log in again" button. On the do-not-click list |
+| Accounts | `/accountsDashboard` | Good afternoon, | Filter chips, account cards with quick actions |
+| Pay & transfer | `/paymentTransfer` | Pay & transfer | Sub-tabs, cards, saved payees table |
+| Pay & transfer | `/payNow` | Transfer via PayNow | Four tabs with different fields |
+| Pay & transfer | `/reviewAndConfirm/paynow` | Review and confirm | OTP dialog opens on Confirm |
+| Pay & transfer | `/transferResult/paynow` | Successful | End screen |
+| Pay & transfer | `/transferToOwnAccount` | Transfer to my UOB accounts | Two selects, amount, date picker |
+| Pay & transfer | `/transferToOtherAccount` | Transfer to other account | Autocomplete for bank, purpose select |
+| Pay & transfer | `/transferOverseas` | Enter payee's details | Long form, breadcrumb three levels deep |
+| Wealth | `/wealthHome` | Wealth | Six cards |
+| Wealth | `/contributeToSRS` | Contribute to SRS Account | Information page, Go back and Next |
+| Wealth | `/contributeToSRS/precapture` | Contribute to SRS Account | Form |
+| Wealth | `/investmentsReviewConfirm` | Review and confirm | Same heading as the PayNow review, different route |
+| Wealth | `/investmentsAcknowledgement` | Submitted | End screen |
+| Services | `/servicesHome` | Services | About twenty cards under section headings |
+| Services | `/notificationManage` | Manage notifications | Accordion, radio groups, selects |
+| Services | `/servicesChangePassword` | Change password | Three password fields, Save disabled |
+| Profile | `/yourDetails` | Your details | Pencil icons to edit each block |
+
+Two example flows, end to end:
+
+```
+/accountsDashboard -> /paymentTransfer -> /payNow -> /reviewAndConfirm/paynow -> (OTP dialog) -> /transferResult/paynow
+/wealthHome -> /contributeToSRS -> /contributeToSRS/precapture -> /investmentsReviewConfirm -> /investmentsAcknowledgement
+```
+
+## 3. Components seen, and what each one asks of the tool
+
+| Component | Where | What the tool must handle |
+|---|---|---|
+| Top navigation: Accounts, Pay & transfer, Wealth, Services, profile icon, Log out | Every screen | Shell elements, excluded from fingerprints. Log out is never clicked |
+| Clickable cards with icon and label | Pay & transfer, Wealth, Services | Found through React `onClick`, not through links |
+| Section headings above card groups | Services | Used to name and group elements |
+| Tabs with icons | PayNow (Mobile, NRIC/FIN, UEN, VPA); Pay & transfer (Transfer, Pay bills) | Each tab that changes the fields is its own branch |
+| Filter chips | Accounts dashboard (All, Deposits, Cards, Loans, Investments) | In-page state; list contents are collapsed in the fingerprint |
+| Account cards with quick actions | Accounts dashboard (Transfer, Pay bills, Pay card bill) | Repeated items: explore the first of each shape |
+| Table with a three-dot menu per row | Saved payees | Menu opens in a popover; explore the first row only |
+| Expanders and inline links | "Show all saved", "Save new payee", "Update transfer limits", "refer here" | In-page or navigation actions; some may be external |
+| Select dropdown | From, To, Purpose, country, notification amount | Options chosen by position or internal value |
+| Autocomplete | "Enter or select bank/institution" | Type or open, pick by position |
+| Date field with calendar icon | "When: Immediate - 04 Dec 2026" | Date adapter; always use relative dates |
+| Amount field with helper text | Amount (SGD), "Daily transfer limit left" | Value rules; invalid amounts for negative journeys |
+| Password fields with show/hide icon | Change password | Icon buttons inside fields are not explored as actions |
+| Fields with format rules in helper text | SWIFT code "8 or 11 alphanumeric characters"; password "8-24 characters" | Value ladder uses the numbers; conditional rule "required if bank country is China" may need the stuck queue |
+| Radio groups repeated per section | Manage notifications | Names need the section to be unique: `SMS (Bill payments)` |
+| Accordion | Manage notifications | Expand before exploring the content |
+| Pencil icon buttons with no text | Your details | Names come from the nearest heading; all need test ids |
+| Warning banners | "Beware of scams", "Check your transaction details carefully" | Not interactive; ignored |
+| Breadcrumb | Most inner pages | Gives area and flow for naming files, even though routes are flat |
+| Main button disabled until the form is valid | Next, Save, Log in | The validity signal |
+| Go back / Confirm pair | Review screens | Go back leads to a known screen and is not a new journey |
+| OTP dialog: six boxes, Submit, close X | After Confirm | OTP adapter; any digits accepted on localhost |
+| Result screens | Successful, Submitted | Buttons lead back to known screens, which marks the end of a journey |
+| Footer links | Every screen | External; skipped |
+
+## 4. Things that change on every run
+
+These matter for visual checks and are never used to identify a screen:
+the greeting ("Good afternoon,"), reference numbers, timestamps under result cards,
+"Immediate - <today's date>", and balances if the mock updates them.
+
+Some photos show a repeating date-and-time watermark across the window. The owner confirmed
+on 7 Dec 2026 that the laptop's security software draws it, not the app (D-31). It is not part
+of the page, so it should not appear in screenshots taken by the browser. To be confirmed at
+Checkpoint A.
+
+## 4a. Facts the owner told us on 7 Dec 2026
+
+| Fact | What it means for the tool |
+|---|---|
+| The real app has about 300 to 400 screens (D-37) | Crawl limits are set above that; the photos cover only a small part |
+| Browser back, refresh and a typed address each log the session out, everywhere in the app after login (D-35, D-42) | After login the tool moves only by clicking. A white page is recorded and followed by a fresh login. No page can be opened by its address |
+| The bank's components are not stock Material UI (D-38) | Adapters will need correcting after `doctor` and `probe` are run on the bank machine |
+| One login can be reused across the journeys of a run (D-36) | The runner logs in once and returns home by clicking between journeys |
+| The language toggle is before login; first runs are English only (D-29) | No second-language run in the first version |
+| The bank machine has Node 24 LTS or newer (D-28) | The tool targets Node 24 |
+| The fingerprint and "security guard" scripts cause no trouble on localhost (D-33) | Nothing to work around |
+
+## 5. What the mock bank must reproduce
+
+- React 18+, React Router 7, Material UI v6 with Emotion, lazy-loaded areas with a delay.
+- A session that ends on a reload, on the back button and on a typed address, like the real
+  app is assumed to behave (D-35).
+- Its own wrapped versions of the dropdown, date picker and autocomplete, so the adapters are
+  not written only for stock Material UI (D-38).
+- The routes and flows in section 2, with flat routes and the same step order.
+- Every component in section 3.
+- About half the elements with a test id; some with an empty test id; a few duplicates.
+- Login fields with no id, name or test id, exactly like the live page.
+- A language toggle on the login page, before login (English and one other language), to
+  prove journeys are language-neutral.
+- Several cards that lead to fully white pages, to stand in for missing mock data.
+- Values that change every run: reference numbers, timestamps, greeting.
+- A soft delete (payee disappears until reload) and one file upload field.
+- Flows that are not in the photos, so the tool is tested on screens it was not designed
+  around: add, edit and delete payee; pay bills; a multi-step form with a checkbox to accept
+  terms.
+- Neutral branding ("Demo Bank"). No real bank's name, logo or artwork.
+- A written list of every screen and journey it contains, so explorer coverage can be measured.
+
+**Built on 7 Dec 2026.** How each point above was done, and how to run it, is in
+`apps/mock-bank/README.md`. The list of screens and journeys is
+`apps/mock-bank/GROUND_TRUTH.md`, generated from the app's own source.
+
+## 5a. What building the mock bank showed about the real app's stack
+
+These are facts about React Router 7, React 18 and Material UI 6 that showed up while
+building. The real app runs the same versions, so they are worth checking there with `doctor`.
+
+| Seen on the mock | Why it happens | What it means for the tool |
+|---|---|---|
+| After a click that leads to a lazily loaded page, the address changes at once but the old page stays on screen until the new page is ready. No loader shows unless the app adds one | React Router 7 runs a navigation as a React "transition". React keeps content that is already visible instead of replacing it with a loading placeholder | "The address changed and the page is quiet" does not mean the new page has arrived. Settle also waits for the content to change (ARCHITECTURE 6.5, B-04, R-19) |
+| A page that fails while it is being drawn takes the whole app off the screen, top menu included, and leaves an error in the console | The app has no error boundary around that page | A white page may have no menu to click. The only way on is a fresh login (already the rule, D-35) |
+| The stock Material UI Select puts the untranslated value of each option in `data-value` | Material UI does this by itself | Options of a stock Select can be picked without text. The bank's own dropdown may not do this: check with `probe` |
+| A button that becomes enabled changes colour over about a quarter of a second | Material UI animates the change | A screenshot taken at once can show the button half-grey. Built in Phase 2: every picture is taken with animations and transitions jumped to their end and the text cursor hidden |

@@ -1,0 +1,34 @@
+journey: Manage notifications, bill payments by email
+about: Opens the first section, switches it to email with a higher limit, and saves.
+tags: [services, notifications, positive]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - click: Services
+    target: header > link=/servicesHome
+  - on screen: Services
+    route: /servicesHome
+  - click: Manage notifications
+    target: main > card[6]
+    note: This card has no test id, so it is found by its position.
+  - on screen: Manage notifications
+    route: /notificationManage
+  - expect disabled: Save
+    target: testid=notify-save
+  - click: Bill payments
+    target: main > accordion[1]
+  - select: Send by (Bill payments)
+    target: main > radio[1]
+    option: value=EMAIL
+  - expect checked: Email (Bill payments)
+    target: main > radio[2]
+  - select: Alert me above (Bill payments)
+    target: main > select[1]
+    option: value=500
+  - click: Save
+    target: testid=notify-save
+  - expect visible: Saved message
+    target: testid=notify-saved
+  - snapshot

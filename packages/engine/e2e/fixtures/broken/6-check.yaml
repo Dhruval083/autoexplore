@@ -1,0 +1,16 @@
+journey: Broken 6, a check that does not hold
+tags: [broken]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - click: Pay & transfer
+    target: testid=nav-pay
+  - click: PayNow
+    target: testid=card-paynow
+  - on screen: Transfer via PayNow
+    route: /payNow
+  - expect enabled: Next
+    target: testid=paynow-next
+    timeout: 3 seconds

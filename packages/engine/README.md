@@ -1,0 +1,52 @@
+# Engine
+
+The tool itself, as one package with nine modules under `src/`. Code arrives phase by phase
+(see `docs/PLAN.md`).
+
+| Module | What it holds | State |
+|---|---|---|
+| `core` | Journey files (reading, checking, retargeting, writing), the command registry, targets and which of them a step gets, the scripts that run inside the page, Material UI adapters, settle, config and secrets | Built in Phase 2. The journey writer, the target ladder and the probe script in Phase 3 |
+| `runner` | Replays journeys, keeps the login session, classifies failures, keeps run state, `doctor`, `probe` | Built in Phase 2. `probe` in Phase 3 |
+| `report` | HTML run report, `results.json`, test-id worklist | Built in Phase 2. Coverage comes with the explorer |
+| `visual` | Screenshots behind a small provider interface | Local screenshots built in Phase 2. Applitools in Phase 9 |
+| `cli` | The `autoexplore` commands | `init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report` built in Phase 2. `record` and `probe` in Phase 3 |
+| `recorder` | Saves a journey from clicks made by hand: the listener inside the page, the step builder, the recording session, saving | Built in Phase 3 |
+| `explorer` | Crawls the app and writes journeys | Phase 4 |
+| `guide` | Expands a list of waypoints into a journey | Phase 7 |
+| `server` | Local API for the control center | Phase 8 |
+
+## Folders
+
+| Folder | What it holds |
+|---|---|
+| `bin/autoexplore.js` | What `npx autoexplore` starts. It loads the TypeScript source directly, so there is no build step |
+| `src/core/yaml/` | Reading a journey file with line numbers, the checks of `lint`, `retarget`, and `write.ts`, which every tool uses to write a journey file |
+| `src/core/commands/` | One file per journey command, the registry, and the generator of the help page |
+| `src/core/selectors/` | The target grammar, the resolver that tries a step's targets in order, and `ladder.ts`, which chooses the targets written on a step |
+| `src/core/inpage/` | The scripts injected into the page. `script.ts` finds elements, works out their kind and watches for quiet. `ladder.ts` offers the targets and the label of an element. `probe.ts` describes how the page is built. None returns page text to a report |
+| `src/core/adapters/` | How to click, type, choose, check, pick a date and upload on Material UI components |
+| `src/core/settle/` | Waiting until the page is ready, and blank page detection |
+| `src/core/config/` | The settings file, `${...}` values and secrets, workspace folders, `init` |
+| `src/recorder/` | `inpage.ts` hears what the person does and sends one message per action. `steps.ts` turns the messages into steps (plain logic, unit tested). `session.ts` connects the two. `save.ts` writes the file |
+| `src/runner/probe.ts`, `probe-report.ts` | `probe`: opening the popups, and the text report with its numbered lines |
+| `test/` | Unit tests (`npm test`). No browser needed |
+| `e2e/` | The exit checks that need a browser (`npm run e2e`) and their fixture journeys |
+| `e2e/drivers/` | Scripts that play a person for the recorder's checks: they click and type in the recorder's own browser window. Run one by hand with `AUTOEXPLORE_RECORD_DRIVER=<file> npx autoexplore record --name trial/x` |
+
+## Adding a journey command
+
+1. Add a file in `src/core/commands/` that exports a `CommandDef`: its name, the detail lines
+   it takes, whether it needs a target, its row for the help page, and what it does.
+2. Add it to the list in `src/core/commands/registry.ts`.
+3. Run `npx autoexplore commands --write` to put it into `docs/YAML_COMMANDS.md`.
+
+The parser, `lint`, the help page and "did you mean" all read the registry, so nothing else
+has to change.
+
+## Who may import whom
+
+`boundaries.config.js` holds the table. The lint rule in the root `eslint.config.js` is built
+from it, and `test/boundaries.test.ts` checks every import against it. The most important
+line: the runner never imports the explorer, so the runner works with the explorer deleted.
+
+To change a boundary, change the table, then `docs/ARCHITECTURE.md` section 2.

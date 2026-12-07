@@ -1,0 +1,18 @@
+journey: Check, a step that falls back to visible text
+about: English only. The first target is gone, and the only one left is the visible text.
+tags: [exit-check]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - click: Pay & transfer
+    target: testid=nav-pay
+  - on screen: Pay & transfer
+    route: /paymentTransfer
+  - click: To my accounts
+    target:
+      - testid=card-own-account-before-the-rename
+      - text=To my accounts
+  - on screen: Transfer to my accounts
+    route: /transferToOwnAccount

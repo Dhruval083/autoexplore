@@ -1,0 +1,1286 @@
+// The exit checks of Phases 2 and 3 (docs/PLAN.md), run against the sample bank in a real browser.
+// Checks A to N are Phase 2 (the runner). Checks O to V are Phase 3 (the recorder and probe).
+//
+// Run with: npm run e2e                 every check, about a quarter of an hour
+//           npm run e2e -- B D          only the checks with these letters
+//           npm run e2e -- --keep       keep the scratch folder, to look at its reports
+//
+// What it does:
+// - Builds and serves the sample bank itself, on its own port (3210, or AUTOEXPLORE_E2E_PORT),
+//   first in English and then in Chinese. A sample bank already running on port 3000 is left alone.
+// - Works in copies of workspaces/mock-bank in a scratch folder. The real workspace is never
+//   written to. The only change in a copy is the port in "base url".
+// - Drives the real `autoexplore` command, the same way a person does, and reads what it wrote.
+// - Uses the browser named in the workspace config (the installed Chrome). The run with a
+//   visible window uses xvfb-run on a Linux machine with no screen.
+// - Nobody clicks while it runs. For the recorder a script plays the person (e2e/drivers/):
+//   it clicks and types in the recorder's own browser window, and the recorder hears it the
+//   way it hears a person (DECISIONS B-27).
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium, type Browser } from 'playwright';
+import { parseJourneyText, type Step } from '../src/core/index.js';
+import type { JourneyResult, RunRecord, StepResult } from '../src/report/index.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.resolve(here, '..', '..', '..');
+const bin = path.join(repo, 'packages', 'engine', 'bin', 'autoexplore.js');
+const bankDir = path.join(repo, 'apps', 'mock-bank');
+const sampleWorkspace = path.join(repo, 'workspaces', 'mock-bank');
+const fixtures = path.join(here, 'fixtures');
+const drivers = path.join(here, 'drivers');
+
+const PORT = Number(process.env['AUTOEXPLORE_E2E_PORT'] ?? 3210);
+const BASE = `http://localhost:${PORT}`;
+const argv = process.argv.slice(2);
+const keep = argv.includes('--keep');
+const only = new Set(argv.filter((arg) => !arg.startsWith('--')).flatMap((arg) => arg.toUpperCase().split(',')));
+const scratch = mkdtempSync(path.join(tmpdir(), 'autoexplore-exit-checks-'));
+
+/** The login of the sample bank, which is public. It must never show up in a report. */
+const DEMO_PASSWORD = 'Demo@1234';
+
+// ---------------------------------------------------------------- small helpers
+
+class CheckFailed extends Error {}
+
+function expect(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new CheckFailed(message);
+}
+
+function expectEqual<T>(actual: T, expected: T, what: string): void {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a !== b) throw new CheckFailed(`${what}\n      expected: ${b}\n      found:    ${a}`);
+}
+
+function expectIncludes(text: string, part: string, what: string): void {
+  if (!text.includes(part)) throw new CheckFailed(`${what}\n      looked for: ${part}\n      in:\n${text.split('\n').map((line) => `        ${line}`).join('\n')}`);
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+function filesUnder(folder: string): string[] {
+  if (!existsSync(folder)) return [];
+  const found: string[] = [];
+  for (const name of readdirSync(folder).sort()) {
+    const full = path.join(folder, name);
+    if (statSync(full).isDirectory()) found.push(...filesUnder(full));
+    else found.push(full);
+  }
+  return found;
+}
+
+function checksum(file: string): string {
+  return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
+/** One checksum for a whole folder: file names and contents. */
+function folderChecksum(folder: string): string {
+  const hash = createHash('sha256');
+  for (const file of filesUnder(folder)) hash.update(path.relative(folder, file).split(path.sep).join('/')).update(readFileSync(file));
+  return hash.digest('hex');
+}
+
+// ---------------------------------------------------------------- the sample bank
+
+let bank: ChildProcess | undefined;
+let bankOutput = '';
+
+async function stopBank(): Promise<void> {
+  const child = bank;
+  bank = undefined;
+  if (!child || child.exitCode !== null) return;
+  const gone = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  child.kill();
+  await Promise.race([gone, sleep(5000)]);
+  if (child.exitCode === null) child.kill('SIGKILL');
+}
+
+/**
+ * Builds the sample bank in one language and serves that build. A build is used, not the
+ * development server, so this script can run while "npm run mock" is open in another terminal
+ * (Vite allows one development server per project) and so nothing is compiled mid-journey.
+ */
+async function startBank(language: 'en' | 'zh'): Promise<void> {
+  await stopBank();
+  // Vite's own start script, found through its package file so no shell and no npx is needed.
+  const vite = path.join(path.dirname(createRequire(path.join(bankDir, 'package.json')).resolve('vite/package.json')), 'bin', 'vite.js');
+  const built = path.join(scratch, `sample-bank-${language}`);
+  if (!existsSync(built)) {
+    const build = spawnSync(process.execPath, [vite, 'build', '--outDir', built, '--emptyOutDir', '--logLevel', 'error'], {
+      cwd: bankDir,
+      env: { ...process.env, VITE_DEFAULT_LANGUAGE: language },
+      encoding: 'utf8',
+    });
+    if (build.status !== 0) throw new Error(`The sample bank could not be built.\n${build.stdout}${build.stderr}`);
+  }
+  bankOutput = '';
+  const child = spawn(process.execPath, [vite, 'preview', '--outDir', built, '--port', String(PORT), '--strictPort'], {
+    cwd: bankDir,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  bank = child;
+  child.stdout?.on('data', (chunk: Buffer) => (bankOutput += chunk.toString()));
+  child.stderr?.on('data', (chunk: Buffer) => (bankOutput += chunk.toString()));
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    if (child.exitCode !== null) throw new Error(`The sample bank did not start on port ${PORT}. Is the port in use? Set AUTOEXPLORE_E2E_PORT to another one.\n${bankOutput}`);
+    try {
+      const reply = await fetch(`${BASE}/`, { signal: AbortSignal.timeout(2000) });
+      if (reply.ok) break;
+    } catch {
+      // Not up yet.
+    }
+    if (Date.now() > deadline) throw new Error(`The sample bank did not answer on ${BASE} within a minute.\n${bankOutput}`);
+    await sleep(250);
+  }
+}
+
+let helper: Browser | undefined;
+
+/** A browser for the script's own use: reading one page and comparing pictures. */
+async function helperBrowser(): Promise<Browser> {
+  helper ??= await chromium.launch({ channel: 'chrome', headless: true }).catch(() => chromium.launch({ headless: true }));
+  return helper;
+}
+
+/** The words on the Log in button, to see which language the sample bank shows. Also warms the server up. */
+async function loginButtonWords(): Promise<string> {
+  const browser = await helperBrowser();
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(`${BASE}/auth/`, { waitUntil: 'load' });
+    return (await page.locator('#loginButton').innerText({ timeout: 30_000 })).trim();
+  } finally {
+    await context.close();
+  }
+}
+
+// ---------------------------------------------------------------- workspaces and the command
+
+let workspaceCount = 0;
+
+/** A fresh copy of the sample workspace, pointed at the sample bank this script started. */
+function newWorkspace(name: string): string {
+  workspaceCount += 1;
+  const folder = path.join(scratch, `${String(workspaceCount).padStart(2, '0')}-${name}`);
+  cpSync(sampleWorkspace, folder, {
+    recursive: true,
+    filter: (source) => !['reports', '.autoexplore'].includes(path.basename(source)),
+  });
+  const configFile = path.join(folder, 'autoexplore.config.yaml');
+  const config = readFileSync(configFile, 'utf8');
+  const changed = config.replace(/^(\s*base url:\s*)\S+/m, `$1${BASE}`);
+  if (changed === config) throw new Error('Could not set "base url" in the copy of the workspace.');
+  writeFileSync(configFile, changed, 'utf8');
+  return folder;
+}
+
+function addFixture(workspace: string, from: string, to: string): string {
+  const target = path.join(workspace, to);
+  mkdirSync(path.dirname(target), { recursive: true });
+  cpSync(path.join(fixtures, from), target, { recursive: true });
+  return target;
+}
+
+interface CliResult {
+  code: number;
+  out: string;
+}
+
+interface CliOptions {
+  env?: Record<string, string>;
+  /** Give the command a screen. On Linux with no display this wraps it in xvfb-run. */
+  screen?: boolean;
+  /** Called with everything printed so far, each time more arrives. */
+  watch?: (out: string, child: ChildProcess) => void;
+  /** Give the command a keyboard to read from: `child.stdin` can then be written to. */
+  keyboard?: boolean;
+}
+
+const needsVirtualScreen = process.platform === 'linux' && !process.env['DISPLAY'];
+const hasXvfb = needsVirtualScreen && spawnSync('xvfb-run', ['--help'], { stdio: 'ignore' }).error === undefined;
+
+function cli(workspace: string, args: string[], options: CliOptions = {}): Promise<CliResult> {
+  return new Promise((resolve, reject) => {
+    const wrap = options.screen && needsVirtualScreen;
+    const child = spawn(wrap ? 'xvfb-run' : process.execPath, [...(wrap ? ['-a', process.execPath] : []), bin, ...args], {
+      cwd: workspace,
+      env: { ...process.env, AUTOEXPLORE_NO_OPEN: '1', ...options.env },
+      stdio: [options.keyboard ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    const more = (chunk: Buffer): void => {
+      out += chunk.toString();
+      options.watch?.(out, child);
+    };
+    child.stdout?.on('data', more);
+    child.stderr?.on('data', more);
+    child.on('error', reject);
+    child.on('close', (code, signal) => resolve({ code: code ?? (signal === 'SIGKILL' ? 137 : 1), out }));
+  });
+}
+
+/** The saved record of the run a command just reported. */
+function recordOf(workspace: string, out: string): RunRecord {
+  const id = /Run (\S+) (?:finished|is paused|was stopped)/.exec(out)?.[1];
+  expect(id, `The command did not say which run it was:\n${out}`);
+  return JSON.parse(readFileSync(path.join(workspace, 'reports', id, 'results.json'), 'utf8')) as RunRecord;
+}
+
+/** The newest run record in the tool's own state folder, for a run that was killed. */
+function stateOf(workspace: string): RunRecord {
+  const runs = path.join(workspace, '.autoexplore', 'runs');
+  const newest = readdirSync(runs).sort().at(-1);
+  expect(newest, 'No run was saved.');
+  return JSON.parse(readFileSync(path.join(runs, newest, 'run.json'), 'utf8')) as RunRecord;
+}
+
+function resultsOf(run: RunRecord): JourneyResult[] {
+  return run.plan.map((entry) => run.results[entry.id]).filter((result): result is JourneyResult => result !== undefined);
+}
+
+/** What a run did, without times: each journey, its result, and each of its own steps. */
+function outline(run: RunRecord): string[] {
+  return resultsOf(run).map((result) => {
+    const steps = result.steps.filter((step) => step.flow === undefined).map((step) => `${step.label}=${step.status}`);
+    return `${result.id}: ${result.status} | ${steps.join(' | ')}`;
+  });
+}
+
+function stepOf(result: JourneyResult | undefined, label: string): StepResult {
+  const step = result?.steps.find((entry) => entry.label === label);
+  expect(step, `The step "${label}" is not in the result of ${result?.id ?? 'the journey'}.`);
+  return step;
+}
+
+function expectAllPassed(run: RunRecord, journeys: number, what: string): void {
+  const results = resultsOf(run);
+  expectEqual(results.map((result) => `${result.id}: ${result.status}`), run.plan.map((entry) => `${entry.id}: passed`), `${what}: every journey must pass`);
+  expectEqual(results.length, journeys, `${what}: number of journeys`);
+}
+
+function expectNoSecret(workspace: string, run: RunRecord): void {
+  const folder = path.join(workspace, 'reports', run.id);
+  for (const file of [path.join(folder, 'index.html'), path.join(folder, 'results.json'), path.join(workspace, '.autoexplore', 'runs', run.id, 'run.json')]) {
+    expect(existsSync(file), `${file} was not written.`);
+    expect(!readFileSync(file, 'utf8').includes(DEMO_PASSWORD), `${path.relative(workspace, file)} contains the login password.`);
+  }
+}
+
+interface PictureComparison {
+  pictures: number;
+  identical: number;
+  /** Pictures that differ only by rounding: no channel of any pixel is off by more than 2 of 255. */
+  close: Array<{ picture: string; pixels: number; worst: number }>;
+  different: Array<{ picture: string; why: string }>;
+}
+
+interface PixelDifference {
+  /** Set when the two pictures do not have the same size. */
+  size: string;
+  /** How many pixels differ at all. */
+  pixels: number;
+  /** The largest difference in one colour channel of one pixel, out of 255. */
+  worst: number;
+}
+
+/** Runs inside the page: decodes two pictures and compares them pixel by pixel. */
+async function pixelDifference(urls: string[]): Promise<PixelDifference> {
+  const read = async (url: string): Promise<ImageData> => {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = new OffscreenCanvas(image.naturalWidth, image.naturalHeight);
+    const pen = canvas.getContext('2d');
+    if (!pen) throw new Error('no canvas');
+    pen.drawImage(image, 0, 0);
+    return pen.getImageData(0, 0, canvas.width, canvas.height);
+  };
+  const [x, y] = await Promise.all([read(urls[0] ?? ''), read(urls[1] ?? '')]);
+  if (x.width !== y.width || x.height !== y.height) return { size: `${x.width}x${x.height} and ${y.width}x${y.height}`, pixels: 0, worst: 0 };
+  let pixels = 0;
+  let worst = 0;
+  for (let at = 0; at < x.data.length; at += 4) {
+    const off = Math.max(
+      Math.abs((x.data[at] ?? 0) - (y.data[at] ?? 0)),
+      Math.abs((x.data[at + 1] ?? 0) - (y.data[at + 1] ?? 0)),
+      Math.abs((x.data[at + 2] ?? 0) - (y.data[at + 2] ?? 0)),
+    );
+    if (off > 0) pixels += 1;
+    if (off > worst) worst = off;
+  }
+  return { size: '', pixels, worst };
+}
+
+async function comparePictures(folderA: string, folderB: string): Promise<PictureComparison> {
+  const names = (folder: string): string[] => filesUnder(folder).map((file) => path.relative(folder, file).split(path.sep).join('/'));
+  const result: PictureComparison = { pictures: 0, identical: 0, close: [], different: [] };
+  const all = Array.from(new Set([...names(folderA), ...names(folderB)])).sort();
+  const context = await (await helperBrowser()).newContext();
+  const page = await context.newPage();
+  try {
+    for (const name of all) {
+      result.pictures += 1;
+      const a = path.join(folderA, name);
+      const b = path.join(folderB, name);
+      if (!existsSync(a) || !existsSync(b)) {
+        result.different.push({ picture: name, why: 'only one of the two runs saved it' });
+        continue;
+      }
+      if (checksum(a) === checksum(b)) {
+        result.identical += 1;
+        continue;
+      }
+      const urls = [a, b].map((file) => `data:image/png;base64,${readFileSync(file).toString('base64')}`);
+      // Sent to the page as text. The first line stands in for a helper that the TypeScript
+      // loader adds around named functions, and which does not exist inside the page.
+      const script = `(() => { const __name = (fn) => fn; return (${pixelDifference.toString()})(${JSON.stringify(urls)}); })()`;
+      const diff = (await page.evaluate(script)) as PixelDifference;
+      if (diff.size) result.different.push({ picture: name, why: `the sizes differ: ${diff.size}` });
+      else if (diff.worst <= 2 && diff.pixels <= 200) result.close.push({ picture: name, pixels: diff.pixels, worst: diff.worst });
+      else result.different.push({ picture: name, why: `${diff.pixels} pixels differ, by up to ${diff.worst} of 255` });
+    }
+  } finally {
+    await context.close();
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------- recordings
+
+const noScreen = needsVirtualScreen && !hasXvfb;
+const NO_SCREEN = 'SKIPPED: this machine has no screen and no xvfb-run, so a visible window cannot be opened.';
+
+/** Runs `autoexplore record` with a script in the place of the person. */
+function record(workspace: string, driver: string, args: string[]): Promise<CliResult> {
+  return cli(workspace, ['record', ...args], { screen: true, env: { AUTOEXPLORE_RECORD_DRIVER: path.join(drivers, `${driver}.ts`) } });
+}
+
+function journeyText(workspace: string, relative: string): string {
+  const file = path.join(workspace, 'journeys', `${relative}.yaml`);
+  expect(existsSync(file), `journeys/${relative}.yaml was not saved.`);
+  return readFileSync(file, 'utf8');
+}
+
+function stepsIn(text: string, what: string): Step[] {
+  const parsed = parseJourneyText(text, `${what}.yaml`);
+  const errors = parsed.problems.filter((problem) => problem.severity === 'error').map((problem) => `line ${problem.line}: ${problem.message}`);
+  expectEqual(errors, [], `${what}: the saved file must read back without mistakes`);
+  expect(parsed.journey, `${what}: the saved file could not be read.`);
+  return parsed.journey.steps;
+}
+
+/** One step as a short line: `fill Amount (SGD) @ testid=paynow-amount [with=25.00]`. */
+function stepLine(step: Step): string {
+  const details = Object.entries(step.details).map(([key, value]) => `${key}=${value}`);
+  return `${step.command}${step.name ? ` ${step.name}` : ''}${step.targets.length > 0 ? ` @ ${step.targets.map((entry) => entry.target.raw).join(' | ')}` : ''}${details.length > 0 ? ` [${details.join(', ')}]` : ''}`;
+}
+
+/** What every recording must hold to, whatever was recorded (docs/PLAN.md, the exit of Phase 3). */
+function expectSoundRecording(text: string, kind: 'journey' | 'flow', what: string): Step[] {
+  const steps = stepsIn(text, what);
+  const NEEDS_NONE = ['on screen', 'snapshot', 'press', 'open'];
+  for (const step of steps) {
+    const targets = step.targets.map((entry) => entry.target.raw);
+    if (!NEEDS_NONE.includes(step.command)) expect(targets.length > 0, `${what}: the step "${stepLine(step)}" has no target.`);
+    // Text is a last resort: never the first target, and never anywhere but the end of the list.
+    expect(!targets[0]?.startsWith('text='), `${what}: "${stepLine(step)}" is found by its visible text first.`);
+    expect(targets.slice(0, -1).every((target) => !target.startsWith('text=')), `${what}: "${stepLine(step)}" has a text target that is not the last one.`);
+    expectEqual(new Set(targets).size, targets.length, `${what}: "${stepLine(step)}" must not carry the same target twice`);
+  }
+  const last = steps.at(-1);
+  expectEqual(last?.command, kind === 'journey' ? 'snapshot' : 'on screen', `${what}: the last step of a recorded ${kind}`);
+  expect(!text.includes(DEMO_PASSWORD), `${what}: the saved file contains the login password.`);
+  return steps;
+}
+
+const count = (steps: Step[], command: string): number => steps.filter((step) => step.command === command).length;
+
+/** Workspaces that hold recordings made in English, for the replay in the second language. */
+const recorded: Array<{ workspace: string; folder: string; journeys: number }> = [];
+
+// ---------------------------------------------------------------- the probe report
+
+/** Every word and value of the sample bank that must never show up in a probe report. */
+function sampleBankContent(): { testIds: string[]; texts: string[]; data: string[] } {
+  const source = filesUnder(path.join(bankDir, 'src')).filter((file) => /\.tsx?$/.test(file));
+  const testIds = new Set<string>();
+  for (const file of source) {
+    for (const match of readFileSync(file, 'utf8').matchAll(/(?:data-testid|[tT]estId)=["'`{]*([a-z][\w]*(?:-[\w]+)+)/g)) testIds.add(match[1] as string);
+  }
+  const strings = readFileSync(path.join(bankDir, 'src', 'i18n', 'strings.ts'), 'utf8');
+  const texts = new Set<string>();
+  for (const match of strings.matchAll(/\[\s*'((?:[^'\\]|\\.)*)'\s*,\s*'((?:[^'\\]|\\.)*)'\s*\]/g)) {
+    const english = (match[1] as string).replace(/\\'/g, "'").replace(/\{\w+\}/g, '').trim();
+    // Single common words such as "Date" are also words of the report itself. Sentences are not.
+    if (english.split(/\s+/).length >= 2 && english.length >= 8) texts.add(english);
+  }
+  const data = new Set<string>();
+  for (const match of readFileSync(path.join(bankDir, 'src', 'data', 'mockData.ts'), 'utf8').matchAll(/'((?:[^'\\]|\\.){6,})'/g)) {
+    const value = match[1] as string;
+    // Keys of the text table, such as country.sg, are not shown on the page.
+    if (!/^[a-z]+(\.[a-zA-Z]+)+$/.test(value)) data.add(value);
+  }
+  return { testIds: Array.from(testIds), texts: Array.from(texts), data: Array.from(data) };
+}
+
+// ---------------------------------------------------------------- the checks
+
+interface Check {
+  id: string;
+  title: string;
+  language: 'en' | 'zh';
+  run: () => Promise<string[]>;
+}
+
+/** The outline of the plain English run of all five journeys, which later checks compare with. */
+let englishOutline: string[] | undefined;
+const SHIPPED = ['pay-and-transfer/own-account/tomorrow-happy', 'pay-and-transfer/paynow/mobile-happy', 'services/change-password/neg-confirm-mismatch', 'services/notifications/bills-by-email-happy', 'wealth/srs/contribute-happy'];
+
+const checks: Check[] = [
+  {
+    id: 'A',
+    title: 'lint finds nothing wrong in the sample workspace, and every step that touches an element has a target',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('lint');
+      const { code, out } = await cli(workspace, ['lint']);
+      expectEqual(code, 0, `lint must answer 0:\n${out}`);
+      expectIncludes(out, '7 files checked: 0 errors, 0 warnings.', 'lint must find nothing');
+      return ['7 files, 0 errors, 0 warnings'];
+    },
+  },
+  {
+    id: 'B',
+    title: 'five journeys pass with one login, and nothing moves by address, back or reload after login',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('english');
+      const { code, out } = await cli(workspace, ['run', '--all', '--headless']);
+      expectEqual(code, 0, `the run must answer 0:\n${out}`);
+      const run = recordOf(workspace, out);
+      expectAllPassed(run, 5, 'English run');
+      expectEqual(run.plan.map((entry) => entry.id), SHIPPED, 'the journeys of the run');
+      expectEqual(run.logins, 1, 'number of logins in a run of five journeys');
+      expectEqual(resultsOf(run).map((result) => result.login), ['fresh', 'reused', 'reused', 'reused', 'reused'], 'how each journey got its login');
+      expectIncludes(out, '5 journeys: 5 passed. Logged in 1 time.', 'the summary line');
+
+      const steps = resultsOf(run).flatMap((result) => result.steps);
+      expect(steps.every((step) => step.status === 'passed'), 'every step must pass');
+      const moves = steps.filter((step) => ['open', 'go back', 'reload'].includes(step.command));
+      expectEqual(moves.map((step) => `${step.command} in ${step.flow ?? 'a journey'}`), ['open in common/login'], 'the only typed address is the first step of the login flow');
+      const home = steps.filter((step) => step.flow === 'common/go-home' && step.command === 'click');
+      expectEqual(home.length, 4, 'the way home between journeys is a click, once per later journey');
+
+      const pictures = filesUnder(path.join(workspace, 'reports', run.id, 'pictures'));
+      expect(pictures.length >= 13, `the run must save its snapshots, found ${pictures.length}`);
+      expect(existsSync(path.join(workspace, 'reports', 'testid-worklist.md')), 'the test-id worklist must be written');
+      expectNoSecret(workspace, run);
+      englishOutline = outline(run);
+      return [`5 passed, 1 login, ${steps.length} steps, ${pictures.length} pictures`];
+    },
+  },
+  {
+    id: 'D',
+    title: 'journeys broken on purpose give the right failure reason, and the next journey logs in again',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('broken');
+      addFixture(workspace, 'broken', 'journeys/manual/broken');
+      const { code, out } = await cli(workspace, ['run', 'journeys/manual/broken', '--headless']);
+      expectEqual(code, 1, `a run with failures must answer 1:\n${out}`);
+      const run = recordOf(workspace, out);
+      const wanted: Array<[string, string]> = [
+        ['broken/1-not-found', 'Element not found'],
+        ['broken/2-wrong-screen', 'Wrong screen'],
+        ['broken/3-disabled', 'Element disabled'],
+        ['broken/4-validation', 'Unexpected validation error'],
+        ['broken/5-blank', 'Blank page'],
+        ['broken/6-check', 'Check failed'],
+        ['broken/7-app-error', 'Blank page'],
+      ];
+      expectEqual(resultsOf(run).map((result) => [result.id, result.failure?.reason ?? result.status]), wanted, 'the reason of each failure');
+      expectEqual(resultsOf(run).map((result) => result.login), wanted.map(() => 'fresh'), 'every journey after a failed one must log in again');
+      expectEqual(run.logins, 7, 'number of logins');
+      for (const result of resultsOf(run)) {
+        const failure = result.failure;
+        expect(failure, `${result.id} has no failure`);
+        expect(failure.screenshot && existsSync(path.join(workspace, 'reports', run.id, failure.screenshot)), `${result.id}: the failure screenshot was not saved`);
+        expect(failure.trace && existsSync(path.join(workspace, 'reports', run.id, failure.trace)), `${result.id}: the trace was not saved`);
+        expect(failure.step.line > 0 && failure.step.file.endsWith('.yaml'), `${result.id}: the failing step has no file and line`);
+      }
+      expectIncludes(out, 'Step "click: PayNow" (journeys/manual/broken/1-not-found.yaml, line 12)', 'the failing step is named with its file and line');
+      const detail = (id: string): string => [run.results[id]?.failure?.message ?? '', ...(run.results[id]?.failure?.detail ?? [])].join('\n');
+      expectIncludes(detail('broken/1-not-found'), 'card-paynow', 'a missing test id is answered with the closest ones on the page');
+      expectIncludes(detail('broken/4-validation'), 'name=mobileNumber', 'the field the app marked as invalid is named');
+      expectIncludes(detail('broken/7-app-error'), 'The app reported:', 'an error the app threw is quoted under the blank page');
+      expectNoSecret(workspace, run);
+      return wanted.map(([id, reason]) => `${id.replace('broken/', '')}: ${reason}`);
+    },
+  },
+  {
+    id: 'E',
+    title: 'a step whose first target is gone passes as "healed", and the report gives the file and line',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('healed');
+      addFixture(workspace, 'checks/healed.yaml', 'journeys/manual/checks/healed.yaml');
+      const { code, out } = await cli(workspace, ['run', 'journeys/manual/checks/healed.yaml', '--headless']);
+      expectEqual(code, 0, `the run must answer 0:\n${out}`);
+      const run = recordOf(workspace, out);
+      expectAllPassed(run, 1, 'healed journey');
+      const step = stepOf(run.results['checks/healed'], 'click: PayNow');
+      expectEqual(step.healed, { firstTarget: 'testid=card-paynow-before-the-rename', workedTarget: 'testid=card-paynow', byText: false }, 'what the step says about being healed');
+      expectEqual(step.line, 13, 'the line of the healed step');
+      expectIncludes(out, 'Healed: "click: PayNow" (journeys/manual/checks/healed.yaml, line 13) passed on testid=card-paynow', 'the terminal names the healed step');
+      expectIncludes(out, '1 healed step', 'the summary counts it');
+      const page = readFileSync(path.join(workspace, 'reports', run.id, 'index.html'), 'utf8');
+      expectIncludes(page, 'journeys/manual/checks/healed.yaml, line 13', 'the report gives the file and line');
+      expectIncludes(page, 'testid=card-paynow-before-the-rename', 'the report names the target that no longer matches');
+      return ['healed on testid=card-paynow, reported with journeys/manual/checks/healed.yaml, line 13'];
+    },
+  },
+  {
+    id: 'F',
+    title: 'an element found only by its visible text is reported, warned about by lint, and listed first in the worklist',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('text');
+      addFixture(workspace, 'checks/found-by-text.yaml', 'journeys/manual/checks/found-by-text.yaml');
+      addFixture(workspace, 'checks/healed-by-text.yaml', 'journeys/manual/checks/healed-by-text.yaml');
+      const lint = await cli(workspace, ['lint', 'journeys/manual/checks']);
+      expectEqual(lint.code, 0, `warnings alone must not fail lint:\n${lint.out}`);
+      expectIncludes(lint.out, 'journeys/manual/checks/found-by-text.yaml, line 14: warning: "text=To my accounts" works only in the language it was recorded in.', 'lint warns about the text target');
+      expectIncludes(lint.out, '2 files checked: 0 errors, 2 warnings.', 'lint counts both warnings');
+
+      const { code, out } = await cli(workspace, ['run', 'journeys/manual/checks', '--headless']);
+      expectEqual(code, 0, `the run must answer 0:\n${out}`);
+      const run = recordOf(workspace, out);
+      expectAllPassed(run, 2, 'text journeys');
+      const found = stepOf(run.results['checks/found-by-text'], 'click: To my accounts');
+      expect(found.foundByText === true && found.tier === 6 && found.healed === undefined, 'the step with only a text target must be marked "found by text"');
+      const healed = stepOf(run.results['checks/healed-by-text'], 'click: To my accounts');
+      expectEqual(healed.healed, { firstTarget: 'testid=card-own-account-before-the-rename', workedTarget: 'text=To my accounts', byText: true }, 'the step that fell back to text');
+      expectIncludes(out, 'Found by text: "click: To my accounts" (journeys/manual/checks/found-by-text.yaml, line 13)', 'the terminal names the step found by text');
+      expectIncludes(out, 'Healed by text: "click: To my accounts" (journeys/manual/checks/healed-by-text.yaml, line 13)', 'the terminal names the step healed by text');
+
+      const worklist = readFileSync(path.join(workspace, 'reports', 'testid-worklist.md'), 'utf8');
+      const sections = worklist.split('\n').filter((line) => line.startsWith('## '));
+      expectEqual(sections[0], '## Found only by visible text (1)', 'the first section of the worklist');
+      expectIncludes(worklist, '`text=To my accounts`', 'the worklist lists the element');
+      expect(worklist.indexOf('`text=To my accounts`') < worklist.indexOf('## Found by position on the screen'), 'the element found by text comes before those found by position');
+      const page = readFileSync(path.join(workspace, 'reports', run.id, 'index.html'), 'utf8');
+      expectIncludes(page.toLowerCase(), 'by text', 'the report mentions it');
+      return ['found by text and healed by text both reported; lint warns; the worklist starts with "Found only by visible text (1)"'];
+    },
+  },
+  {
+    id: 'G',
+    title: 'lint reports a step that touches an element but has no target, and such a file is not run',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('no-target');
+      addFixture(workspace, 'checks/no-target.yaml', 'journeys/manual/checks/no-target.yaml');
+      const lint = await cli(workspace, ['lint']);
+      expectEqual(lint.code, 1, `lint must answer 1:\n${lint.out}`);
+      expectIncludes(lint.out, 'journeys/manual/checks/no-target.yaml, line 9: step "click: Pay & transfer" has no target.', 'lint names the step, its file and its line');
+      expectIncludes(lint.out, 'Add a "target:" line under it', 'lint says how to fix it');
+      const { code, out } = await cli(workspace, ['run', 'journeys/manual/checks/no-target.yaml', '--headless']);
+      expectEqual(code, 1, `the run must answer 1:\n${out}`);
+      const run = recordOf(workspace, out);
+      expectEqual(run.results['checks/no-target']?.failure?.reason, 'Journey file error', 'the reason when a file with mistakes is run');
+      expectEqual(run.logins, 0, 'no login is spent on a file that cannot run');
+      return ['lint: line 9, step "click: Pay & transfer" has no target; run: Journey file error'];
+    },
+  },
+  {
+    id: 'H',
+    title: 'retarget changes one target everywhere, leaves manual/ alone unless asked, and writes nothing with --dry-run',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('retarget');
+      const a = addFixture(workspace, 'renamed/a.yaml', 'journeys/generated/renamed/a.yaml');
+      const b = addFixture(workspace, 'renamed/b.yaml', 'journeys/generated/renamed/b.yaml');
+      const c = addFixture(workspace, 'renamed/c.yaml', 'journeys/manual/renamed/c.yaml');
+      const before = [a, b, c].map((file) => readFileSync(file, 'utf8'));
+      const journeysBefore = folderChecksum(path.join(workspace, 'journeys'));
+      const args = ['retarget', '--from', 'testid=card-paynow-old', '--to', 'testid=card-paynow'];
+
+      const dry = await cli(workspace, [...args, '--dry-run']);
+      expectEqual(dry.code, 0, `retarget --dry-run must answer 0:\n${dry.out}`);
+      expectEqual(folderChecksum(path.join(workspace, 'journeys')), journeysBefore, '--dry-run must not change any file');
+      expectIncludes(dry.out, 'Would change: journeys/generated/renamed/a.yaml, line 15', '--dry-run lists the lines');
+      expectIncludes(dry.out, 'Left alone (journeys/manual belongs to people): journeys/manual/renamed/c.yaml, line 15', '--dry-run names the manual file it would leave alone');
+      expectIncludes(dry.out, 'Would change 2 steps in 2 files. Nothing was written (--dry-run).', 'the --dry-run summary');
+
+      const real = await cli(workspace, args);
+      expectEqual(real.code, 0, `retarget must answer 0:\n${real.out}`);
+      const renamed = (text: string): string => text.replace('target: testid=card-paynow-old', 'target: testid=card-paynow');
+      expectEqual(readFileSync(a, 'utf8'), renamed(before[0] ?? ''), 'a.yaml: only the target changed, comments and spacing kept');
+      expectEqual(readFileSync(b, 'utf8'), renamed(before[1] ?? ''), 'b.yaml: only the target changed');
+      expectEqual(readFileSync(c, 'utf8'), before[2], 'the file in journeys/manual must be left alone');
+
+      const manual = await cli(workspace, [...args, '--include-manual']);
+      expectEqual(manual.code, 0, `retarget --include-manual must answer 0:\n${manual.out}`);
+      expectEqual(readFileSync(c, 'utf8'), renamed(before[2] ?? ''), 'c.yaml is changed with --include-manual');
+      expectIncludes(manual.out, 'Changed 1 step in 1 file.', 'the second pass changes only what is left');
+
+      const { code, out } = await cli(workspace, ['run', 'journeys/generated/renamed', 'journeys/manual/renamed', '--headless']);
+      expectEqual(code, 0, `the retargeted journeys must pass:\n${out}`);
+      expectAllPassed(recordOf(workspace, out), 3, 'retargeted journeys');
+      return ['dry run wrote nothing; 2 generated files changed; manual file changed only with --include-manual; all 3 then pass'];
+    },
+  },
+  {
+    id: 'I',
+    title: 'a journey run alone logs in first, and --fresh-login logs in every time, with the same results',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('logins');
+      const alone = await cli(workspace, ['run', 'journeys/manual/pay-and-transfer/paynow/mobile-happy.yaml', '--headless']);
+      expectEqual(alone.code, 0, `the single journey must pass:\n${alone.out}`);
+      const single = recordOf(workspace, alone.out);
+      expectAllPassed(single, 1, 'a journey run alone');
+      expectEqual([single.logins, resultsOf(single)[0]?.login], [1, 'fresh'], 'a journey run alone logs in first');
+
+      const fresh = await cli(workspace, ['run', '--all', '--fresh-login', '--headless']);
+      expectEqual(fresh.code, 0, `the run with --fresh-login must pass:\n${fresh.out}`);
+      const run = recordOf(workspace, fresh.out);
+      expectAllPassed(run, 5, '--fresh-login run');
+      expectEqual(run.logins, 5, 'number of logins with --fresh-login');
+      expectEqual(resultsOf(run).map((result) => result.login), ['fresh', 'fresh', 'fresh', 'fresh', 'fresh'], 'how each journey got its login');
+      const notes = ['alone: 1 login; --fresh-login: 5 logins for 5 journeys'];
+      if (englishOutline) {
+        expectEqual(outline(run), englishOutline, 'the results with --fresh-login must equal those with one shared login');
+        expectEqual(outline(single), englishOutline.filter((line) => line.startsWith('pay-and-transfer/paynow/mobile-happy:')), 'the result of the journey run alone must equal its result in the full run');
+        notes.push('results equal to the run with one shared login, step by step');
+      }
+      return notes;
+    },
+  },
+  {
+    id: 'J',
+    title: 'doctor reports correctly that reload, back and a typed address log the sample bank out',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('doctor');
+      const good = await cli(workspace, ['doctor', '--headless']);
+      expectEqual(good.code, 0, `doctor must answer 0 on the sample workspace:\n${good.out}`);
+      for (const line of ['A reload: logs the session out.', 'The back button: logs the session out.', 'A typed address: logs the session out.', '"back and reload log out: yes" in the config is right for this app.', 'Everything the tool needs is in place.']) {
+        expectIncludes(good.out, line, 'doctor on the sample workspace');
+      }
+      expect(!good.out.includes(DEMO_PASSWORD), 'doctor must not print the login password');
+
+      const configFile = path.join(workspace, 'autoexplore.config.yaml');
+      writeFileSync(configFile, readFileSync(configFile, 'utf8').replace('back and reload log out: yes', 'back and reload log out: no'), 'utf8');
+      const wrong = await cli(workspace, ['doctor', '--headless']);
+      expectEqual(wrong.code, 2, `doctor must answer 2 when the config is wrong:\n${wrong.out}`);
+      expectIncludes(wrong.out, 'Fix: Set "back and reload log out: yes" in autoexplore.config.yaml.', 'doctor says what to change');
+
+      // The output is made to be photographed and passed on: no word of the page may be in it,
+      // also not when a flow fails on a step that is full of them.
+      const content = sampleBankContent();
+      const leakedIn = (out: string): string[] => [...content.testIds, ...content.texts, ...content.data, 'demo.user', DEMO_PASSWORD].filter((word) => out.includes(word));
+      expectEqual(leakedIn(good.out), [], 'page content found in the doctor output');
+      const sentence = content.texts.find((text) => /^[A-Za-z]+( [A-Za-z]+){2,}$/.test(text));
+      const testId = content.testIds[0];
+      expect(sentence !== undefined && testId !== undefined, 'the sample bank has a sentence and a test id to try with');
+      const broken = newWorkspace('doctor-broken');
+      const loginFile = path.join(broken, 'journeys', 'common', 'login.yaml');
+      const brokenLogin = readFileSync(loginFile, 'utf8').replace('  - click: Log in\n    target: id=loginButton', `  - click: ${sentence}\n    target: testid=${testId}-gone`);
+      expectIncludes(brokenLogin, `testid=${testId}-gone`, 'the login flow broken for this check');
+      writeFileSync(loginFile, brokenLogin, 'utf8');
+      const brokenLine = brokenLogin.split('\n').findIndex((line) => line.includes(`click: ${sentence}`)) + 1;
+      writeFileSync(path.join(broken, 'journeys', 'common', 'go-home.yaml'), `flow: Go to the home screen\nsteps:\n  - click: ${sentence}\n`, 'utf8');
+
+      const failing = await cli(broken, ['doctor', '--headless']);
+      expectEqual(failing.code, 2, `doctor must answer 2 when the login flow fails:\n${failing.out}`);
+      expectIncludes(failing.out, 'journeys/common/go-home.yaml has a mistake on line 3. "autoexplore lint journeys/common/go-home.yaml" says what.', 'doctor says where a flow file is wrong');
+      expectIncludes(failing.out, 'The login flow failed. Reason: Element not found.', 'doctor gives the reason from the fixed list');
+      expectIncludes(failing.out, `Failing step: journeys/common/login.yaml, line ${brokenLine}, command "click".`, 'doctor gives the file, the line and the command');
+      expectIncludes(failing.out, 'autoexplore doctor --details', 'doctor says how to read more');
+      expect(!failing.out.includes('detail:'), `doctor prints no detail lines unless asked:\n${failing.out}`);
+      expectEqual(leakedIn(failing.out), [], 'page content found in the doctor output of a failed login');
+
+      const detailed = await cli(broken, ['doctor', '--headless', '--details']);
+      expectEqual(detailed.code, 2, `doctor --details must answer 2 as well:\n${detailed.out}`);
+      expectIncludes(detailed.out, 'To pass the result on, run "autoexplore doctor" without --details.', 'doctor --details says it is not for sharing');
+      expectIncludes(detailed.out, `detail: the step as written is "click: ${sentence}".`, 'doctor --details shows the step');
+      expectIncludes(detailed.out, `testid=${testId}-gone`, 'doctor --details shows the target that was not found');
+      expect(!detailed.out.includes(DEMO_PASSWORD), 'doctor --details must not print the login password');
+      return ['all three log out; a config that says otherwise is reported with the fix', 'a failed login is reported by reason, file, line and command; words of the page come only with --details'];
+    },
+  },
+  {
+    id: 'K',
+    title: 'a paused run, a stopped run and a killed run all resume and finish, with one report and no journey run twice',
+    language: 'en',
+    run: async () => {
+      const notes: string[] = [];
+      const afterTwo = (act: (child: ChildProcess) => void): ((out: string, child: ChildProcess) => void) => {
+        let done = false;
+        return (out, child) => {
+          if (done || !out.includes('[2/5]')) return;
+          done = true;
+          act(child);
+        };
+      };
+      const finishAndCompare = async (workspace: string, early: RunRecord, what: string): Promise<void> => {
+        const kept = Object.fromEntries(Object.entries(early.results).map(([id, result]) => [id, result.startedAt]));
+        const { code, out } = await cli(workspace, ['run', '--resume', '--headless']);
+        expectEqual(code, 0, `${what}: --resume must finish with 0:\n${out}`);
+        expectIncludes(out, `Continuing run ${early.id}: ${Object.keys(kept).length} of 5 journeys already have a result.`, `${what}: --resume says where it continues`);
+        const run = recordOf(workspace, out);
+        expectEqual([run.id, run.status], [early.id, 'finished'], `${what}: the same run is finished`);
+        expectAllPassed(run, 5, `${what}, after --resume`);
+        for (const [id, startedAt] of Object.entries(kept)) expectEqual(run.results[id]?.startedAt, startedAt, `${what}: ${id} was finished before and must not run again`);
+        const reports = readdirSync(path.join(workspace, 'reports')).filter((name) => statSync(path.join(workspace, 'reports', name)).isDirectory());
+        expectEqual(reports, [early.id], `${what}: one report for the whole run`);
+        const again = await cli(workspace, ['run', '--resume', '--headless']);
+        expectEqual(again.code, 2, `${what}: with nothing left, --resume must say so:\n${again.out}`);
+        expectIncludes(again.out, 'There is no paused, stopped or interrupted run to continue.', `${what}: nothing left to resume`);
+        notes.push(`${what}: ${Object.keys(kept).length} journeys done before, ${5 - Object.keys(kept).length} run by --resume, one report`);
+      };
+
+      if (process.platform === 'win32') {
+        notes.push('pause: not checked here. Windows cannot send Ctrl+C to another program from a script. Press Ctrl+C in the terminal instead.');
+      } else {
+        const paused = newWorkspace('pause');
+        const first = await cli(paused, ['run', '--all', '--headless'], { watch: afterTwo((child) => child.kill('SIGINT')) });
+        expectEqual(first.code, 130, `a paused run must answer 130:\n${first.out}`);
+        expectIncludes(first.out, 'Pausing after the journey in progress.', 'the run says it is pausing');
+        const early = recordOf(paused, first.out);
+        expectEqual(early.status, 'paused', 'the state of the run after Ctrl+C');
+        const done = Object.keys(early.results).length;
+        expect(done >= 2 && done < 5, `the run must stop midway, it has ${done} results`);
+        expect(Object.values(early.results).every((result) => result.status === 'passed'), 'the journey in progress must be finished, not cut off');
+        await finishAndCompare(paused, early, 'paused');
+
+        // Ctrl+C twice: stop at once. The journey in progress is cut off and gets no result.
+        const stopped = newWorkspace('stop');
+        const second = await cli(stopped, ['run', '--all', '--headless'], {
+          watch: afterTwo((child) => {
+            child.kill('SIGINT');
+            setTimeout(() => child.kill('SIGINT'), 300);
+          }),
+        });
+        expectEqual(second.code, 130, `a stopped run must answer 130:\n${second.out}`);
+        expectIncludes(second.out, 'Stopping now.', 'the run says it is stopping');
+        const cutOff = recordOf(stopped, second.out);
+        expectEqual([cutOff.status, Object.keys(cutOff.results).length], ['stopped', 2], 'the state of the run after Ctrl+C twice, and its results');
+        await finishAndCompare(stopped, cutOff, 'stopped');
+      }
+
+      const killed = newWorkspace('kill');
+      const cut = await cli(killed, ['run', '--all', '--headless'], { watch: afterTwo((child) => child.kill('SIGKILL')) });
+      expect(cut.code !== 0, 'the killed run must not answer 0');
+      const early = stateOf(killed);
+      expectEqual(early.status, 'running', 'a killed run is left marked as running');
+      expectEqual(Object.keys(early.results).length, 2, 'results saved before the run was killed');
+      await finishAndCompare(killed, early, 'killed');
+      return notes;
+    },
+  },
+  {
+    id: 'L',
+    title: 'the same run with --headless and with --headed gives the same results and the same pictures',
+    language: 'en',
+    run: async () => {
+      if (needsVirtualScreen && !hasXvfb) return ['SKIPPED: this machine has no screen and no xvfb-run, so a visible window cannot be opened.'];
+      const workspace = newWorkspace('headed');
+      const hidden = await cli(workspace, ['run', '--all', '--headless']);
+      expectEqual(hidden.code, 0, `the headless run must pass:\n${hidden.out}`);
+      const shown = await cli(workspace, ['run', '--all', '--headed'], { screen: true });
+      expectEqual(shown.code, 0, `the headed run must pass:\n${shown.out}`);
+      const a = recordOf(workspace, hidden.out);
+      const b = recordOf(workspace, shown.out);
+      expectEqual([a.headless, b.headless], [true, false], 'which run had a window');
+      expectEqual(outline(b), outline(a), 'the results with a window must equal those without');
+      const pictures = await comparePictures(path.join(workspace, 'reports', a.id, 'pictures'), path.join(workspace, 'reports', b.id, 'pictures'));
+      expectEqual(pictures.different, [], 'pictures that differ between the two runs');
+      expect(pictures.pictures >= 13, `both runs must save their snapshots, found ${pictures.pictures}`);
+      const notes = [`${pictures.pictures} pictures: ${pictures.identical} identical byte for byte`];
+      for (const close of pictures.close) notes.push(`${close.picture}: ${close.pixels} pixels differ by ${close.worst} of 255 (rounding at the edge of a shape, not visible)`);
+      return notes;
+    },
+  },
+  {
+    id: 'M',
+    title: 'a shared flow that fails three times in a row stops the run, and --failed runs what did not pass',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('blocked');
+      const wrongPassword = 'Wrong-Pass-0000';
+      const blocked = await cli(workspace, ['run', '--all', '--headless'], { env: { AUTOEXPLORE_LOGIN_PASSWORD: wrongPassword } });
+      expectEqual(blocked.code, 1, `the run must answer 1:\n${blocked.out}`);
+      const run = recordOf(workspace, blocked.out);
+      expectEqual(resultsOf(run).map((result) => result.status), ['blocked', 'blocked', 'blocked', 'skipped', 'skipped'], 'the state of each journey');
+      expectEqual(resultsOf(run).slice(0, 3).map((result) => result.failure?.reason), ['Shared flow failed', 'Shared flow failed', 'Shared flow failed'], 'the reason of the blocked journeys');
+      expectIncludes(blocked.out, 'A shared flow failed 3 times in a row', 'the run says why it stopped');
+      const folder = path.join(workspace, 'reports', run.id);
+      for (const file of ['index.html', 'results.json']) {
+        expect(!readFileSync(path.join(folder, file), 'utf8').includes(wrongPassword), `${file} contains the password that was given through the environment`);
+      }
+      expect(!blocked.out.includes(wrongPassword), 'the terminal shows the password that was given through the environment');
+
+      const again = await cli(workspace, ['run', '--failed', '--headless']);
+      expectEqual(again.code, 0, `--failed must pass once the login works again:\n${again.out}`);
+      const second = recordOf(workspace, again.out);
+      expectAllPassed(second, 5, '--failed after a blocked run');
+      expectEqual(second.logins, 1, 'number of logins in the second run');
+
+      addFixture(workspace, 'broken/1-not-found.yaml', 'journeys/manual/broken/1-not-found.yaml');
+      const mixed = await cli(workspace, ['run', '--all', '--headless']);
+      expectEqual(mixed.code, 1, `the run with one broken journey must answer 1:\n${mixed.out}`);
+      const onlyFailed = await cli(workspace, ['run', '--failed', '--headless']);
+      const third = recordOf(workspace, onlyFailed.out);
+      expectEqual(third.plan.map((entry) => entry.id), ['broken/1-not-found'], '--failed plans only the journey that did not pass');
+      expectEqual(onlyFailed.code, 1, 'the broken journey still fails');
+      return ['3 blocked, 2 skipped, the password from the environment is masked', '--failed then ran the 5 that had not passed; later, only the 1 that failed'];
+    },
+  },
+  {
+    id: 'N',
+    title: 'init, commands and report work from the command line',
+    language: 'en',
+    run: async () => {
+      const folder = path.join(scratch, 'new-app');
+      const init = await cli(scratch, ['init', folder]);
+      expectEqual(init.code, 0, `init must answer 0:\n${init.out}`);
+      expectIncludes(init.out, 'created  autoexplore.config.yaml', 'init lists what it created');
+      const lint = await cli(folder, ['lint']);
+      expectEqual(lint.code, 0, `the starter files must pass lint:\n${lint.out}`);
+      const second = await cli(scratch, ['init', folder]);
+      expectIncludes(second.out, 'kept     autoexplore.config.yaml (it was already there)', 'init never overwrites');
+
+      const list = await cli(scratch, ['commands']);
+      expectEqual(list.code, 0, 'commands must answer 0');
+      expectIncludes(list.out, 'pick date', 'commands lists the commands');
+      const later = await cli(scratch, ['explore']);
+      expectEqual(later.code, 2, 'a command that is not built yet answers 2');
+      expectIncludes(later.out, 'is not built yet', 'and says so');
+
+      const workspace = newWorkspace('report');
+      const none = await cli(workspace, ['report']);
+      expectEqual(none.code, 2, 'report with no run answers 2');
+      const run = await cli(workspace, ['run', 'journeys/manual/services/change-password', '--headless']);
+      expectEqual(run.code, 0, `the run must pass:\n${run.out}`);
+      const report = await cli(workspace, ['report']);
+      expectEqual(report.code, 0, 'report must answer 0');
+      expectIncludes(report.out, path.join('reports', recordOf(workspace, run.out).id, 'index.html'), 'report prints the path of the page');
+      const nothing = await cli(workspace, ['run']);
+      expectEqual(nothing.code, 2, 'run with nothing to run answers 2');
+      expectIncludes(nothing.out, 'Say what to run', 'and says what is missing');
+      return ['init creates and never overwrites; commands lists; report prints the page; setup mistakes answer 2'];
+    },
+  },
+  {
+    id: 'O',
+    title: 'the PayNow journey recorded through the real command has a target on every step, uses text only as a last resort, ends with a snapshot and replays',
+    language: 'en',
+    run: async () => {
+      if (noScreen) return [NO_SCREEN];
+      const workspace = newWorkspace('record-paynow');
+      const { code, out } = await record(workspace, 'paynow', ['--name', 'recorded/paynow/mobile-happy']);
+      expectEqual(code, 0, `record must answer 0:\n${out}`);
+      expectIncludes(out, 'Saved journeys/manual/recorded/paynow/mobile-happy.yaml', 'record says where it saved');
+      expect(!out.includes(DEMO_PASSWORD), 'record must not print the login password');
+      const text = journeyText(workspace, 'manual/recorded/paynow/mobile-happy');
+      expectIncludes(text, 'journey: Mobile happy\ntags: [recorded, paynow, positive]\nuse: common/login\n\nsteps:\n', 'the head of the saved file');
+      const steps = expectSoundRecording(text, 'journey', 'PayNow');
+
+      // Typing is one step per field, a dropdown is one step, and the six boxes of the one-time password are one field.
+      const fills = steps.filter((step) => step.command === 'fill').map(stepLine);
+      expectEqual(fills, [
+        'fill Mobile number @ name=mobileNumber [with=+6581234567]',
+        'fill Amount (SGD) @ testid=paynow-amount [with=25.00]',
+        fills[2],
+        'fill One-time password @ dialog > otp[1] [with=123456]',
+      ], 'the fill steps');
+      expect(/^fill .+ @ form > textbox\[3\] \[with=Test transfer\]$/.test(fills[2] ?? ''), `the field with no test id and no name is found by its place in the form: ${fills[2]}`);
+      expectEqual(steps.filter((step) => step.command === 'select').map(stepLine), ['select From @ testid=paynow-from-account [option=value=acc-1]'], 'the dropdown is one step, by the value of the option');
+      const screens = steps.filter((step) => step.command === 'on screen').map((step) => step.details['route'] ?? step.targets[0]?.target.raw);
+      expectEqual(screens, ['/accountsDashboard', '/paymentTransfer', '/payNow', '/reviewAndConfirm/paynow', 'dialog', '/transferResult/paynow'], 'the screens the journey names');
+      expectEqual(count(steps, 'snapshot'), screens.length, 'one snapshot for each screen');
+      // The home page greets the person by name. Its screen is called "Home" all the same.
+      expectEqual(stepLine(steps[0] as Step), 'on screen Home [route=/accountsDashboard]', 'the first step names the home page by its fixed name');
+      const byText = steps.filter((step) => step.targets.some((entry) => entry.target.raw.startsWith('text=')));
+      expectEqual(byText.map(stepLine), [], 'no step of this journey needs its visible text');
+
+      const lint = await cli(workspace, ['lint', 'journeys/manual/recorded']);
+      expectEqual(lint.code, 0, `lint must accept the recording:\n${lint.out}`);
+      expectIncludes(lint.out, '0 errors, 0 warnings', 'lint finds nothing in the recording');
+      const replay = await cli(workspace, ['run', 'journeys/manual/recorded', '--headless']);
+      expectEqual(replay.code, 0, `the recording must replay:\n${replay.out}`);
+      expectAllPassed(recordOf(workspace, replay.out), 1, 'replay of the recording');
+      recorded.push({ workspace, folder: 'journeys/manual/recorded', journeys: 1 });
+      return [`${steps.length} steps: ${count(steps, 'fill')} fill, ${count(steps, 'select')} select, ${count(steps, 'click')} click, ${screens.length} screens each with a snapshot; no text target; replays`];
+    },
+  },
+  {
+    id: 'P',
+    title: 'recordings of a calendar, radio buttons, a checkbox, an upload, menus, dialogs and keyboard use are written as the right commands and replay',
+    language: 'en',
+    run: async () => {
+      if (noScreen) return [NO_SCREEN];
+      const workspace = newWorkspace('record-kinds');
+      const notes: string[] = [];
+      const made: Record<string, Step[]> = {};
+      const played = ['own-transfer', 'other-transfer', 'notifications', 'card-apply', 'upload', 'payees', 'keyboard', 'keyboard-choices'];
+      for (const driver of played) {
+        const { code, out } = await record(workspace, driver, ['--name', `kinds/${driver}`]);
+        expectEqual(code, 0, `record of ${driver} must answer 0:\n${out}`);
+        made[driver] = expectSoundRecording(journeyText(workspace, `manual/kinds/${driver}`), 'journey', driver);
+      }
+      const lines = (driver: string, command: string): string[] => (made[driver] ?? []).filter((step) => step.command === command).map(stepLine);
+
+      // A day clicked in the calendar is written relative to today, and only the last pick counts.
+      expectEqual(lines('own-transfer', 'pick date'), ['pick date When @ form > date[1] [date=tomorrow]'], 'the calendar');
+      expectEqual(lines('own-transfer', 'select').map((line) => line.replace(/^select \S+ /, '')), ['@ testid=own-from [option=value=acc-1]', '@ form > select[2] [option=value=acc-2]'], 'the two dropdowns of the own transfer');
+      // A field with suggestions: picked with the mouse it is a select by position, typed it is fill and keys.
+      expectEqual(lines('other-transfer', 'select')[0], 'select Bank or institution @ testid=other-bank [option=2]', 'the suggestion picked with the mouse');
+      expectEqual(lines('keyboard', 'press'), ['press ArrowDown @ form > autocomplete[1]', 'press Enter @ form > autocomplete[1]', 'press Enter @ name=accountNumber', 'press Escape'], 'the keys');
+      expect(!lines('keyboard', 'click').some((line) => line.includes('payee-save')), 'Enter in the form sends it: the click the browser makes on the Save button is not a step');
+      // Radio buttons are a select on the group, by the value of the choice.
+      expectEqual(lines('notifications', 'select'), ['select Send alerts by @ main > radio[1] [option=value=EMAIL]', 'select Notify me for amounts above @ main > select[2] [option=value=1000]'], 'the radio group and the stock dropdown');
+      expectEqual(lines('card-apply', 'select')[0], 'select Choose a card @ main > radio[1] [option=value=GOLD]', 'the radio group of the card application');
+      expectEqual(lines('card-apply', 'check'), ['check I accept the terms and conditions. @ testid=card-terms'], 'the checkbox');
+      expectEqual(lines('card-apply', 'fill'), ['fill Yearly income (SGD) @ name=annualIncome [with=60000]'], 'a value typed, removed and typed again is one fill with what the field holds in the end');
+      // The click that opens the file window is left out: a replay attaches the file directly.
+      expectEqual(lines('upload', 'upload'), ['upload Choose file @ testid=upload-input'], 'the upload');
+      expect(!lines('upload', 'click').some((line) => line.includes('Choose file')), 'the click that opened the file window must not be a step');
+      // A menu behind an icon button in a table row, and dialogs opened, closed with Escape and confirmed.
+      expectEqual(lines('payees', 'click')[1], 'click Payee options @ testid=payee-table > row[1] > icon button[1]', 'the button in the first row of the table');
+      expect(lines('payees', 'click').includes('click Edit @ menu > menu item[1] | text=Edit'), `the menu item gets a place first and its text last: ${lines('payees', 'click').join('; ')}`);
+      expectEqual(lines('payees', 'press'), ['press Escape', 'press Escape'], 'Escape closes the menu, then a dialog');
+      expectEqual(lines('payees', 'on screen').filter((line) => line.includes('@ dialog')).length, 3, 'each dialog is named as a screen');
+      // A menu item and two options taken with Enter: the browser makes no click for those, the key is heard.
+      expect(lines('keyboard-choices', 'click').includes('click Edit @ menu > menu item[1] | text=Edit'), `Enter on a menu item is written as the click it stands for: ${lines('keyboard-choices', 'click').join('; ')}`);
+      expectEqual(lines('keyboard-choices', 'select'), ['select From @ testid=paynow-from-account [option=value=acc-2]', 'select Notify me for amounts above @ main > select[1] [option=value=500]'], 'options chosen with the arrow keys and Enter');
+      expectEqual(lines('keyboard-choices', 'press'), ['press Escape'], 'the keys that chose are not written a second time as key presses');
+
+      const lint = await cli(workspace, ['lint', 'journeys/manual/kinds']);
+      expectEqual(lint.code, 0, `lint must accept the recordings:\n${lint.out}`);
+      const replay = await cli(workspace, ['run', 'journeys/manual/kinds', '--headless']);
+      expectEqual(replay.code, 0, `the recordings must replay:\n${replay.out}`);
+      const run = recordOf(workspace, replay.out);
+      expectAllPassed(run, played.length, 'replay of the recordings');
+      expect(resultsOf(run).flatMap((result) => result.steps).every((step) => step.status === 'passed'), 'every step must pass on its first target: nothing healed');
+      recorded.push({ workspace, folder: 'journeys/manual/kinds', journeys: played.length });
+      const total = Object.values(made).reduce((sum, steps) => sum + steps.length, 0);
+      const textOnly = Object.values(made).flat().filter((step) => step.targets.some((entry) => entry.target.raw.startsWith('text='))).length;
+      notes.push(`${played.length} recordings, ${total} steps, all replay with no healed step`);
+      notes.push(`${textOnly} steps carry a text target, each as the last entry after a text-free one`);
+      return notes;
+    },
+  },
+  {
+    id: 'Q',
+    title: 'a password typed while recording is never written: a known one becomes its name in the secrets file, an unknown one a name to add',
+    language: 'en',
+    run: async () => {
+      if (noScreen) return [NO_SCREEN];
+      const NEW_PASSWORD = 'Fresh#2026';
+      const workspace = newWorkspace('record-secrets');
+      const { code, out } = await record(workspace, 'change-password', ['--name', 'services/change-password/recorded']);
+      expectEqual(code, 0, `record must answer 0:\n${out}`);
+      const text = journeyText(workspace, 'manual/services/change-password/recorded');
+      const steps = expectSoundRecording(text, 'journey', 'change password');
+      expectEqual(steps.filter((step) => step.command === 'fill').map(stepLine), [
+        'fill Current password @ testid=password-current [with=${login.password}]',
+        'fill New password @ name=newPassword [with=${recorded.new-password}]',
+        'fill Confirm new password @ form > password[3] [with=${recorded.new-password}]',
+      ], 'the three password fields');
+      for (const [where, content] of [['the saved file', text], ['what record printed', out]] as const) {
+        expect(!content.includes(NEW_PASSWORD) && !content.includes(DEMO_PASSWORD), `${where} contains a password.`);
+      }
+      expectIncludes(out, 'The password typed into "New password" was not written to the file.', 'record says which password is missing');
+      expectIncludes(out, 'Add it to secrets.local.yaml:\n  recorded:\n    new-password: <the password>', 'and how to add it');
+      expect(!out.includes('typed into "Current password"') && !out.includes('typed into "Confirm new password"'), 'a known password, and the same password typed twice, are not asked for again');
+
+      const before = await cli(workspace, ['lint', 'journeys/manual/services/change-password/recorded.yaml']);
+      expectEqual(before.code, 1, `until the password is added, lint must point at it:\n${before.out}`);
+      expectIncludes(before.out, 'recorded.new-password', 'lint names the missing value');
+      const secrets = path.join(workspace, 'secrets.local.yaml');
+      writeFileSync(secrets, `${readFileSync(secrets, 'utf8')}\nrecorded:\n  new-password: "${NEW_PASSWORD}"\n`, 'utf8');
+      const after = await cli(workspace, ['lint', 'journeys/manual/services/change-password/recorded.yaml']);
+      expectEqual(after.code, 0, `with the password added, lint must accept the file:\n${after.out}`);
+      const replay = await cli(workspace, ['run', 'journeys/manual/services/change-password/recorded.yaml', '--headless']);
+      expectEqual(replay.code, 0, `the recording must replay:\n${replay.out}`);
+      const run = recordOf(workspace, replay.out);
+      expectAllPassed(run, 1, 'replay of the recording');
+      expectNoSecret(workspace, run);
+      for (const file of [path.join(workspace, 'reports', run.id, 'index.html'), path.join(workspace, 'reports', run.id, 'results.json')]) {
+        expect(!readFileSync(file, 'utf8').includes(NEW_PASSWORD), `${path.relative(workspace, file)} contains the new password.`);
+      }
+      return ['known password written as ${login.password}; unknown one as ${recorded.new-password}, once for both fields; neither is in the file, the output or the report'];
+    },
+  },
+  {
+    id: 'R',
+    title: 'the login and go-home flows can be recorded in a workspace that has none, a recording can carry on after a journey, and an older file is kept',
+    language: 'en',
+    run: async () => {
+      if (noScreen) return [NO_SCREEN];
+      const workspace = newWorkspace('record-flows');
+      rmSync(path.join(workspace, 'journeys', 'common'), { recursive: true });
+
+      const login = await record(workspace, 'login', ['--flow', 'common/login']);
+      expectEqual(login.code, 0, `record of the login flow must answer 0:\n${login.out}`);
+      expect(!login.out.includes(DEMO_PASSWORD), 'record must not print the login password');
+      const loginSteps = expectSoundRecording(journeyText(workspace, 'common/login'), 'flow', 'login flow');
+      // The two pages the config knows are named "Login" and "Home", not by the greeting on the page.
+      expectEqual(loginSteps.map(stepLine), [
+        'open /auth/',
+        'on screen Login [route=/auth/]',
+        'fill Username @ form > textbox[1] [with=${login.username}]',
+        'fill Password @ type=password | form > password[1] [with=${login.password}]',
+        'click Log in @ id=loginButton',
+        'on screen Home [route=/accountsDashboard]',
+      ], 'the recorded login flow');
+
+      const home = await record(workspace, 'go-home', ['--flow', 'common/go-home', '--after', 'common/login']);
+      expectEqual(home.code, 0, `record of the go-home flow must answer 0:\n${home.out}`);
+      const homeSteps = expectSoundRecording(journeyText(workspace, 'common/go-home'), 'flow', 'go-home flow');
+      expectEqual(homeSteps.map(stepLine), ['click Accounts @ testid=nav-accounts', 'on screen Home [route=/accountsDashboard]'], 'the recorded go-home flow');
+
+      const doctor = await cli(workspace, ['doctor', '--headless']);
+      expectEqual(doctor.code, 0, `doctor must accept the recorded flows:\n${doctor.out}`);
+      expectIncludes(doctor.out, 'The login flow works and reaches the home page.', 'doctor logs in with the recorded flow');
+      expectIncludes(doctor.out, 'common/go-home leads back to the home page by clicking.', 'doctor goes home with the recorded flow');
+      const all = await cli(workspace, ['run', '--all', '--headless']);
+      expectEqual(all.code, 0, `the shipped journeys must pass on the recorded flows:\n${all.out}`);
+      const run = recordOf(workspace, all.out);
+      expectAllPassed(run, 5, 'the shipped journeys on the recorded flows');
+      expectEqual(run.logins, 1, 'logins in that run');
+
+      // Carry on where a journey ends: its steps are copied, the new ones follow.
+      const args = ['--name', 'recorded/own-then-home', '--after', 'pay-and-transfer/own-account/tomorrow-happy', '--title', 'Own transfer, then home'];
+      const more = await record(workspace, 'back-home', args);
+      expectEqual(more.code, 0, `record --after a journey must answer 0:\n${more.out}`);
+      const text = journeyText(workspace, 'manual/recorded/own-then-home');
+      const steps = expectSoundRecording(text, 'journey', 'recording after a journey');
+      const original = stepsIn(journeyText(workspace, 'manual/pay-and-transfer/own-account/tomorrow-happy'), 'the journey it carries on from');
+      expectIncludes(text, 'journey: Own transfer, then home\n', 'the title given with --title');
+      expectEqual(steps.slice(0, original.length).map(stepLine), original.map(stepLine), 'the steps of the journey it carries on from, copied');
+      expectEqual(steps.slice(original.length).map(stepLine).map((line) => line.replace(/^on screen .*? \[/, 'on screen [')), ['click Back to accounts @ testid=result-home', 'on screen [route=/accountsDashboard]', 'snapshot'], 'the steps recorded after it');
+      const replay = await cli(workspace, ['run', 'journeys/manual/recorded', '--headless']);
+      expectEqual(replay.code, 0, `the longer journey must replay:\n${replay.out}`);
+
+      // Recording under a name that is taken keeps the older file.
+      const again = await record(workspace, 'back-home', args);
+      expectEqual(again.code, 0, `the second recording must answer 0:\n${again.out}`);
+      expectIncludes(again.out, 'The file that was there before is kept as journeys/manual/recorded/own-then-home.yaml.bak.', 'record says where the older file is');
+      expectEqual(readFileSync(path.join(workspace, 'journeys', 'manual', 'recorded', 'own-then-home.yaml.bak'), 'utf8'), text, 'the older file, unchanged');
+      const lint = await cli(workspace, ['lint']);
+      expectEqual(lint.code, 0, `lint must accept the workspace, and must not read the .bak file:\n${lint.out}`);
+      expectIncludes(lint.out, '8 files checked', 'lint reads the journeys and flows, not the kept copy');
+
+      // What record refuses, and what it does when the person does nothing.
+      const hidden = await cli(workspace, ['record', '--name', 'x', '--headless']);
+      expectEqual(hidden.code, 2, `record --headless is refused:\n${hidden.out}`);
+      const unnamed = await cli(workspace, ['record']);
+      expectEqual(unnamed.code, 2, `record with no name is refused:\n${unnamed.out}`);
+      const both = await cli(workspace, ['record', '--name', 'x', '--flow', 'common/y']);
+      expectEqual(both.code, 2, `record with a name and a flow is refused:\n${both.out}`);
+      const lost = await cli(workspace, ['record', '--name', 'x', '--after', 'no/such-journey']);
+      expectEqual(lost.code, 2, `record after a journey that does not exist is refused:\n${lost.out}`);
+      const idle = await record(workspace, 'nothing', ['--name', 'recorded/nothing']);
+      expectEqual(idle.code, 1, `a recording in which nothing was done answers 1:\n${idle.out}`);
+      expectIncludes(idle.out, 'Nothing was done in the browser, so no file was saved.', 'and says so');
+      expect(!existsSync(path.join(workspace, 'journeys', 'manual', 'recorded', 'nothing.yaml')), 'no file may be saved for a recording in which nothing was done');
+      return ['login and go-home recorded from nothing; doctor and the 5 shipped journeys pass on them', 'a recording after a journey copies its steps and replays; the older file is kept as .bak; four wrong uses answer 2; an empty recording saves nothing'];
+    },
+  },
+  {
+    id: 'T',
+    title: 'probe describes how a page is built in lines of at most 72 characters, opens and closes each popup, and writes no text, value, test id or name of the page',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('probe');
+      addFixture(workspace, 'probe', 'journeys/manual/probe');
+      const { code, out } = await cli(workspace, ['probe', '--after', 'probe/open-own-form', '--popups', '--headless']);
+      expectEqual(code, 0, `probe must answer 0:\n${out}`);
+      expectIncludes(out, 'Saved reports/probe/transferToOwnAccount.txt', 'probe says where it saved');
+      expectIncludes(out, 'Popups opened: 3 of 3.', 'probe opened the two dropdowns and the calendar');
+      const report = readFileSync(path.join(workspace, 'reports', 'probe', 'transferToOwnAccount.txt'), 'utf8');
+      const lines = report.split('\n');
+      const long = lines.filter((line) => line.length > 72);
+      expectEqual(long, [], 'lines longer than 72 characters');
+      const tags = lines.map((line) => /^([SEUP]\d+[a-z]*) /.exec(line)?.[1]).filter((tag): tag is string => tag !== undefined);
+      expectEqual(new Set(tags).size, tags.length, 'every numbered line has a tag of its own');
+      for (const tag of ['S1', 'S8', 'E1', 'P1', 'P3']) expect(tags.includes(tag), `the report has no line ${tag}:\n${report}`);
+      expectIncludes(report, 'S1     React: yes | Material UI: yes | click handlers readable: yes', 'the summary starts with what the page is built with');
+      expectIncludes(report, 'select x2: says what it opens: yes (2), value readable: yes (2)', 'the verdict on the dropdowns');
+      expectIncludes(report, 'date x1: calendar button: found (1), typing allowed: no (1)', 'the verdict on the date picker');
+      expectIncludes(report, 'tool found 2 options, 2 with a value', 'what the tool found in a dropdown');
+      expectIncludes(report, 'tool found 31 days', 'what the tool found in the calendar');
+      expectIncludes(report, 'data-timestamp:digits(13)', 'the days of the calendar carry a time in milliseconds, shown as a shape');
+      expectEqual(report.split('closed with Escape: yes').length - 1, 3, 'popups closed again with Escape');
+      expect(!/Ds[A-Z]\w+/.test(report), "the app's own class names are left out unless asked for");
+
+      // Nothing the page shows or holds may be in the report.
+      const content = sampleBankContent();
+      expect(content.testIds.length >= 40 && content.texts.length >= 100 && content.data.length >= 15, `the sample bank's content could not be read: ${content.testIds.length} test ids, ${content.texts.length} texts, ${content.data.length} values`);
+      const leaked = [...content.testIds, ...content.texts, ...content.data, 'acc-1', 'acc-2', 'toAccount', 'demo.user', DEMO_PASSWORD].filter((word) => report.includes(word));
+      expectEqual(leaked, [], 'page content found in the probe report');
+      expect(!/[一-鿿]/.test(report), 'the report holds no text of the second language either');
+
+      // One kind only, with the app's own class names, saved where asked.
+      const custom = path.join(workspace, 'date-picker.txt');
+      const only = await cli(workspace, ['probe', '--after', 'probe/open-own-form', '--only', 'date', '--own-classes', '--popups', '--headless', '--out', custom]);
+      expectEqual(only.code, 0, `probe --only must answer 0:\n${only.out}`);
+      const short = readFileSync(custom, 'utf8');
+      expectIncludes(short, 'Only this kind is listed: date', 'the report says it is limited');
+      expectIncludes(short, '.DsDatePicker-day', "with --own-classes the app's own class names are listed");
+      expect(short.split('\n').length < 70, `a report for one kind is short, this one has ${short.split('\n').length} lines`);
+      expect(!short.includes('NOT RECOGNISED') && !/^E2 /m.test(short), 'only the date field is listed');
+      expectEqual([...content.testIds, ...content.texts, ...content.data].filter((word) => short.includes(word)), [], 'page content found in the short report');
+
+      // The page reached by hand.
+      const notes = [`${lines.length} lines, none over 72 characters, ${tags.length} tagged; 3 popups opened and closed; none of ${content.testIds.length} test ids, ${content.texts.length} texts and ${content.data.length} values of the sample bank is in it`];
+      if (noScreen) notes.push('--manual: not checked, because this machine cannot open a visible window');
+      else {
+        let pressed = false;
+        const manual = await cli(workspace, ['probe', '--manual', '--only', 'link'], {
+          screen: true,
+          keyboard: true,
+          watch: (soFar, child) => {
+            if (pressed || !soFar.includes('Then press Enter here.')) return;
+            pressed = true;
+            child.stdin?.write('\n');
+          },
+        });
+        expectEqual(manual.code, 0, `probe --manual must answer 0:\n${manual.out}`);
+        expectIncludes(manual.out, 'Saved reports/probe/accountsDashboard-link.txt', 'the page the person was on is described');
+        expectIncludes(readFileSync(path.join(workspace, 'reports', 'probe', 'accountsDashboard-link.txt'), 'utf8'), 'Reached: by hand (--manual)', 'the report says how the page was reached');
+        notes.push('--manual describes the page the person is on when Enter is pressed');
+      }
+
+      // Wrong uses.
+      const byAddress = await cli(workspace, ['probe', '/payNow']);
+      expectEqual(byAddress.code, 2, `probe by address is refused on an app that logs out on a typed address:\n${byAddress.out}`);
+      expectIncludes(byAddress.out, 'Use --after <journey> or --manual.', 'and says what to use');
+      expectEqual((await cli(workspace, ['probe'])).code, 2, 'probe with no page is refused');
+      expectEqual((await cli(workspace, ['probe', '--manual', '--headless'])).code, 2, 'probe --manual --headless is refused');
+      expectEqual((await cli(workspace, ['probe', '--after', 'probe/open-own-form', '--only', 'calendar'])).code, 2, 'probe --only with a word that is no kind is refused');
+      notes.push('opening a page by its address is refused; three other wrong uses answer 2');
+      return notes;
+    },
+  },
+  {
+    id: 'C',
+    title: 'the same journey files pass unchanged with the sample bank in the second language',
+    language: 'zh',
+    run: async () => {
+      const words = await loginButtonWords();
+      expect(/[一-鿿]/.test(words), `the sample bank must show Chinese, but its login button says "${words}"`);
+      const workspace = newWorkspace('chinese');
+      expectEqual(folderChecksum(path.join(workspace, 'journeys')), folderChecksum(path.join(sampleWorkspace, 'journeys')), 'the journey files must be the shipped ones, unchanged');
+      const { code, out } = await cli(workspace, ['run', '--all', '--headless']);
+      expectEqual(code, 0, `the run in the second language must answer 0:\n${out}`);
+      const run = recordOf(workspace, out);
+      expectAllPassed(run, 5, 'run in the second language');
+      expectEqual(run.logins, 1, 'number of logins');
+      const notes = [`5 passed with the login button reading "${words}"`];
+      if (englishOutline) {
+        expectEqual(outline(run), englishOutline, 'the results in the second language must equal the English ones, step by step');
+        notes.push('results equal to the English run, step by step');
+      }
+      return notes;
+    },
+  },
+  {
+    id: 'S',
+    title: 'the journeys recorded in English replay unchanged with the sample bank in the second language',
+    language: 'zh',
+    run: async () => {
+      if (recorded.length === 0) return ['SKIPPED: this check replays what checks O and P recorded, and they did not run.'];
+      const notes: string[] = [];
+      for (const { workspace, folder, journeys } of recorded) {
+        const { code, out } = await cli(workspace, ['run', folder, '--headless']);
+        expectEqual(code, 0, `${folder} must pass in the second language:\n${out}`);
+        const run = recordOf(workspace, out);
+        expectAllPassed(run, journeys, `${folder} in the second language`);
+        const steps = resultsOf(run).flatMap((result) => result.steps);
+        expect(steps.every((step) => step.status === 'passed'), `${folder}: every step must pass on its first target, which is text-free`);
+        notes.push(`${folder}: ${journeys} of ${journeys} pass, ${steps.length} steps, none healed`);
+      }
+      return notes;
+    },
+  },
+  {
+    id: 'U',
+    title: 'a journey recorded in the second language is saved with its own words, passes lint and replays',
+    language: 'zh',
+    run: async () => {
+      if (noScreen) return [NO_SCREEN];
+      const workspace = newWorkspace('record-chinese');
+      const { code, out } = await record(workspace, 'paynow', ['--name', 'recorded/paynow-zh']);
+      expectEqual(code, 0, `record must answer 0:\n${out}`);
+      const text = journeyText(workspace, 'manual/recorded/paynow-zh');
+      const steps = expectSoundRecording(text, 'journey', 'PayNow in the second language');
+      const named = steps.filter((step) => /[一-鿿]/.test(step.name)).length;
+      expect(named >= 10, `the steps must carry the words the page shows, ${named} of ${steps.length} do`);
+      const lint = await cli(workspace, ['lint', 'journeys/manual/recorded']);
+      expectEqual(lint.code, 0, `lint must accept the recording:\n${lint.out}`);
+      const replay = await cli(workspace, ['run', 'journeys/manual/recorded', '--headless']);
+      expectEqual(replay.code, 0, `the recording must replay:\n${replay.out}`);
+      expectAllPassed(recordOf(workspace, replay.out), 1, 'replay of the recording');
+      return [`${steps.length} steps, ${named} named in the second language, same targets as the English recording; replays`];
+    },
+  },
+];
+
+// ---------------------------------------------------------------- running them
+
+async function main(): Promise<number> {
+  const chosen = checks.filter((check) => only.size === 0 || only.has(check.id));
+  if (chosen.length === 0) {
+    console.log(`No check has the letter ${Array.from(only).join(', ')}. The letters are ${checks.map((check) => check.id).join(', ')}.`);
+    return 2;
+  }
+  console.log(`Exit checks of Phases 2 and 3. Sample bank on ${BASE}. Scratch folder: ${scratch}`);
+  const failed: string[] = [];
+  let language: 'en' | 'zh' | undefined;
+  for (const check of chosen) {
+    if (language !== check.language) {
+      await startBank(check.language);
+      language = check.language;
+      const words = await loginButtonWords();
+      console.log(`\nSample bank started in ${check.language === 'en' ? 'English' : 'Chinese'} (login button: "${words}").`);
+    }
+    const started = Date.now();
+    process.stdout.write(`\n${check.id}. ${check.title}\n`);
+    try {
+      const notes = await check.run();
+      for (const note of notes) console.log(`   ${note}`);
+      console.log(`   ok (${Math.round((Date.now() - started) / 1000)} s)`);
+    } catch (error) {
+      failed.push(check.id);
+      console.log(`   FAILED: ${error instanceof Error ? error.message : String(error)}`);
+      if (!(error instanceof CheckFailed) && error instanceof Error && error.stack) console.log(error.stack);
+    }
+  }
+  console.log(`\n${chosen.length - failed.length} of ${chosen.length} checks passed.${failed.length > 0 ? ` Failed: ${failed.join(', ')}.` : ''}`);
+  return failed.length === 0 ? 0 : 1;
+}
+
+let exitCode = 1;
+try {
+  exitCode = await main();
+} finally {
+  await helper?.close().catch(() => undefined);
+  await stopBank();
+  if (keep || exitCode !== 0) console.log(`The scratch folder was kept: ${scratch}`);
+  else rmSync(scratch, { recursive: true, force: true });
+}
+process.exit(exitCode);

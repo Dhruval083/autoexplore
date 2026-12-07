@@ -1,0 +1,27 @@
+# dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# secrets: never commit (hard rule 11)
+secrets.local.yaml
+.env
+.env.*
+# the one exception: the sample bank's login is public (docs/DECISIONS.md, B-06 and B-10)
+!workspaces/mock-bank/secrets.local.yaml
+
+# run output and machine state of any workspace
+reports/
+.autoexplore/
+test-results/
+# the copy "autoexplore record" keeps of a journey file it replaced
+*.yaml.bak
+
+# editor and OS files
+.DS_Store
+.idea/
+.vscode/
+*.log
+
+# screenshots from the sample bank browser check
+apps/mock-bank/e2e/output/

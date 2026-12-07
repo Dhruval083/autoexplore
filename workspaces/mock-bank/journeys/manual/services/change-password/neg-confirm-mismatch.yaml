@@ -1,0 +1,32 @@
+journey: Change password, confirmation does not match
+about: Types two different new passwords. The app must mark the confirmation and keep Save disabled.
+tags: [services, change-password, negative]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - click: Services
+    target: header > link=/servicesHome
+  - on screen: Services
+    route: /servicesHome
+  - click: Change password
+    target: testid=services-change-password
+  - on screen: Change password
+    route: /servicesChangePassword
+  - fill: Current password
+    target: testid=password-current
+    with: ${login.password}
+  - fill: New password
+    target: name=newPassword
+    with: Fresh#Pass2026
+  - fill: Confirm new password
+    target: form > password[3]
+    with: Other#Pass2026
+  - expect error on: Confirm new password
+    target: form > password[3]
+  - expect disabled: Save
+    target: testid=password-save
+  - on screen: Change password
+    route: /servicesChangePassword
+  - snapshot

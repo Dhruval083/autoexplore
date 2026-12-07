@@ -1,0 +1,14 @@
+journey: Open the form for a transfer to my own account
+about: Ends on a form with two dropdowns and a date picker. Used to check "autoexplore probe".
+tags: [probe, positive]
+use: common/login
+
+steps:
+  - click: Pay & transfer
+    target: testid=nav-pay
+  - on screen: Pay & transfer
+    route: /paymentTransfer
+  - click: To my accounts
+    target: main > card[2]
+  - on screen: Transfer to my accounts
+    route: /transferToOwnAccount

@@ -1,0 +1,212 @@
+// A run: plans which journeys to replay, replays them one at a time, saves the result after
+// each, and writes the report. Pause, resume and "only the failures" live here
+// (docs/ARCHITECTURE.md, sections 8 and 8.1).
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { collectJourneys, journeyRef, readJourneyFile, SetupError, type Workspace } from '../core/index.js';
+import { exitCodeOf, totalsOf, writeRunReport, type JourneyResult, type ReportPaths, type RunRecord } from '../report/index.js';
+import { LocalScreenshots } from '../visual/index.js';
+import { JourneyRunner } from './executor.js';
+import { launchBrowser, Session } from './session.js';
+import { latestRun, listRuns, newRunId, saveRun } from './state.js';
+
+/** After this many journeys in a row are blocked by a shared flow, the run stops by itself. */
+const FLOW_FAILURES_BEFORE_STOP = 3;
+
+export interface RunOptions {
+  /** Files and folders to run. */
+  selection: string[];
+  all: boolean;
+  tag?: string;
+  /** Only the journeys that did not pass in the last run. */
+  failed: boolean;
+  /** Continue the last run that did not finish. */
+  resume: boolean;
+  freshLogin: boolean;
+  noVisual: boolean;
+  /** undefined: follow "show window" in the config. */
+  headless?: boolean;
+}
+
+/** Lets the caller pause or stop a run that is under way. */
+export interface RunControl {
+  /** Finish the journey in progress, then stop. */
+  pause: boolean;
+  /** Stop at once. The journey in progress gets no result. */
+  stop: boolean;
+  /** Set by the run: closes the browser, which ends the journey in progress. */
+  abort?: () => void;
+}
+
+export interface RunHooks {
+  log: (line: string) => void;
+  journeyStarted?: (id: string, index: number, total: number) => void;
+  journeyFinished?: (result: JourneyResult, index: number, total: number) => void;
+}
+
+export interface RunOutcome {
+  run: RunRecord;
+  report: ReportPaths;
+  exitCode: number;
+}
+
+function describeSelection(options: RunOptions, workspace: Workspace): string {
+  const parts: string[] = [];
+  if (options.failed) parts.push('The journeys that did not pass in the last run');
+  else if (options.selection.length > 0) parts.push(options.selection.map((entry) => path.relative(workspace.paths.root, path.resolve(entry)) || '.').join(', '));
+  else parts.push('Every journey');
+  if (options.tag) parts.push(`with the tag "${options.tag}"`);
+  return parts.join(' ');
+}
+
+/** Works out the list of journeys for a new run. The list is then fixed for the life of the run. */
+function plan(workspace: Workspace, options: RunOptions): Array<{ id: string; file: string }> {
+  const { paths } = workspace;
+  if (options.failed) {
+    const last = latestRun(paths);
+    if (!last) throw new SetupError('There is no earlier run in this workspace, so there is nothing to run again.');
+    return last.plan.filter((entry) => last.results[entry.id]?.status !== 'passed');
+  }
+  if (options.selection.length === 0 && !options.all && !options.tag) {
+    throw new SetupError('Say what to run: a journey file, a folder, --all, --tag <tag>, --failed or --resume.');
+  }
+  const { journeys, missing } = collectJourneys(paths, options.selection);
+  if (missing.length > 0) throw new SetupError(`Not found: ${missing.join(', ')}`);
+
+  const explicitFiles = new Set(options.selection.map((entry) => journeyRef(paths, entry).file));
+  const planned: Array<{ id: string; file: string }> = [];
+  for (const journey of journeys) {
+    const parsed = readJourneyFile(journey.file).journey;
+    // Shared flows and guides are not journeys. They are left out, unless one was named itself.
+    if (parsed && parsed.kind !== 'journey' && !explicitFiles.has(journey.file)) continue;
+    if (options.tag && !(parsed?.tags ?? []).includes(options.tag)) continue;
+    planned.push({ id: journey.id, file: journey.file });
+  }
+  if (planned.length === 0) {
+    throw new SetupError(options.tag ? `No journey carries the tag "${options.tag}".` : 'No journeys were found to run.');
+  }
+  return planned;
+}
+
+function unfinishedRun(workspace: Workspace): RunRecord {
+  const open = listRuns(workspace.paths).find((run) => run.status !== 'finished');
+  if (!open) throw new SetupError('There is no paused, stopped or interrupted run to continue.');
+  return open;
+}
+
+export async function runJourneys(workspace: Workspace, options: RunOptions, control: RunControl, hooks: RunHooks): Promise<RunOutcome> {
+  const { paths, config } = workspace;
+  let run: RunRecord;
+  if (options.resume) {
+    run = unfinishedRun(workspace);
+    if (options.headless !== undefined) run.headless = options.headless;
+    hooks.log(`Continuing run ${run.id}: ${Object.keys(run.results).length} of ${run.plan.length} journeys already have a result.`);
+  } else {
+    const now = new Date();
+    run = {
+      id: newRunId(paths, now),
+      workspace: paths.root,
+      startedAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+      status: 'running',
+      baseUrl: config.app.baseUrl,
+      browser: config.browser.use,
+      headless: options.headless ?? !config.browser.showWindow,
+      freshLogin: options.freshLogin || !config.run.reuseLogin,
+      selection: describeSelection(options, workspace),
+      plan: plan(workspace, options),
+      results: {},
+      logins: 0,
+    };
+  }
+  run.status = 'running';
+  delete run.endedEarly;
+  saveRun(paths, run);
+
+  const report = { workspaceRoot: paths.root, reportsFolder: paths.reports, mask: (text: string) => workspace.values.mask(text) };
+  const reportFolder = path.join(paths.reports, run.id);
+  const choice = await launchBrowser(config, run.headless);
+  if (choice.note) hooks.log(choice.note);
+  run.browser = choice.name;
+  const session = new Session(config, choice);
+  control.abort = () => void session.close();
+  const visual = new LocalScreenshots();
+  const runner = new JourneyRunner(
+    { workspace, session, visual, freshLogin: run.freshLogin, noVisual: options.noVisual, reportFolder, log: hooks.log },
+    run.logins,
+  );
+
+  const total = run.plan.length;
+  let blockedInARow = 0;
+  try {
+    for (let index = 0; index < total; index += 1) {
+      const entry = run.plan[index] as { id: string; file: string };
+      if (run.results[entry.id]) continue;
+      if (control.stop) {
+        run.status = 'stopped';
+        break;
+      }
+      if (control.pause) {
+        run.status = 'paused';
+        break;
+      }
+      hooks.journeyStarted?.(entry.id, index, total);
+      const result = await runner.runJourney(entry);
+      if (control.stop) {
+        // The journey was cut off. It has no result and starts again from its first step on resume.
+        run.status = 'stopped';
+        break;
+      }
+      run.results[entry.id] = result;
+      run.logins = runner.logins;
+      saveRun(paths, run);
+      hooks.journeyFinished?.(result, index, total);
+
+      blockedInARow = result.status === 'blocked' ? blockedInARow + 1 : 0;
+      if (blockedInARow >= FLOW_FAILURES_BEFORE_STOP) {
+        run.endedEarly = `A shared flow failed ${FLOW_FAILURES_BEFORE_STOP} times in a row, so the run stopped instead of failing every journey one by one. Fix the flow, then run "autoexplore run --failed".`;
+        for (const rest of run.plan.slice(index + 1)) {
+          if (run.results[rest.id]) continue;
+          const title = existsSync(rest.file) ? (readJourneyFile(rest.file).journey?.title ?? rest.id) : rest.id;
+          run.results[rest.id] = {
+            id: rest.id,
+            file: rest.file,
+            title,
+            tags: [],
+            status: 'skipped',
+            startedAt: new Date().toISOString(),
+            durationMs: 0,
+            login: 'none',
+            steps: [],
+            warnings: [],
+            skippedBecause: 'Not run: the run stopped after a shared flow failed three times in a row.',
+          };
+        }
+        break;
+      }
+    }
+  } finally {
+    await visual.finish().catch(() => []);
+    await session.close();
+  }
+
+  if (run.status === 'running') {
+    run.status = 'finished';
+    run.finishedAt = new Date().toISOString();
+  }
+  saveRun(paths, run);
+  const written = writeRunReport(run, report);
+  return { run, report: written, exitCode: exitCodeOf(run) };
+}
+
+/** One line that sums a run up, for the terminal. */
+export function summaryLine(run: RunRecord): string {
+  const totals = totalsOf(run);
+  const parts = [`${totals.passed} passed`];
+  if (totals.failed > 0) parts.push(`${totals.failed} failed`);
+  if (totals.blocked > 0) parts.push(`${totals.blocked} blocked`);
+  if (totals.skipped > 0) parts.push(`${totals.skipped} skipped`);
+  if (totals.notRun > 0) parts.push(`${totals.notRun} not run yet`);
+  if (totals.healedSteps > 0) parts.push(`${totals.healedSteps} healed step${totals.healedSteps === 1 ? '' : 's'}`);
+  return `${totals.planned} journey${totals.planned === 1 ? '' : 's'}: ${parts.join(', ')}. Logged in ${run.logins} time${run.logins === 1 ? '' : 's'}.`;
+}

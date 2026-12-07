@@ -1,0 +1,13 @@
+journey: Broken 1, a test id that does not exist
+tags: [broken]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - click: Pay & transfer
+    target: testid=nav-pay
+  - on screen: Pay & transfer
+    route: /paymentTransfer
+  - click: PayNow
+    target: testid=card-paynw

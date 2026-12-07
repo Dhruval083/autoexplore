@@ -1,0 +1,46 @@
+journey: Transfer to my own account, dated tomorrow
+about: Moves 10.50 SGD between the two own accounts and picks tomorrow in the date picker.
+tags: [pay-and-transfer, own-account, positive]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - click: Pay & transfer
+    target: testid=nav-pay
+  - on screen: Pay & transfer
+    route: /paymentTransfer
+  - click: To my accounts
+    target: main > card[2]
+    note: This card has no test id, so it is found by its position.
+  - on screen: Transfer to my accounts
+    route: /transferToOwnAccount
+  - select: From
+    target: testid=own-from
+    option: value=acc-1
+  - select: To
+    target: form > select[2]
+    option: value=acc-2
+  - fill: Amount (SGD)
+    target: testid=own-amount
+    with: 10.50
+  - pick date: When
+    target: form > date[1]
+    date: tomorrow
+  - snapshot: Transfer to my accounts
+    ignore: form > date[1]   # "tomorrow" is another day on every run
+  - click: Next
+    target: testid=own-next
+  - on screen: Review and confirm (my accounts)
+    route: /reviewAndConfirm/own
+  - snapshot: Review and confirm (my accounts)
+    ignore: testid=line-field-when
+  - click: Confirm
+    target: testid=review-confirm
+  - on screen: Successful (my accounts)
+    route: /transferResult/own
+  - snapshot: Transfer result (my accounts)
+    ignore:
+      - testid=transfer-reference
+      - testid=transfer-time
+      - testid=line-field-when

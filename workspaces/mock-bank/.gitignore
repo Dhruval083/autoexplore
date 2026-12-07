@@ -1,0 +1,5 @@
+# Reports and machine state stay on this machine.
+reports/
+.autoexplore/
+# The copy "autoexplore record" keeps of a journey file it replaced.
+*.yaml.bak

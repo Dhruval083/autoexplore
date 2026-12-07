@@ -1,0 +1,18 @@
+journey: Check, a step whose first target no longer matches
+about: The first target is a test id that was renamed. The second one still works, so the step is "healed".
+tags: [exit-check]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - click: Pay & transfer
+    target: testid=nav-pay
+  - on screen: Pay & transfer
+    route: /paymentTransfer
+  - click: PayNow
+    target:
+      - testid=card-paynow-before-the-rename
+      - testid=card-paynow
+  - on screen: Transfer via PayNow
+    route: /payNow

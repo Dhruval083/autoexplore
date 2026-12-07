@@ -1,0 +1,6 @@
+flow: Go to the home screen
+steps:
+  - click: Accounts
+    target: testid=nav-accounts
+  - on screen: Accounts dashboard
+    route: /accountsDashboard

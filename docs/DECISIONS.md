@@ -1,0 +1,565 @@
+# Decisions
+
+Two lists. **Decided** items were stated or confirmed by the owner during the brainstorm
+(4 to 6 Dec 2026) and the review of this plan (7 Dec 2026, D-23 onwards). **Proposed** items are the planner's recommendations and need the owner's
+yes before they are treated as fixed. When a proposed item is accepted, move it to Decided
+with the date. Never change a Decided item without asking the owner.
+
+## Decided by the owner
+
+| # | Decision | Notes |
+|---|---|---|
+| D-01 | TypeScript on Playwright | Chosen on technical merit: the explorer's in-page code must be JavaScript anyway, and Playwright is TypeScript-first. The team already using Playwright is a bonus. Full reasoning in ARCHITECTURE section 3 |
+| D-02 | Journeys are YAML, readable and editable by non-technical people. No JSON for people | |
+| D-03 | No AI, local or cloud. Fully local tool | Enterprise data |
+| D-04 | Target priority: test id, then id or name, then role and structure, then visible text as the last resort when nothing else works | App is multilingual through a toggle; translation keys are not in the DOM. Changed by the owner on 6 Dec 2026: the first version said "never visible text". Details of the text tier are in P-19 |
+| D-05 | Separate explorer, runner, recorder and guide compiler, with a local control center over a CLI | Runner works without the explorer |
+| D-06 | One file per journey, in subfolders by area under `generated/`. `common/` for shared flows. `manual/` for recorded and guided journeys | `manual/` is never overwritten, and wins over `generated/` on the same path |
+| D-07 | Every journey starts with `use: common/login` and replays alone | |
+| D-08 | Journeys run one by one, never in parallel. Laptop only for now, CI kept possible | |
+| D-09 | The explorer places a `snapshot` step at each screen change. Only the runner takes the screenshot and the Applitools snapshot, in whatever language localhost shows, and not on blank pages | |
+| D-10 | Applitools is allowed | Bank has an enterprise subscription |
+| D-11 | Pages without mock data render fully white: detect, skip, list in a report | |
+| D-12 | Dropdowns: try each option once, keep a separate journey only when it changes the screen or fields. For payee or pay-from style dropdowns pick one at random | |
+| D-13 | Negative journeys are generated as separate files | The 1,500 to 2,000 target counts positive and negative together |
+| D-14 | One configured sample file is used for every upload field | No new tabs and no session timeouts in the app |
+| D-15 | Run report shows pass or fail per journey, the failure reason and a screenshot | |
+| D-16 | Human help: a seed file up front, then a stuck queue resolved through the recorder and saved as reusable rules | Goal is about 5% human effort |
+| D-17 | Guided flow is a structured waypoint file, not free sentences. Recorder is built first | Free sentences would need AI |
+| D-18 | A help page lists every YAML command, generated from the command definitions | |
+| D-19 | Development happens against a sample React + Material UI bank built for this project. Code goes to GitHub and the owner runs it on the bank machine | |
+| D-20 | Mock deletes are treated as soft. No data reset between journeys | Owner is not fully sure; see risk R-05 |
+| D-21 | The mock runs as a full-access user; all features are visible | |
+| D-22 | The app is React Router with micro-frontends through module federation on one port | Confirmed on the live login page |
+| D-23 | Every command that opens a browser can run headless, with no window, through a flag: `explore`, `run`, `guide`, `probe`, `doctor` | Asked for by the owner on 7 Dec 2026. `--headless` and `--headed` flags, a config default, and a switch in the control center. `record` is the exception because a person clicks in it. Detail in ARCHITECTURE 14.1 and CLI_COMMANDS |
+| D-24 | Links with `target="_blank"` are skipped for now | Stated by the owner on 7 Dec 2026. Never clicked; listed in the coverage report as "new-tab links skipped". May be revisited later |
+| D-25 | Every step carries its own target. There is no shared per-screen file of targets | Chosen by the owner on 7 Dec 2026 (Option B of the old question Q-01, replacing proposal P-01). `click: Next` is followed by `target: testid=paynow-next`. Each journey file holds everything the runner needs. The known cost: a renamed test id must be changed in every journey that uses it (risk R-16), which the `retarget` command handles (D-43). Detail in ARCHITECTURE 6.1 |
+| D-26 | The code stays in the local `AutoExplore` folder for now. The GitHub push starts once the initial code is done | Stated by the owner on 7 Dec 2026. No repository is created and nothing is pushed until the owner says so. Ask again at that point where to push |
+| D-27 | Maestro is ignored | Stated by the owner on 7 Dec 2026. The "Maestro AutoExplore Control" tab in the photos was an earlier experiment, tried because Maestro uses YAML. There is no prototype to build on and the YAML does not follow Maestro's |
+| D-28 | The tool targets Node 24 LTS or newer | The bank machine has Node 24 LTS or newer (owner, 7 Dec 2026). Whether it can download Playwright's browser is still open (Q-04) |
+| D-29 | Exploring and the first runs are in English only. The language toggle sits before login | Stated by the owner on 7 Dec 2026. Replaces proposal P-07. A later second-language run would switch the language inside a variant of the login flow. The live login page viewed on 6 Dec had no toggle in its DOM, so its exact place is confirmed when a second language is needed |
+| D-30 | The owner may share the `probe` report as a screenshot or a photo | Stated by the owner on 7 Dec 2026. The report is therefore built to be read from a picture: a one-screen summary first, short numbered lines, and an option to limit it to one component (P-16) |
+| D-31 | The repeating date-and-time watermark in the photos is drawn by the laptop's security software, not by the app | Stated by the owner on 7 Dec 2026. It is not part of the page, so it should not appear in screenshots taken by the browser. Confirm at Checkpoint A |
+| D-32 | A visual difference does not fail a journey. It is listed separately as a "visual difference" | Stated by the owner on 7 Dec 2026. The comparison happens only in the runner (hard rule 9): the explorer only writes `snapshot` steps |
+| D-33 | The fingerprint and "security guard" scripts seen on the live login page cause no trouble for an automated browser on localhost | Confirmed by the owner on 7 Dec 2026. `doctor` still reports whether they are loaded |
+| D-34 | "Cancel" and "go back" paths are not turned into journeys for now | Stated by the owner on 7 Dec 2026. Only forward paths become journeys. Closing the OTP dialog or pressing Go back on a review screen is not a journey |
+| D-35 | On a white page the tool never simulates browser back or refresh, because that logs the session out | Stated by the owner on 7 Dec 2026. Design consequence: after login the tool moves only by clicking, and recovers from a white page with a fresh login. The owner later confirmed that this holds everywhere in the app (D-42). Detail in ARCHITECTURE 6.6 and 6.7 |
+| D-36 | One login may be reused across the journeys of a run | Stated by the owner on 7 Dec 2026. Replaces proposal P-10. `use: common/login` means "make sure I am logged in": the runner logs in once, returns to the home screen between journeys by clicking, and logs in again after a failure, a white page, or when one journey is run alone. `--fresh-login` forces a login per journey. Every journey must still be able to run alone (D-07). Detail in ARCHITECTURE 8 |
+| D-37 | The real app has about 300 to 400 screens | Owner's estimate on 7 Dec 2026. Used to set crawl limits (default cap 600 screens) and to judge coverage at Checkpoint B |
+| D-38 | The bank's components are not stock Material UI components | Confirmed by the owner on 7 Dec 2026. `doctor` gives a first summary of which component kinds the tool recognises; `probe` gives the detail; adapters are corrected after Checkpoint A |
+| D-39 | When the explorer cannot pass a form, a person is asked to help at that moment so the crawl does not stall | Asked for by the owner on 7 Dec 2026. Two modes: `ask` (stop at the form, alert the person, wait up to a time limit, then park it) and `park` (queue it and continue). Each form needs help only once. Detail in ARCHITECTURE 7.10 |
+| D-40 | Waiting for slow and lazy-loaded pages is built in and adjustable | Asked for by the owner on 7 Dec 2026. Automatic wait-until-quiet after every step, a longer limit for the first visit to each area, a configurable list of the app's own loading indicators, a `timeout:` line on any step, and the commands `wait for:`, `wait until gone:` and `wait:`. Detail in ARCHITECTURE 6.5 |
+| D-41 | Applitools checkpoints use the Ultrafast Grid: the tool uploads a DOM snapshot of the page and Applitools draws it on its servers | Stated by the owner as the expected way on 7 Dec 2026, replacing the classic-only proposal. It is a config setting (`applitools: mode`), with classic still available. The upload then holds the page's HTML, CSS and resources, not only a picture. The owner confirms with the Q-09 details that the team's existing tests work this way. Checked against the Applitools documentation on 7 Dec 2026: https://applitools.com/docs/eyes/concepts/test-execution/ultrafast-grid |
+| D-42 | Browser back, refresh and a typed address each log the session out, everywhere in the app after login, not only on white pages | Confirmed by the owner on 7 Dec 2026 (answer to Q-15). After login the tool moves only by clicking. A page cannot be opened by its address, so on the bank app `probe` is used as `probe --after <journey>` or `probe --manual`, never `probe <route>` |
+| D-43 | A `retarget` command changes one target in every journey that uses it | Accepted by the owner on 7 Dec 2026 (was proposal P-21). Follows from D-25: a target is repeated in every journey that touches the element, so a renamed test id would otherwise mean editing many files by hand. `autoexplore retarget --from testid=old-name --to testid=new-name` changes all journeys under `generated/` and `common/` in one go. It lists the matching lines in `manual/` without changing them unless `--include-manual` is given. `--dry-run` only shows what would change |
+
+## Proposed by the planner, accepted with the plan
+
+**The owner approved the plan on 7 Dec 2026 after reviewing every document.** The items below
+were proposals at that time and are now treated as accepted as written. They stay in this
+list, and not in the table above, so it remains clear that they are the planner's design
+choices and not something the owner asked for word for word. The owner can still change any
+of them.
+
+P-01 (targets in a per-screen catalog), P-07 (explore in English), P-10 (a fresh login for
+every journey) and P-21 (the `retarget` command) are no longer in this list. The owner decided
+them: see D-25, D-29, D-36 and D-43. Their numbers are not reused.
+
+### P-02 Locator ladder with reported healing
+
+A step's `target:` line holds one target, or a short list tried in order. The explorer writes
+a single target when it is a test id, an `id` or a `name`. When the best target is weaker
+(structure, or visible text), it writes up to three, best first. If the first fails and a later
+one works, the step passes and the report says "healed", with the file and line to update.
+Rule-based, no AI. Alternative: fail at once on the first target; stricter but noisier while
+test ids are still being added.
+
+### P-03 Own executor on the Playwright library, not the Playwright Test runner
+
+Explorer and recorder need the library API anyway, and one engine keeps behaviour identical in
+all tools. We keep traces on failure and add JUnit output for CI later. Alternative: generate
+Playwright Test cases from YAML; gives sharding and reporters for free but splits the engine.
+
+### P-04 Custom recorder instead of Playwright's code generator
+
+Playwright's recorder puts text and accessible-name locators first. D-04 puts text last.
+
+### P-05 Random dropdown picks are frozen into the journey
+
+The explorer picks at random with a fixed seed and writes the chosen position (`option: 2`).
+Replays are then repeatable and visual baselines stay stable. `option: random` exists for
+people who want a fresh pick each run.
+
+### P-06 Dates are relative
+
+`today`, `tomorrow`, `in 7 days`. A fixed date would start failing once it is in the past.
+
+### P-08 A negative journey is saved only when the app visibly rejects the input
+
+If the mock accepts bad input, it is listed as a finding. Otherwise the suite would contain
+journeys that fail from day one.
+
+### P-09 Every generated journey is replayed once before it is saved
+
+Why: while exploring, the tool reaches a screen after doing many other things in the same
+session. A path it writes down may work only because of something done earlier in the crawl,
+such as a payee it added, or a dropdown that remembered a choice. Saved as it is, that journey
+would fail the first time it is run alone, with no clue why.
+
+- Right after a journey is written, it is run once from a fresh login, even though normal
+  runs reuse one login (D-36). That proves the journey works alone.
+- Pass: it is saved under `generated/`. Fail: it is saved under `generated/_unverified/` with
+  the reason, so the main set holds only journeys known to work.
+- The extra visit also shows which parts of a page change on every visit (reference number,
+  time), which become `ignore:` lines for the visual check.
+- Cost: the first crawl takes roughly twice as long. Regression runs are not slowed down.
+  `verify new journeys: no` in the seed switches it off for a faster crawl.
+
+### P-11 Applitools: one test per journey, one batch per run
+
+- The mode is no longer part of this proposal. The owner expects Ultrafast Grid checkpoints
+  (D-41), so that is the default and classic is a setting. The first version of this plan
+  proposed classic only.
+- Volume: every journey passes through the dashboard and a hub page, so 2,000 journeys send
+  roughly 10,000 checkpoints per full run, most of them repeats. Option to add: capture each
+  distinct screen state once per run and store baselines per screen instead of per journey.
+- Owner's view on 7 Dec 2026: keep it per journey, so each positive and each negative journey
+  is its own Applitools test, and go according to the Applitools quota. The owner will confirm
+  the quota later (Q-10). Per-screen capture is added only if the quota requires it.
+- In Ultrafast Grid mode every browser and size listed in the config multiplies the number of
+  checkpoints, so the default is one: Chrome at the configured window size.
+- A visual difference never fails the journey; it is listed separately (D-32).
+
+### P-12 Mock bank: neutral branding, lazy routes first
+
+"Demo Bank" name and plain styling, no real bank's logo. Areas are lazy-loaded with a delay to
+imitate micro-frontends. Real module federation in the mock is optional later work.
+
+### P-13 Repository shape
+
+npm workspaces: `packages/engine` (one package, modules by folder), `apps/control-center`,
+`apps/mock-bank`, plus `workspaces/mock-bank`. The bank app's workspace is a separate folder
+outside this repository.
+
+### P-14 Machine state is JSON under `.autoexplore/`
+
+Explore graph and run history are not meant for people, so D-02 does not apply to them.
+
+### P-15 Read React props to find click handlers
+
+`__reactProps$…` on DOM nodes reveals `onClick` on plain `div` cards. Optional extra tier:
+component names and keys in dev builds. Needs a check on the real app at Checkpoint A.
+
+### P-16 `probe` command
+
+Writes a text-free structural report of a page so adapter problems on the bank machine can be
+diagnosed without any page content. The owner shares it as a screenshot or a photo (D-30), so
+the report opens with a summary that fits one screen, uses short numbered lines, and can be
+limited to one component with `--only`. Because a page cannot be opened by its address on the
+bank app (D-42), `probe` reaches the page by replaying a journey (`--after`) or by letting a
+person click there (`--manual`).
+
+### P-17 Tool name `autoexplore`
+
+Matches the project folder. There is no earlier prototype or name to follow (D-27).
+
+### P-18 Text-only YAML values
+
+Journey files are parsed so that `25.00`, `+6581234567` and `yes` stay exactly as typed.
+
+### P-19 How the visible-text tier behaves (detail of D-04)
+
+- `text=...` is the last rung of the locator ladder, below structure.
+- When writing: explorer and recorder make `text=` a step's main target only when no
+  text-free target finds the element uniquely and repeatably. When the best target is
+  structural, the text seen is added as the last entry of that step's `target:` list. When the
+  best target is a test id, an `id` or a `name`, no text target is written.
+- When replaying: the runner tries text only after every text-free target has failed. It must
+  match exactly one element of the same kind. A step that passes this way is reported as
+  "healed by text".
+- Cost: a text target works only in the language it was recorded in. Such elements are
+  listed first in the test-id worklist, and `lint` warns about them.
+- Placeholder, `aria-label` and `title` are still never used.
+- Screen fingerprints and the `route:` check of `on screen` stay text-free, so screens are
+  still recognized in every language.
+
+### P-20 Runs and crawls pause and resume from where they stopped
+
+Asked about by the owner on 7 Dec 2026. Results are saved after every journey. Pause lets the
+current journey finish; resume continues with the first journey that has no result. A journey
+cut off midway restarts from its own first step. A resumed run keeps one report and one
+Applitools batch. Detail in ARCHITECTURE 8.1.
+
+### P-22 Options with the same screen shape are grouped, and every such decision is reported
+
+Answers the owner's question of 7 Dec 2026 on telling real journeys from mere options. Each
+tab, dropdown option and radio is tried once and the shape of the screen is compared (fields
+and buttons present, no text, no values). Same shape means it is only a value: no extra
+journey. Options with the same new shape are grouped into one journey. The coverage report
+lists each decision ("Purpose: 12 options, 2 shapes, 2 journeys") and the seed can overrule
+it. Detail in ARCHITECTURE 7.6.
+
+### P-23 A shared flow `common/go-home` returns to the home screen between journeys
+
+Follows from D-35 and D-36. Since the tool may not type an address after login, it needs a
+click that leads home: normally the first item of the top menu. Recorded once per app, like
+the login flow. If it fails, the runner falls back to a fresh login.
+
+## Decided while building
+
+Choices made by the builder during a phase. Each one follows from the approved plan or fills
+in a detail the plan left open. The owner can change any of them. Numbers start with B.
+
+### B-01 Exact versions, and which major versions (Phase 1)
+
+Every dependency is pinned to an exact version, so the laptop, the bank machine and the build
+container install the same thing. The versions are listed in ARCHITECTURE section 3.
+The sample bank stays on React 18, React Router 7 and Material UI 6 because the real app runs
+those; newer major versions exist and were not used. The tools (TypeScript, ESLint, Vitest,
+Vite, Playwright) are the newest stable versions that work together: TypeScript is 6.0
+because `typescript-eslint` does not support 7 yet.
+
+### B-02 One table for the module boundaries (Phase 1)
+
+`packages/engine/boundaries.config.js` says which engine module may import which. The lint
+rule is built from it, and a test reads every import and checks the same table. `report` and
+`visual` may import only `core`; `server` may import everything except `cli`. The first plan
+listed these three only in the picture, not in the table.
+
+### B-03 The sample bank is built from two lists, and so is its answer key (Phase 1)
+
+`src/app/screens.ts` lists every screen and `src/app/flows.ts` lists every journey and rule.
+The routes come from the first list. `GROUND_TRUTH.md` is generated from both. Tests fail
+when the file is stale, when a listed screen has no page, and when a "bad value" in the answer
+key is not rejected by the real rule with the stated message. Why: an answer key typed by hand
+drifts away from the app, and then the explorer is measured against something untrue.
+
+### B-04 Three loading behaviours in the sample bank, and one more settle condition (Phase 1)
+
+While building, the first slow page showed no loader at all: the address changed and the old
+page stayed for 2.5 seconds. That is how React Router 7 behaves with lazily loaded pages, and
+the real app uses the same router. So the sample bank now has all three cases on purpose:
+Pay & transfer shows a Material UI spinner, Wealth shows the bank's own loader with no role,
+and Accounts, Services and Profile show nothing while they load. And settle gets one more
+condition, to be built in Phase 2: after an action that changed the address, the page content
+must have changed too before the page counts as ready (ARCHITECTURE 6.5, risk R-19).
+
+### B-05 How the sample bank's session behaves (Phase 1)
+
+The session and all data are held in memory only, so a reload or a typed address starts over
+at the login page, as the owner described for the real app (D-35, D-42). The back button leads
+to "You have been logged out"; that page ends the session, and "Log in again" loads the app
+anew. After any new login the data is as at the start. The chosen language is remembered by
+the browser, so it survives the reload that every new login involves.
+
+### B-06 The sample bank's login is public (Phase 1)
+
+Username `demo.user`, password `Demo@1234`. They are shown on the login page and in the
+README, because they protect nothing. Hard rule 11 (no secrets in git) is about real
+passwords and keys; the tool will still read even this password from the secrets file, so the
+same journey files work on the bank app.
+
+### B-07 Nothing extra to download for the sample bank (Phase 1)
+
+Icons are drawn inline, so no icon package is installed. The sample bank's own browser check
+(`npm run mock:e2e`) uses the Chrome already installed on the machine, so Playwright's browser
+download is not needed for it. Whether the bank machine can download Playwright's browser is
+still open (Q-04).
+
+### B-08 Development on Node 22.12 or newer, target Node 24 (Phase 1)
+
+`package.json` accepts Node 22.12 and up, because the build container has Node 22. The target
+stays Node 24 LTS (D-28): the checks, the build and the browser check were also run on 24.23.0.
+
+### B-09 The sample bank's workspace files move to Phase 2 (Phase 1)
+
+Config, seed, data rules and the shared login and go-home flows for the sample bank are
+written in Phase 2, together with the code that reads them. Written earlier they could not be
+checked by anything, and would likely not match the parser.
+
+### B-10 The sample workspace's secrets file is committed, on purpose (Phase 2)
+
+`workspaces/mock-bank/secrets.local.yaml` holds the sample bank's public login (B-06), so the
+sample journeys run straight after `npm install`. It is the only secrets file in git: the
+root `.gitignore` ignores every `secrets.local.yaml` and then makes this one exception. A
+workspace made with `autoexplore init` gets its own `.gitignore` that keeps its secrets file
+out of git.
+
+### B-11 A wait that runs out does not fail the step (Phase 2)
+
+Settle waits for the page to go quiet. Some pages never do, for example one with a rotating
+banner. So when that wait runs out, the step gets a remark, the journey gets a warning, and
+the next step is tried. If a later step then fails, the wait that ran out becomes its reason
+("Timeout", with what was still going on). Why: failing at once would break journeys on pages
+that work fine for a person, and hiding it would lose the best clue when something does fail.
+
+### B-12 A value that changes on every run is left out of the snapshot (Phase 2)
+
+Comparing the pictures of two runs showed two things that differ every time on the sample
+bank: the greeting and login time on the dashboard, and the date of a transfer "tomorrow". A
+snapshot with such a value would show a visual difference in Applitools on every run. So:
+
+- the journey lists the element under `ignore:` on its `snapshot` step;
+- the sample bank got test ids for these values (`dashboard-greeting`,
+  `dashboard-last-login`, and `line-...` on each value of a review screen), because a plain
+  line of text has no other text-free target;
+- to build in Phase 5: the explorer already plans to visit a screen twice and put whatever
+  differs under `ignore:` (risk R-07). A date written as `tomorrow` is the same on two visits
+  on one day, so that check cannot see it. The explorer therefore also adds, by rule, every
+  date field it fills with a relative date, and the place that date is shown again;
+- nothing new is asked of a person. `css=` is the way out for a journey written by hand when
+  an element has no other target.
+
+### B-13 Failure reasons: four more, and a fixed order (Phase 2)
+
+The plan listed eight reasons. Building the runner needed four more: "Check failed" (an
+`expect` step did not hold), "Step could not be done" (the element was found but the action
+failed), "Journey file error" (the file has a mistake `lint` reports), and "Address changed,
+page did not" (B-04). The rules are tried in one fixed order, written in ARCHITECTURE
+section 8, so the same facts always give the same reason. The order puts what the app did
+wrong (blank page, app error, a field marked invalid) before what the step could not find,
+because that is the cause and the missing element is only the effect.
+
+A journey stopped by a failed shared flow is "blocked", not "failed", and journeys the run
+never reached are "skipped". A paused or stopped run ends with exit code 130, the usual code
+for Ctrl+C, so a script can tell it from a run that failed.
+
+### B-14 What a trace may record (Phase 2)
+
+A Playwright trace keeps every value typed into the page. The runner therefore starts the
+trace after the login flow, and takes no trace at all for a journey that types a `${...}`
+secret. `save a trace on failure: no` in the config switches traces off. Checked by opening
+the traces of failed runs: none contains the login password.
+
+### B-15 "Found by text" and "healed by text" (Phase 2)
+
+Two different things were both called "healed by text" in the plan. They are now told apart:
+a step whose first or only target is `text=` is **found by text** every time it runs; a step
+whose earlier targets failed and whose `text=` fallback worked is **healed by text**. Both are
+counted together, both are warned about by `lint`, and both put the element at the top of the
+test-id worklist. When a step has several targets, the first is tried alone for one second
+before the fallbacks get a turn, so a fallback cannot match something else while the page is
+still drawing.
+
+### B-16 Two flow names the runner knows (Phase 2)
+
+`journeys/common/login.yaml` and `journeys/common/go-home.yaml` are fixed names. The runner
+needs to know which flow logs in (to reuse one login, D-36) and which leads home (D-35), and a
+setting for two names nobody will change is one more thing to get wrong. A journey that must
+start logged out, such as a wrong-password journey, writes `use: []`.
+
+### B-17 The help page is generated in place (Phase 2)
+
+`autoexplore commands --write` rewrites only the parts of `docs/YAML_COMMANDS.md` that sit
+between `<!-- generated: ... -->` markers: the five command tables, the table of shared step
+lines, the list of commands that need no target, and the words allowed in a target. The
+explanations around them are written by hand and kept. A unit test fails when the page and
+the tool disagree, and another runs every example of the page through the parser.
+
+### B-18 Pictures with and without a window (Phase 2)
+
+The exit check "the same screenshots with `--headless` and with `--headed`" holds to the eye
+and for Applitools, and almost byte for byte: on the sample bank 11 or 12 of 13 pictures are
+identical files, and the others differ by one colour level out of 255 on six to eight pixels
+at the rounded edge of a border. Which pictures they are changes from one pair of runs to the
+next, so it is rounding inside Chrome and nothing in the page. The check therefore accepts a picture
+when no pixel is off by more than 2 of 255 and at most 200 pixels differ at all, and it
+reports how many pictures were identical.
+
+### B-19 The exit checks are a script that drives the real command (Phase 2)
+
+`npm run e2e` runs the Phase 2 exit checks: 14 checks that start the real `autoexplore`
+command, in copies of the sample workspace, against the sample bank in English and then in
+Chinese. It builds the sample bank and serves the build on port 3210, so it can run while
+`npm run mock` is open (Vite allows one development server per project) and so nothing is
+compiled in the middle of a journey. `VITE_DEFAULT_LANGUAGE=zh` makes the sample bank start
+in Chinese; without it nothing changes. Logic that needs no browser is covered by unit tests
+(`npm test`).
+
+### B-20 Small rules of the journey reader (Phase 2)
+
+- A file that is not valid YAML gives one message, for the broken line. Follow-up messages
+  about the rest of the file would only mislead.
+- A typo is matched to the closest known word when it is at most one edit away for short
+  words, more for long ones. Two swapped letters count as one edit.
+- A missing setting is reported at the section it belongs in; an unknown one at its own line.
+- The browser named in the config is tried first. If it cannot be started the other one is
+  tried and the report says so (bundled Chromium and installed Chrome, Q-04).
+
+### B-21 The recorder: the page says what was done, Node builds the steps (Phase 3)
+
+The listener in the page works out what an action was and which element it was done to,
+because only the page can see that: which dropdown an option list belongs to, which field a
+calendar belongs to, that six boxes are one one-time password. It sends one small message per
+action. Everything after that is plain logic outside the browser: merging keystrokes into one
+`fill`, adding `on screen` and `snapshot`, swapping secrets for their `${...}` names. That
+part is covered by unit tests; the listener is covered by the exit checks in a real browser.
+
+The targets of an element are built by the core's page script, not by the recorder, so the
+explorer will use the very same code in Phase 4. Each candidate target is tried on the page
+with the runner's resolver and kept only when it finds exactly that element.
+
+### B-22 What counts as a new screen while recording (Phase 3)
+
+A screen is the address (path only) plus "a dialog is open". Each action carries the screen
+it happened on, and the page also reports a new screen once it has gone quiet, so that a
+lazily loaded page is named by its own heading and not by the one before it (R-19). A
+calendar or dropdown popup is not a screen, even when the app gives it the role `dialog`, as
+the sample bank's date picker does. A journey gets `snapshot` after every `on screen` and at
+its end. A shared flow gets none, because a flow runs before many journeys and its pictures
+would be the same every time.
+
+### B-23 Secrets in a recording (Phase 3)
+
+The plan said passwords are saved as `${login.password}`, never as typed. In detail:
+
+- any typed value that equals a value in `secrets.local.yaml` is written as that value's
+  name, in whichever field it was typed. This is how the user name becomes
+  `${login.username}`;
+- any other text typed into a password field is not written at all. The step gets
+  `with: ${recorded.<field name>}` and the terminal says which line to add to the secrets
+  file. The recorder does not write into the secrets file by itself;
+- to compare, the typed text reaches the tool's own process on the same machine. It is not
+  logged, traced or saved, and the recorder takes no trace or video.
+
+Text typed into an ordinary field is written as typed, as the plan says. A person who types
+something private into an ordinary field should reword that line before sharing the file.
+
+### B-24 `--after`, and a file that exists already (Phase 3)
+
+Every journey must run alone. So `record --name X --after <journey>` writes a journey that
+begins with a copy of that journey's steps, and `--after <shared flow>` adds the flow to the
+`use:` line. A file with the same name is not lost: it is kept beside the new one as
+`<name>.yaml.bak`, which no command reads.
+
+### B-25 `press` may carry a target (Phase 3)
+
+`fill` leaves the field, the way a person does before the app checks a value. A recorded
+"Enter in the search box" would therefore be pressed nowhere on replay. `press` now takes an
+optional `target:`: with one, the key is pressed in that element; without one, wherever the
+focus is, as before. No existing journey changes.
+
+### B-26 What `probe` writes (Phase 3)
+
+The plan said: tags, roles, `Mui*` class names and attribute names, no text and no values.
+Two things were needed on top to make the report useful for correcting an adapter, and both
+were kept inside "structure, not content":
+
+- the value of a fixed list of state attributes whose values are technical words, such as
+  `aria-expanded=false` or `type=text`;
+- for any other attribute the shape of its value and nothing else: `digits(13)`, `text(8)`,
+  `empty`. This shows, for example, whether a calendar writes its days as milliseconds.
+
+The app's own class names are left out and only counted, unless the person adds
+`--own-classes`. They are not content, and they are the clearest sign of how the bank's own
+components are built, but what leaves the bank machine is the owner's decision, so the
+default stays with what the plan promised. Test ids, names and ids are never written: the
+report says only that an element has one.
+
+`probe <route>` is refused while `back and reload log out: yes` is set, because typing an
+address would log the session out (D-42). `probe` never chooses an option or presses a
+button of the app: with `--popups` it opens a list or a calendar and closes it with Escape.
+
+### B-27 How the recorder is checked without a person (Phase 3)
+
+The exit check "a person records the PayNow flow by clicking" is run by a script that plays
+the person. The real `autoexplore record` command is started with
+`AUTOEXPLORE_RECORD_DRIVER=<script>`; the script gets the recorder's own browser page and
+clicks and types in it key by key, through the browser's input system, which produces the
+same events as a hand on a mouse. Everything from the page listener to the saved file runs
+exactly as for a person. The variable is for the tool's own checks and prints a line when it
+is used. What a script cannot show is whether recording feels right to a person; the owner
+tries that on the sample bank or at Checkpoint A.
+
+### B-28 What was typed is decided when the typing ends (Phase 3)
+
+The first version asked, at every key, whether the field held a secret. A password typed key
+by key was then reported as "not in the secrets file" for its first letters, although the
+finished password was in it. So the step builder keeps what a field holds in memory and
+decides once, when the person leaves the field: a value of the secrets file becomes its
+name, any other password becomes `${recorded.<field>}`. The same unknown password typed into
+a second field gets the same name, so "new password" and "confirm new password" ask for one
+line in the secrets file, not two. Two different unknown passwords never share a name.
+
+### B-29 The click a browser makes after Enter is not a step (Phase 3)
+
+Enter in a field of a form makes the browser itself click the form's submit button, and that
+click looks like a person's. Recorded as it comes, a replay would press Enter, leave the
+page, and then fail to find the button. The page listener therefore drops a click that was
+made by the keyboard (not by a pointer), on another element, right after Enter in a field.
+`press: Enter` with the field as its target says what the person did.
+
+The opposite case exists too. Enter or Space on a menu item or on an option of an open list
+produces no click at all: these are list items, not buttons, and Material UI acts on the key
+itself. A listener that waits for clicks would lose the step silently, and the journey would
+replay wrongly. So the listener also hears Enter and Space on such elements and writes the
+step a click on them gives. Real buttons and links are left to the click the browser makes.
+
+### B-30 The probe report: tags, limits, and how "no content" is checked (Phase 3)
+
+- Every line has a tag of its own (`E3`, `E3a`, `E3b`), not only every entry, because the
+  owner points at lines in a photo (D-30).
+- With `--popups` at most four of each kind are opened, and none after one that did not
+  close with Escape. A page with twenty dropdowns built the same way needs no twenty
+  entries, and a popup left open would be in the way of the next one and of the person.
+- What a click draws for a moment (Material UI's ripple) is not counted as "appeared".
+- A part of the page's address that looks like a record number is replaced by its shape.
+- "No content in the report" is not left to reading the code. Exit check T probes a page of
+  the sample bank and searches the report for every test id, every sentence of the text
+  table and every value of the mock data. On the first run it looked for 60 test ids, 164
+  sentences and 34 values, and found none.
+
+### B-31 Smaller choices made while building the recorder (Phase 3)
+
+- A shared flow recorded with `--after <flow>` logs in first, like a journey does. Only a
+  flow recorded with no `--after` starts logged out, on the login page.
+- Going back to a page after a dialog closes is a new screen, so it gets `on screen` and
+  `snapshot` again. The recorder cannot know whether the page changed behind the dialog
+  (after "Save" it did, after Escape it did not). The person deletes what is not wanted.
+  When Applitools is added, two checkpoints of one journey may then carry the same name;
+  how they are told apart is settled in that phase.
+- The name of a screen is the heading the page shows, as it is. Names are for people and
+  are never matched, so the person may reword them. The two pages the config knows are the
+  exception: see B-32.
+- The exit checks replay every recording made in English against the sample bank in
+  Chinese, with no healed step allowed. That is the proof that what the recorder writes
+  first on each step is text-free.
+
+### B-32 What `doctor` prints is safe to pass on, and the home page is called "Home"
+
+Found while preparing Checkpoint A, where the owner sends a photo of the `doctor` output.
+
+- **The problem.** When the login or go-home flow failed, `doctor` printed the failing step
+  as written and the full message. A step as written holds the words on the page
+  (`click: Pay & transfer`), the message quotes targets (`testid=...`, `text=...`), and an
+  app error is quoted as the app wrote it. A recorded flow also began with
+  `on screen: Good evening, <name>`, because the home page's heading is a greeting.
+- **Decision for `doctor`.** By default it prints only what cannot come from the page: the
+  reason from the fixed list, the file, the line and the command of the failing step. A flow
+  file with mistakes is reported with its line numbers. Test ids used twice are counted, not
+  listed. The home folder in a browser error is written as `~`, because its name is the
+  person's login name. `--details` adds the rest, each line marked `detail:`, with a notice
+  that this output is not for passing on.
+- **Decision for the recorder.** The screen at the config's `home page` is always named
+  "Home" and the one at `login page` "Login", whatever heading they show. Other screens keep
+  their heading. So a recorded journey starts with `on screen: Home`, and the snapshot of
+  the home page keeps one name whatever the time of day.
+- **To make it possible** a failure now also carries the step's command and, for a failure
+  inside a shared flow, the reason inside the flow (`cause`). Both are additions to
+  `results.json`; nothing that reads it had to change.
+- **How it is checked.** Exit check J breaks the login flow with a step whose label is a
+  sentence of the sample bank and whose target is one of its test ids, then compares the
+  output with every test id, sentence and value of the sample bank, as check T does for
+  `probe`. With `--details` the same words must be there.
+
+## Alternatives looked at and not chosen
+
+| Option | Why not |
+|---|---|
+| Per-screen catalog of targets, with journeys using names only (the old P-01) | The owner chose targets on every step (D-25), so that each journey file is complete by itself |
+| Python for the engine | Owner chose TypeScript; shares the app's ecosystem and the team's Playwright skills |
+| Maestro for web | The owner tried it earlier and said to ignore it (D-27). Its web support is in beta, Chromium only, and it "prioritizes user-visible text", where D-04 uses text only as the last resort. It also has no explorer. Source: https://docs.maestro.dev/get-started/supported-platform/web-browser (read 6 Dec 2026) |
+| Gherkin / Cucumber | Sentences need hand-written step code; harder to generate and to keep in sync |
+| Crawl by URL list or sitemap | Routes are flat and many screens are reached only through cards and buttons |
+| Translation keys as targets | Not exposed in the DOM. Possible later if the app exposes its i18n instance in dev builds |
+| Reset mock data before each journey | No reset mechanism is confirmed; deletes are soft (D-20) |

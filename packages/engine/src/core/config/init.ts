@@ -1,0 +1,157 @@
+// `autoexplore init`: creates the folder and starter files for a new app.
+// A file that already exists is never overwritten.
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { CONFIG_FILE, DATA_RULES_FILE, SECRETS_FILE, SEED_FILE, workspacePaths } from './workspace.js';
+
+const CONFIG = `# Settings for one app. Explained in docs/ARCHITECTURE.md, section 15.
+app:
+  base url: http://localhost:3000
+  login page: /auth/
+  home page: /accountsDashboard
+  back and reload log out: yes   # the tool then moves only by clicking after login
+browser:
+  use: chromium            # or: chrome (the installed one)
+  show window: yes         # no = headless. --headless and --headed override this per command
+  window size: 1440 x 900  # same in both modes, so snapshots match
+test id attributes: [data-testid]
+targets:
+  write fallbacks: when weak   # or: always
+timeouts:
+  step: 15 seconds
+  first visit to an area: 60 seconds   # lazy-loaded parts of the app
+  settle quiet time: 300 ms
+busy indicators: []          # extra targets that mean "still loading", e.g. [testid=page-loader]
+run:
+  one at a time: yes
+  reuse login across journeys: yes   # no = a fresh login for every journey, same as --fresh-login
+  save a trace on failure: yes       # a trace can hold page content; it stays in reports/
+applitools:
+  enabled: no
+  mode: ultrafast grid       # or: classic (picture taken on the laptop)
+  browsers: [chrome 1440 x 900]
+  server url: https://eyes.applitools.com
+  app name: My app
+  match level: Strict
+`;
+
+const SEED = `# Starting hints for the explorer. Explained in docs/ARCHITECTURE.md, section 15.
+entry points: []
+do not click:
+  - Log out
+  - route: /auth/logout
+  - external links
+  - links that open a new tab
+dropdowns:
+  pick one at random: []
+  try every option: []
+limits:
+  steps per journey: 25
+  options to try: 10
+  rows per list: 1
+  total screens: 600
+when stuck: ask            # or: park
+ask timeout: 5 minutes
+verify new journeys: yes
+otp: "123456"
+upload file: fixtures/sample-upload.pdf
+random seed: 20261206
+`;
+
+const DATA_RULES = `# Sample values for form fields. Explained in docs/ARCHITECTURE.md, section 15.
+rules:
+  - field looks like: [amount, amt]
+    use: "25.00"
+    invalid: ["0", "-5", "abc", "999999999999"]
+  - field looks like: [mobile, phone]
+    use: "+6581234567"
+  - field looks like: [email]
+    use: test.user@example.com
+`;
+
+const SECRETS = `# Login and keys for this app. This file is never committed to git.
+# Journeys use these values as \${login.username} and \${login.password}.
+# The same values can be given as environment variables instead:
+# AUTOEXPLORE_LOGIN_USERNAME, AUTOEXPLORE_LOGIN_PASSWORD.
+login:
+  username: ""
+  password: ""
+`;
+
+const LOGIN_FLOW = `# The login flow. Complete the targets, or record it:
+#   autoexplore record --flow common/login
+flow: Log in
+steps:
+  - open: /auth/
+  - on screen: Login
+    route: /auth/
+  - fill: Username
+    target: form > textbox[1]
+    with: \${login.username}
+  - fill: Password
+    target: type=password
+    with: \${login.password}
+  - click: Log in
+    target: form > button[last]
+  - on screen: Home
+    route: /accountsDashboard
+`;
+
+const HOME_FLOW = `# The click that leads back to the home screen between journeys. Never a typed address.
+# Complete the target, or record it:
+#   autoexplore record --flow common/go-home --after common/login
+flow: Go to the home screen
+steps:
+  - click: Home
+    target: link=/accountsDashboard
+  - on screen: Home
+    route: /accountsDashboard
+`;
+
+const GITIGNORE = `# Secrets, reports and machine state stay on this machine.
+${SECRETS_FILE}
+reports/
+.autoexplore/
+# The copy "autoexplore record" keeps of a journey file it replaced.
+*.yaml.bak
+`;
+
+export interface InitResult {
+  root: string;
+  created: string[];
+  kept: string[];
+}
+
+export function createWorkspace(folder: string): InitResult {
+  const paths = workspacePaths(folder);
+  const result: InitResult = { root: paths.root, created: [], kept: [] };
+  const relative = (file: string): string => path.relative(paths.root, file) || '.';
+
+  for (const directory of [paths.root, paths.common, paths.generated, paths.manual, paths.guides, paths.reports, path.join(paths.root, 'fixtures')]) {
+    mkdirSync(directory, { recursive: true });
+  }
+  const files: Array<[string, string]> = [
+    [paths.configFile, CONFIG],
+    [paths.seedFile, SEED],
+    [paths.dataRulesFile, DATA_RULES],
+    [paths.secretsFile, SECRETS],
+    [path.join(paths.common, 'login.yaml'), LOGIN_FLOW],
+    [path.join(paths.common, 'go-home.yaml'), HOME_FLOW],
+    [path.join(paths.root, '.gitignore'), GITIGNORE],
+  ];
+  for (const [file, content] of files) {
+    if (existsSync(file)) {
+      result.kept.push(relative(file));
+    } else {
+      writeFileSync(file, content, 'utf8');
+      result.created.push(relative(file));
+    }
+  }
+  for (const directory of [paths.generated, paths.manual, paths.guides]) {
+    const keep = path.join(directory, '.gitkeep');
+    if (!existsSync(keep)) writeFileSync(keep, '', 'utf8');
+  }
+  return result;
+}
+
+export const starterFiles = [CONFIG_FILE, SEED_FILE, DATA_RULES_FILE, SECRETS_FILE];

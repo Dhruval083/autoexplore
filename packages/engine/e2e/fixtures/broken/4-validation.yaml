@@ -1,0 +1,26 @@
+journey: Broken 4, a value the app rejects
+tags: [broken]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - click: Pay & transfer
+    target: testid=nav-pay
+  - click: PayNow
+    target: testid=card-paynow
+  - on screen: Transfer via PayNow
+    route: /payNow
+  - fill: Mobile no.
+    target: name=mobileNumber
+    with: 12345
+  - select: From
+    target: testid=paynow-from-account
+    option: 1
+  - fill: Amount (SGD)
+    target: testid=paynow-amount
+    with: 25.00
+  - click: Next
+    target: testid=paynow-next
+  - on screen: Review and confirm (PayNow)
+    route: /reviewAndConfirm/paynow

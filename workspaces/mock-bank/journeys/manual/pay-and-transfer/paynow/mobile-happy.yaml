@@ -1,0 +1,56 @@
+journey: PayNow to a mobile number
+about: Sends 25.00 SGD by PayNow to a mobile number and checks the result screen.
+tags: [pay-and-transfer, paynow, positive]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - snapshot: Accounts dashboard
+    ignore:   # the greeting follows the time of day, and the time changes on every login
+      - testid=dashboard-greeting
+      - testid=dashboard-last-login
+  - click: Pay & transfer
+    target: testid=nav-pay
+  - on screen: Pay & transfer
+    route: /paymentTransfer
+  - snapshot
+  - click: PayNow
+    target: testid=card-paynow
+  - on screen: Transfer via PayNow
+    route: /payNow
+  - click: Mobile
+    target: testid=paynow-tab-mobile
+  - fill: Mobile no.
+    target: name=mobileNumber
+    with: +6581234567
+  - select: From
+    target: testid=paynow-from-account
+    option: 1
+  - fill: Amount (SGD)
+    target: testid=paynow-amount
+    with: 25.00
+  - fill: Comments (optional)
+    target: form > textbox[3]
+    with: Test transfer
+  - snapshot
+  - click: Next
+    target: testid=paynow-next
+  - on screen: Review and confirm (PayNow)
+    route: /reviewAndConfirm/paynow
+  - snapshot
+  - click: Confirm
+    target: testid=review-confirm
+  - on screen: Verify yourself
+    target: dialog
+  - fill: One-time password
+    target: dialog > otp[1]
+    with: 123456
+  - click: Submit
+    target: testid=otp-submit
+  - on screen: Successful (PayNow)
+    route: /transferResult/paynow
+  - snapshot: Transfer result (PayNow)
+    ignore:
+      - testid=transfer-reference
+      - testid=transfer-time

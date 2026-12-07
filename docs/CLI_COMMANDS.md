@@ -1,0 +1,645 @@
+# Command guide
+
+Status: `init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report` (Phase 2), `record`
+and `probe` (Phase 3) are built and work as described here. `explore`, `guide` and `ui` are
+planned: this file describes how they will behave, and until their phase arrives they answer
+"not built yet" and end with code 2. Option names of the planned commands may change slightly
+during the build; this file is updated when they do.
+
+**How to type the command.** From the `AutoExplore` folder, after `npm install`, the command is
+`npx autoexplore ...`. The examples below leave the `npx` out. A command works on the workspace
+folder you are in, so go there first (`cd workspaces/mock-bank`), or name it with
+`--workspace workspaces/mock-bank`.
+
+This guide covers the commands typed in a terminal (`autoexplore ...`). The words used inside
+journey files (`click`, `fill`, `snapshot`) are in `YAML_COMMANDS.md`. Every command here can
+also be started from the control center page. What a person has to do around these commands,
+and when, is in `HUMAN_EFFORT.md`.
+
+## 1. All commands at a glance
+
+| Command | In one line | Opens a browser | Changes files |
+|---|---|---|---|
+| `init` | Creates the folder and starter files for a new app | no | yes, new workspace |
+| `doctor` | Checks that everything is set up and login works | yes | no |
+| `probe` | Describes how one page is built, without its text | yes | one report file |
+| `explore` | Crawls the app by itself and writes journeys | yes | generated journeys, reports |
+| `run` | Replays journeys and reports pass or fail | yes | a run report |
+| `record` | You click, it writes the journey | yes, always visible | one manual journey |
+| `guide` | Turns a short waypoint list into a full journey | yes | one manual journey |
+| `lint` | Checks journey files for mistakes | no | no |
+| `retarget` | Changes one target in every journey, after a test id was renamed | no | journeys that use that target |
+| `commands` | Shows the list of words allowed in journey files | no | optional, the help page |
+| `report` | Opens the latest report | no | no |
+| `ui` | Starts the control center page | no (see 3.11) | no |
+
+Built today: `init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report`.
+
+## 2. Options that work on every command
+
+| Option | Meaning |
+|---|---|
+| `--workspace <folder>` | Which app's workspace to use. Default: the folder you are in |
+| `--headless` | Run the browser with no window on screen |
+| `--headed` | Show the browser window |
+| `--help` | Show the options of that command |
+
+**Exit codes.** Every command ends with a number that a script can read.
+
+| Code | Meaning |
+|---|---|
+| 0 | Done, and nothing is wrong |
+| 1 | It worked, and found something: a journey failed, was blocked or was not run, or `lint` found an error |
+| 2 | The setup is wrong: no workspace here, a mistake in the config, an option that does not exist, nothing to run, `doctor` found a problem, or the command is not built yet |
+| 130 | A run was paused or stopped before its end (Ctrl+C). Continue it with `run --resume` |
+
+### Headless mode
+
+Headless means the browser works in the background with no window. It suits long unattended
+jobs: it does not take over the screen, and it is usually a little faster.
+
+| Command | `--headless` available | Notes |
+|---|---|---|
+| `explore` | yes | Good for long crawls |
+| `run` | yes | Good for full regression runs |
+| `guide` | yes | |
+| `probe` | yes | Not with `--manual`, which shows the window because you click in it |
+| `doctor` | yes | |
+| `record` | no | Always shows the window, because you click in it |
+| Stuck-queue "Resolve" | no | Same reason |
+| `init`, `lint`, `retarget`, `commands`, `report` | not needed | They never open a browser |
+
+- If you give neither flag, the command follows `show window: yes` or `no` in
+  `autoexplore.config.yaml`.
+- The page has the same fixed size in both modes (`window size` in the config), so
+  screenshots and Applitools snapshots are identical either way.
+- Pause, resume, reports and failure screenshots work the same in both modes.
+- In the control center, a "Show browser" switch does the same job.
+
+## 3. Each command in detail
+
+### 3.1 `autoexplore init`
+
+**What it does.** Creates a workspace: the folder that holds everything for one app.
+
+**When you use it.** Once per app, at the very start.
+
+```
+autoexplore init my-bank
+```
+
+**It creates:**
+
+| File or folder | What you do with it |
+|---|---|
+| `autoexplore.config.yaml` | Set the base URL (`http://localhost:3000`), login page, home page |
+| `explore.seed.yaml` | List entry points and things never to click, such as Log out |
+| `data-rules.yaml` | Starter rules for sample values (amount, mobile number, email) |
+| `secrets.local.yaml` | Put the login password and Applitools key here. Never committed to git |
+| `journeys/common/login.yaml` | A login template to complete, or record it with `record` |
+| `journeys/common/go-home.yaml` | A template for the click that leads back to the home screen, or record it with `record` |
+| `journeys/generated/`, `journeys/manual/`, `guides/`, `reports/`, `fixtures/` | Empty folders. `fixtures/` is where the sample file for uploads goes |
+| `.gitignore` | Keeps `secrets.local.yaml`, `reports/` and the tool's own state out of git |
+
+With no folder name it sets up the folder you are in. A file that is already there is never
+overwritten: it is listed as "kept", so `init` is safe to run twice.
+
+### 3.2 `autoexplore doctor`
+
+**What it does.** A health check. It tests each thing the tool needs and tells you what to
+fix. It changes nothing.
+
+**When you use it.** After `init`, after moving to a new machine, and whenever something
+behaves oddly.
+
+```
+autoexplore doctor
+autoexplore doctor --headless
+autoexplore doctor --details
+```
+
+| Option | Meaning |
+|---|---|
+| `--details` | Also prints the full reason of a failed check: the message, the targets that were tried, the step as written. These lines start with `detail:` and can show text from the page, so this output is for the person at the machine and is not passed on |
+
+**It checks, in order:**
+
+1. Node.js is version 24 or newer.
+2. Every package the tool needs is installed. If one is missing or was blocked, it is named.
+3. A browser is available: the bundled Chromium, or the installed Chrome.
+4. The workspace files exist and are valid.
+5. The app answers at the base URL.
+6. The login flow works and reaches the home page, and `common/go-home` leads back to it.
+7. The page is React and Material UI, how many elements have a test id, and how many test
+   ids are empty or used twice (a count; `--details` lists them).
+8. Components: which kinds the tool recognises on the login and home pages (buttons, cards,
+   dropdowns, date fields and so on), and how many clickable things it could not classify.
+   This is the first idea of how far the bank's own components are from standard Material
+   UI. `probe` gives the detail.
+9. What ends the session: in a session of its own it tries a reload, the back button and a
+   typed address, once each, and reports which of them log out. The result tells you how to
+   set `back and reload log out` in the config.
+10. Whether the fingerprint and "security guard" scripts are loaded, for information only.
+11. The upload sample file exists.
+12. Applitools can be reached, only if it is switched on in the config.
+
+**Output.** A list with a tick or a cross per check, and one line on how to fix each cross.
+It ends with code 0 when no check found a problem, and 2 otherwise.
+
+The output is made to be photographed and passed on, so nothing in it comes from the page:
+no visible text, no test ids, no names, no account data. A flow that fails is reported as
+
+```
+✗ 6. Login
+     The login flow failed. Reason: Element not found.
+     Failing step: journeys/common/login.yaml, line 12, command "click".
+```
+
+The reason is one of the fixed list in `docs/ARCHITECTURE.md`, section 8. A flow file with
+mistakes is reported with the lines they are on, and `autoexplore lint` says what they are.
+To read everything on your own screen, add `--details`. Do not pass that output on.
+
+Checks that cannot be made are marked "Not checked" with the reason, for example every page
+check when the app does not answer. Check 9 logs in three more times, once for each of the
+three things it tries, so a full `doctor` takes about half a minute. Check 12 only says
+whether Applitools is switched on, until the Applitools phase is built.
+
+### 3.3 `autoexplore probe`
+
+**What it does.** Describes how one page is built and saves that as a small text file. It
+writes no visible text, no typed values and no account data.
+
+**When you use it.** On the bank machine, when a component does not behave (for example the
+date picker does not open). The report shows how the bank's version of that component differs
+from standard Material UI, so its handling can be corrected.
+
+```
+autoexplore probe --after pay-and-transfer/paynow/mobile-happy
+autoexplore probe --manual
+autoexplore probe --after pay-and-transfer/own-account/open-form --popups --only date
+autoexplore probe /payNow
+```
+
+On the bank app a page cannot be opened by its address, because typing an address logs the
+session out. Use `--after` or `--manual` there. The `<route>` form is for other apps, and the
+command refuses it while `back and reload log out: yes` is set in the config.
+
+| Option | Meaning |
+|---|---|
+| `--after <journey>` | Replay this journey by clicking, then describe the page it ends on. Can run with `--headless`. The name is the journey's path without `.yaml`, as in `run` reports, or a file path |
+| `--manual` | Open a visible browser and log in. You click your way to the page you want, then press Enter in the terminal, and that page is described. Needs no journey |
+| `<route>` | Log in, then open the page by its address. Only for apps that do not log out when an address is typed (see `doctor`, check 9). Not for the bank app |
+| `--popups` | Also open each dropdown, autocomplete and date picker once, describe the popup, and close it with Escape. Nothing is chosen or submitted. At most four of each kind are opened, and none after one that did not close |
+| `--only <kind>` | Describe only one kind of component, such as `date` or `select`. Keeps the report short |
+| `--own-classes` | Also list the app's own class names. Without it only `Mui*` class names are listed and the others are counted |
+| `--out <file>` | Where to save. Default: `reports/probe/<page>.txt`, named after the page's address: `/payNow` gives `payNow.txt`. `-dialog` is added when a dialog is open, and the kind when `--only` is given (`payNow-date.txt`). A report of the same name is replaced |
+
+**What is in the report.**
+
+| Part | Lines | Holds |
+|---|---|---|
+| Top | | The page's address (path only), how it was reached, the date, the browser |
+| Summary | `S1`, `S2`, ... | Fits one screen: React and Material UI found or not, how many elements a person can use and what share has a test id, how many of each kind, how many are clickable only through a click handler or a pointer cursor, how many field-like things the tool does not recognise, and one verdict for each kind of component that needs special handling |
+| Elements | `E1`, `E2`, ... | One entry for each way an element is built: kind, how many, which sort of target it would get (test id, id, name, attribute, position), tag, role, class names, attributes, and up to three elements around it (`inside:`). A date field also shows its calendar button. Elements built the same way share one entry |
+| Not recognised | `U1`, `U2`, ... | Things that look like a field or a control and got no kind, with the elements around them. Left out with `--only` |
+| Popups | `P1`, `P2`, ... | Only with `--popups`: the part of the page that appeared, the way down to its content, the element repeated most often inside it (an option, a day), what the tool's own handling found (`tool found 31 days`), and whether Escape closed it |
+
+Every line is at most 72 characters and starts with a tag of its own, so a line can be
+pointed at in a photo: `E3` is the first line of the third entry, `E3a` and `E3b` are the
+lines under it. An attribute is written `name=value` when it is one of the state attributes
+below and holds a technical word (`aria-expanded=false`), and `name:shape` otherwise
+(`data-timestamp:digits(13)`).
+
+A short example, the date field of the sample bank with `--only date --popups`:
+
+```
+E1     date x1 | target: position (1) | enabled: 1 of 1
+E1a    input .MuiInputBase-input .MuiOutlinedInput-input
+E1b      .MuiInputBase-inputSizeSmall .MuiInputBase-inputAdornedEnd
+E1c      .Mui-readOnly .MuiInputBase-readOnly
+E1d    attrs: readonly:empty type=text value:text(23)
+E1e    inside: div .MuiInputBase-root .MuiOutlinedInput-root
+...
+E1k    checks: calendar button: found (1), typing allowed: no (1)
+
+P1     date 1 of 1 | opened | tool found 31 days, 26 can be picked, next
+P1a      month button: yes, previous: yes
+P1b    new part 1: div role=presentation .MuiPopover-root .MuiModal-root
+...
+P1g    most repeated inside, x26: button role=gridcell
+P1h      .MuiButtonBase-root +1 own class
+P1i    attrs: aria-selected=true data-timestamp:digits(13) tabindex=0
+P1k    closed with Escape: yes
+```
+
+**What is never in the report.** Visible text. Typed values. Test ids, names and ids
+themselves (the report says only that an element has one). The value of any attribute, with
+one exception: a fixed list of state attributes, and only when the value is a technical word
+such as `true`, `listbox` or `text`. The list is `role`, `type`, `aria-expanded`,
+`aria-haspopup`, `aria-selected`, `aria-checked`, `aria-pressed`, `aria-disabled`,
+`aria-invalid`, `aria-readonly`, `aria-required`, `aria-hidden`, `aria-modal`, `aria-busy`,
+`aria-autocomplete`, `inputmode`, `autocomplete`, `readonly`, `disabled`, `required` and
+`tabindex`. For every other attribute only the shape of the value is written, such as
+`digits(13)` or `text(8)`. The page's address is written as its path, and a part of the path
+that looks like a record number is replaced by its shape.
+
+The tool's own check of this (exit check T) probes a page of the sample bank and looks in
+the report for every test id, every sentence and every data value the sample bank has. None
+may be in it.
+
+**About `--own-classes`.** Class names are chosen by developers and are not page content, and
+the bank's own class names are the clearest sign of how its components are built. They are
+left out unless you ask for them, so that you decide. Look at the file before sharing it.
+
+**Output.** One text file, plus the summary on screen. Exit code 0 when the report was
+written, 1 when the page could not be reached, 2 for a wrong use, 130 after Ctrl+C.
+
+**Sharing it.** The owner shares this report as a screenshot or a photo. It is laid out for
+that: the summary comes first and fits one screen, lines are short and numbered, and `--only`
+limits it to the component that misbehaves.
+
+### 3.4 `autoexplore explore`
+
+**What it does.** The automatic crawl. It logs in, clicks through the app, fills forms using
+the data rules, and writes one journey file for every path it completes.
+
+**When you use it.** The first time, to generate the journeys. Later, after the app has
+changed, to pick up new screens and update existing journeys.
+
+```
+autoexplore explore
+autoexplore explore --headless
+autoexplore explore --area "Pay & transfer" --budget 2h
+autoexplore explore --resume
+autoexplore explore --when-stuck ask
+```
+
+| Option | Meaning |
+|---|---|
+| `--area <name>` | Crawl only one top-level area, such as `Pay & transfer` |
+| `--budget <time>` | Stop by itself after this long, for example `2h` or `45m`. It can be resumed |
+| `--max-journeys <n>` | Stop after writing this many journeys |
+| `--resume` | Continue a crawl that was paused, stopped or interrupted |
+| `--fresh` | Forget the saved crawl state and start over. Never touches `journeys/manual/` |
+| `--when-stuck ask` | When a form cannot be passed, stop there, alert you, and wait for you to fill it once. If you do not answer in time (5 minutes by default), the form is parked and the crawl goes on |
+| `--when-stuck park` | Put such forms straight into the stuck queue and continue. Always used with `--headless` |
+
+**It reads:** config, seed, data rules, `journeys/common/login.yaml`,
+`journeys/common/go-home.yaml`, and the saved crawl state if there is one.
+
+**It writes:**
+
+| Output | Where |
+|---|---|
+| Journeys, positive and negative, with a target on every step | `journeys/generated/<area>/<flow>/...yaml` |
+| Coverage report: screens, journeys, white pages, skipped links, and how each tab and dropdown was treated | `reports/coverage.md` |
+| Elements that need a test id | `reports/testid-worklist.md` |
+| Forms it could not pass | the stuck queue, shown in the control center |
+| A summary of what is new, changed or gone since the last crawl | on screen and in the coverage report |
+
+**Good to know.**
+
+- Press Ctrl+C once to pause; the crawl state is saved after every step.
+- It never clicks Log out, external links, or links that open a new tab.
+- It moves only by clicking. It never uses the browser's back button, never reloads and
+  never types an address after login, because that logs the session out.
+- On a white page it records the page, logs in again and continues. It does not go back.
+- It never overwrites anything in `journeys/manual/`.
+
+### 3.5 `autoexplore run`
+
+**What it does.** Replays journeys, one at a time, and reports which passed and which failed.
+This is the regression test.
+
+**When you use it.** Whenever the app has changed and you want to know what broke.
+
+```
+autoexplore run journeys/generated/pay-and-transfer/paynow/mobile-happy.yaml
+autoexplore run journeys/generated/pay-and-transfer
+autoexplore run --all --headless
+autoexplore run --tag negative
+autoexplore run --failed
+autoexplore run --resume
+```
+
+| Option | Meaning |
+|---|---|
+| `<file>` | Run one journey |
+| `<folder>` | Run every journey in that folder and below |
+| `--all` | Run everything |
+| `--tag <tag>` | Run journeys carrying this tag, such as `negative` or `paynow` |
+| `--failed` | Run only the journeys that did not pass in the last run: failed, blocked, skipped or not reached |
+| `--resume` | Continue a run that was paused, stopped or interrupted, from the next journey with no result |
+| `--no-visual` | Skip Applitools for this run, even if it is switched on. Local screenshots are still taken |
+| `--fresh-login` | Log in again for every journey. Slower, but each journey is fully separate from the one before |
+
+**How it behaves.**
+
+- One login is used for the whole run. Between journeys it returns to the home screen by
+  clicking (`common/go-home`).
+- It logs in again by itself after a failed journey, after a white page, or if the session
+  was lost. When you run one journey alone, it logs in first.
+- A journey that says `use: []` starts logged out, in a browser of its own.
+- A file in `journeys/manual/` replaces the generated file with the same path.
+- It finds each element through the `target:` line of the step. If the first target fails
+  and a later one works, the step passes and the report marks it as healed.
+- `snapshot` steps save a screenshot and, when Applitools is on, send a visual check. Blank
+  pages are skipped. A visual difference does not fail the journey; it is listed separately.
+- On a failure it stops that journey, saves a screenshot, a trace and the reason, and moves
+  to the next.
+- A journey whose shared flow fails (for example the login) is marked **blocked**. After
+  three blocked journeys in a row the run stops and marks the rest **skipped**, so a broken
+  login does not fail every journey one by one. Fix the flow, then use `run --failed`.
+- A journey file with a mistake is not run. It fails with the reason "Journey file error" and
+  the same message `lint` gives.
+- Ctrl+C once pauses after the current journey. Ctrl+C twice stops at once.
+- You must say what to run: a file, a folder, `--all`, `--tag`, `--failed` or `--resume`.
+
+**In the terminal.** One line per journey as it finishes, then a summary:
+
+```
+[1/5] ✓ Transfer to my own account, dated tomorrow  (8.2 s, logged in)
+[2/5] ✗ PayNow to a mobile number  (13.1 s)
+      Element not found: The target matched nothing on the page.
+      Step "click: PayNow" (journeys/manual/pay-and-transfer/paynow/mobile-happy.yaml, line 14)
+...
+Run 2026-12-07-0930 finished.
+5 journeys: 4 passed, 1 failed. Logged in 2 times.
+Report: reports/2026-12-07-0930/index.html
+```
+
+The report adds the detail, for example "testid=card-paynw: No such test id on this page.
+Closest test ids here: card-paynow, nav-pay, payee-table." A healed step and a step found by
+its visible text are listed under their journey too, with the file and line to update.
+
+**Output.** In `reports/<run-id>/`: `index.html` (totals, and per journey the result, the
+failure reason, the failing step, the last good step and a screenshot), `results.json` (the
+same for programs), `pictures/` (every snapshot), `failures/` and `traces/`. The run also
+rewrites `reports/testid-worklist.md`. The command ends with code 0 when everything passed,
+1 when something failed, 2 when the setup is wrong, 130 when the run was paused or stopped.
+
+### 3.6 `autoexplore record`
+
+**What it does.** Opens a visible browser, logs in, and writes down what you do as a journey.
+
+**When you use it.** To add a journey the explorer did not find, to replace a generated
+journey that broke after an app change, and to record the login flow itself.
+
+```
+autoexplore record --name pay-and-transfer/paynow/mobile-happy
+autoexplore record --flow common/login
+autoexplore record --flow common/go-home --after common/login
+autoexplore record --name services/edit-email --after services/open-your-details
+```
+
+| Option | Meaning |
+|---|---|
+| `--name <path>` | Record a journey and save it as `journeys/manual/<path>.yaml`. Use the same path as a generated journey to replace it. The tool logs in first |
+| `--flow <path>` | Record a shared flow and save it as `journeys/<path>.yaml`, such as `common/login`. The tool does not log in first: it opens the login page and you start there |
+| `--after <journey or flow>` | Replay this journey or flow first, then start recording from where it ends. The tool logs in first, also for a shared flow |
+| `--title <text>` | The title written on the first line of the file. Default: made from the last part of the path, `mobile-happy` becomes "Mobile happy" |
+
+Give `--name` or `--flow`, not both.
+
+**How to use it.**
+
+1. Start the command. A browser window opens, and the terminal says when recording has
+   started.
+2. Do the journey in the browser, at your own speed. Each step appears in the terminal as it
+   is recorded.
+3. Press Enter in the terminal, or close the browser window. The journey is saved and the
+   terminal shows where.
+4. Replay it once: `autoexplore run journeys/manual/<path>.yaml`.
+
+Ctrl+C ends the recording without saving.
+
+**What is written.**
+
+| You | Step |
+|---|---|
+| Click a button, link, card, tab, menu item | `click` |
+| Type in a field | One `fill` with the final text |
+| Type a one-time password | One `fill` with all the digits |
+| Open a dropdown and pick an option, or pick a radio | One `select` |
+| Pick a day in a calendar | One `pick date`, written as `today`, `tomorrow` or `in 9 days` |
+| Tick or clear a checkbox or switch | `check` or `uncheck` |
+| Choose a file | `upload` (a replay attaches the workspace's sample file) |
+| Press Enter in a field | `press: Enter` with the field as its target. The click the browser then makes on the form's button is not written |
+| Press an arrow key in a field with suggestions | `press: ArrowDown` or `press: ArrowUp` |
+| Choose a menu item or an option with the arrow keys and Enter instead of the mouse | The same `click` or `select` the mouse gives |
+| Close a dialog or menu with Escape or by clicking beside it | `press: Escape` |
+
+- Every step gets its `target:` line, picked by the same rules as the explorer and checked on
+  the page before it is written. A test id, an `id` or a `name` is written alone. Anything
+  weaker is written as a short list, with the visible text as its last entry.
+- Each new screen adds `on screen` with its `route:`, or with `target: dialog` for a dialog,
+  and then `snapshot`. A journey always ends with `snapshot`. A shared flow gets no
+  snapshots and always ends with `on screen`.
+- Going back to a page after a dialog closes counts as a new screen, so it gets `on screen`
+  and `snapshot` again. Delete the ones you do not want checked.
+- A click on plain text or empty space is not written. Neither are hovering and scrolling.
+- Not recorded yet: a double-click, a right-click, dragging, a slider, and what you do in
+  another tab that a link opened.
+
+**Passwords and other secrets.**
+
+- A value that is in `secrets.local.yaml` is written as its name, such as
+  `${login.password}`, never as typed.
+- Anything else typed into a password field is not written either. The step gets a name such
+  as `${recorded.new-password}`, and the terminal tells you the line to add to
+  `secrets.local.yaml`. Until you add it, `lint` and `run` report that the name has no value.
+  The same password typed again ("confirm new password") gets the same name.
+- So put the login into `secrets.local.yaml` before you record the login flow.
+
+**Things to know.**
+
+- If the file exists already, the old one is kept beside it with `.bak` added to its name.
+- With `--after <journey>` the new file starts with a copy of that journey's steps, so it
+  runs alone. With `--after <shared flow>` the flow is added to the `use:` line instead.
+- The names after each command are the texts you saw on screen. Reword them freely.
+- A screen is named by the heading it shows. Two screens have a fixed name instead: the
+  `home page` of the config is always "Home" and the `login page` is always "Login". A home
+  page often greets you by name, and a greeting is no name for a screen.
+- Comments in the journey named by `--after` are not copied. Its steps are.
+- The terminal shows each step once it will not change any more, so a `fill` appears when
+  you leave the field.
+- Only clicks inside the app's own page are recorded, not inside an embedded frame.
+- `--headless` is refused, because you click in the window.
+- Exit code 0 when the file was saved, 1 when nothing was done or the starting point could
+  not be reached, 2 for a wrong use, 130 after Ctrl+C.
+
+### 3.7 `autoexplore guide`
+
+**What it does.** Reads a short waypoint file that you wrote and turns it into a full journey.
+It clicks each waypoint and fills each form by itself.
+
+**When you use it.** When you know the path and do not want to click through it or wait for a
+full crawl.
+
+```
+autoexplore guide guides/paynow-mobile.yaml
+autoexplore guide guides/paynow-mobile.yaml --headless
+```
+
+**Input.** A guide file (format in `YAML_COMMANDS.md`, section 9).
+**Output.** A journey in `journeys/manual/` at the path given by `save as:`, with a target on
+every step, replayed once to confirm it works. If a waypoint cannot be found, fits more than
+one element, or a form cannot be passed, it stops and says which one.
+
+### 3.8 `autoexplore lint`
+
+**What it does.** Checks journey, flow and guide files without opening a browser.
+
+**When you use it.** After editing any file by hand.
+
+```
+autoexplore lint
+autoexplore lint journeys/manual/pay-and-transfer/paynow/mobile-happy.yaml
+```
+
+With no path it checks every file under `journeys/` and `guides/`. With a file or a folder it
+checks only that.
+
+**It reports as errors:** unknown commands with a suggested spelling; steps that touch an
+element but have no `target:` line; targets that are not written correctly; a detail line the
+command does not have, or one it needs and lacks; missing `use:`; a shared flow that does not
+exist; a `${...}` value that is in neither the config nor the secrets file; an `upload` file
+that is not in the workspace; broken indentation, tabs, and a line written twice.
+
+**As warnings:** `text=` targets, because they work in one language only; raw `css=` targets;
+`go back`, `reload` and (after login) `open` steps while the config says they log the session
+out; a fixed date that has already passed.
+
+Every message has the file and the line, and most say how to fix it:
+
+```
+journeys/manual/pay/paynow.yaml, line 12: step "fill: Amount (SGD)" has no target.
+  Add a "target:" line under it, or record the step with "autoexplore record".
+journeys/manual/pay/paynow.yaml, line 19: unknown command "clik". Did you mean "click"?
+2 files checked: 2 errors, 0 warnings.
+```
+
+It ends with code 0 when there are no errors, and 1 when there are. Warnings alone do not
+change the code.
+
+### 3.9 `autoexplore commands`
+
+**What it does.** Prints every word allowed in a journey file, with an example of each.
+
+```
+autoexplore commands
+autoexplore commands --write
+```
+
+`--write` regenerates the command tables of `docs/YAML_COMMANDS.md` from the tool's own
+definitions, so the help can never be out of date. Only the parts between the
+`<!-- generated: ... -->` markers of that file are rewritten; the text around them is kept. A
+unit test fails when the file and the tool disagree. The Help page of the control center will
+be written the same way when the control center is built.
+
+### 3.10 `autoexplore report`
+
+**What it does.** Opens a report in your normal web browser.
+
+```
+autoexplore report
+autoexplore report --run 2026-12-07-0930
+autoexplore report --coverage
+autoexplore report --worklist
+```
+
+| Option | Meaning |
+|---|---|
+| none | The report of the latest run |
+| `--run <id>` | The report of an earlier run |
+| `--coverage` | The coverage report from the last crawl |
+| `--worklist` | The list of elements that need a test id |
+
+It also prints the path of the file. Set the environment variable `AUTOEXPLORE_NO_OPEN=1` to
+print the path only, without opening anything, for example on a machine with no screen.
+
+### 3.11 `autoexplore ui`
+
+**What it does.** Starts the control center, a page on your own machine
+(`http://127.0.0.1:4700`) from which every command above can be started and watched.
+
+```
+autoexplore ui
+autoexplore ui --port 4800
+```
+
+The page itself opens in your normal browser. The automated browser used by a crawl or a run
+started from the page is shown or hidden according to the "Show browser" switch. The page
+accepts connections only from the same machine.
+
+### 3.12 `autoexplore retarget`
+
+**What it does.** Changes one target into another in every journey that uses it.
+
+**When you use it.** After the team renames a test id in the app. Because every step carries
+its own target, the old one may appear in hundreds of journey files.
+
+```
+autoexplore retarget --from testid=paynow-next --to testid=paynow-continue --dry-run
+autoexplore retarget --from testid=paynow-next --to testid=paynow-continue
+```
+
+| Option | Meaning |
+|---|---|
+| `--from <target>` | The target as it is written in the journeys today |
+| `--to <target>` | The target to write in its place |
+| `[path]` | Limit the change to one folder. Default: all journeys |
+| `--dry-run` | Only list the files and lines that would change |
+| `--include-manual` | Also change files in `journeys/manual/`. Without it they are only listed, because that folder belongs to people |
+
+**Output.** The number of files and steps changed, and a list of them with their lines.
+
+Only the target itself is rewritten. Comments, spacing and the order of lines stay exactly as
+they were. A target is matched by meaning, not by spacing, so `form>button[1]` and
+`form > button[1]` are the same target. Journeys in `_retired/` are not touched.
+
+## 4. Typical ways of working
+
+**First time on a new app**
+
+```
+autoexplore init my-bank
+autoexplore doctor
+autoexplore record --flow common/login
+autoexplore record --flow common/go-home --after common/login
+autoexplore explore --when-stuck ask
+autoexplore report --coverage
+```
+
+For a long unattended crawl, use `autoexplore explore --headless` instead: forms it cannot
+pass are parked in the stuck queue and you resolve them afterwards.
+
+**After the app has changed**
+
+```
+autoexplore run --all --headless
+autoexplore report
+autoexplore run --failed
+```
+
+**A generated journey broke because the screen changed**
+
+```
+autoexplore record --name pay-and-transfer/paynow/mobile-happy
+autoexplore run journeys/manual/pay-and-transfer/paynow/mobile-happy.yaml
+```
+
+**A test id was renamed in the app**
+
+```
+autoexplore retarget --from testid=paynow-next --to testid=paynow-continue --dry-run
+autoexplore retarget --from testid=paynow-next --to testid=paynow-continue
+autoexplore run journeys/generated/pay-and-transfer/paynow
+```
+
+**Stopping for the day in the middle of a long run**
+
+```
+(press Ctrl+C once)
+autoexplore run --resume --headless
+```

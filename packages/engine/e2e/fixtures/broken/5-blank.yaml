@@ -1,0 +1,16 @@
+journey: Broken 5, leads to a white page
+tags: [broken]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - click: Wealth
+    target: header > link=/wealthHome
+  - on screen: Wealth
+    route: /wealthHome
+  - click: Unit trusts
+    target: main > card[2]
+  - on screen: Unit trusts
+    route: /unitTrusts
+  - snapshot

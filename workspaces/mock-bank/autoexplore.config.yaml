@@ -1,0 +1,29 @@
+# Settings for the sample bank (apps/mock-bank). Explained in docs/ARCHITECTURE.md, section 15.
+app:
+  base url: http://localhost:3000
+  login page: /auth/
+  home page: /accountsDashboard
+  back and reload log out: yes   # the tool then moves only by clicking after login
+browser:
+  use: chrome              # the installed Chrome. Or: chromium (bundled with Playwright)
+  show window: yes         # no = headless. --headless and --headed override this per command
+  window size: 1440 x 900  # same in both modes, so snapshots match
+test id attributes: [data-testid]
+targets:
+  write fallbacks: when weak
+timeouts:
+  step: 10 seconds
+  first visit to an area: 30 seconds   # the Wealth area of the sample bank loads slowly on purpose
+  settle quiet time: 300 ms
+busy indicators: [testid=page-loader]   # the sample bank's own loader, which has no progress role
+run:
+  one at a time: yes
+  reuse login across journeys: yes
+  save a trace on failure: yes
+applitools:
+  enabled: no
+  mode: ultrafast grid
+  browsers: [chrome 1440 x 900]
+  server url: https://eyes.applitools.com
+  app name: Demo Bank
+  match level: Strict

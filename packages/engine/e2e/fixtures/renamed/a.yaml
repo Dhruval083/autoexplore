@@ -1,0 +1,17 @@
+journey: Check, a test id that was renamed (a)
+about: Uses the old test id of the PayNow card. "autoexplore retarget" must put the new one in.
+tags: [exit-check]
+use: common/login
+
+steps:
+  - on screen: Accounts dashboard
+    route: /accountsDashboard
+  - click: Pay & transfer
+    target: testid=nav-pay
+  - on screen: Pay & transfer
+    route: /paymentTransfer
+  # the card that was renamed
+  - click: PayNow
+    target: testid=card-paynow-old   # keep this comment
+  - on screen: Transfer via PayNow
+    route: /payNow

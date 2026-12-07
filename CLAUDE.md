@@ -1,0 +1,233 @@
+# AutoExplore
+
+A local, AI-free tool that crawls a React + Material UI web app running on localhost, writes
+human-readable YAML journeys, and replays them later as regression tests.
+First target: a retail internet-banking app on `http://localhost:3000` backed by mock data.
+
+**Status: BUILDING. Phases 1 (project skeleton and sample bank), 2 (core and runner) and 3
+(recorder and probe) are done. Next is Checkpoint A, the owner's first trial on the bank
+machine, and then Phase 4 (the explorer).** The owner approved the plan on 7 Dec 2026 after
+reviewing every document.
+`docs/PLAN.md` shows the current phase. Do not start a phase before the one before it meets
+its exit checks.
+The owner's review answers of 7 Dec 2026 are recorded in `docs/DECISIONS.md` as D-25 to D-43.
+Choices made while building are recorded there as B-01 onward.
+
+What exists today: the sample bank ("Demo Bank") with its answer key; the engine's `core`,
+`runner`, `recorder`, `report`, `visual` (local screenshots) and `cli` modules; the commands
+`autoexplore init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report`, `record` and
+`probe`; and the sample workspace with five hand-written journeys. Journeys are recorded or
+written by hand until the explorer (Phases 4 and 5) exists. The modules `explorer`, `guide`
+and `server` are still empty.
+
+## Read these before doing anything
+
+| File | What it holds | Read it when |
+|---|---|---|
+| `docs/ARCHITECTURE.md` | Components, folder layout, how the explorer, runner and recorder work | Always |
+| `docs/YAML_COMMANDS.md` | The journey language: every command, target syntax, file types | Touching journeys, runner, recorder |
+| `docs/CLI_COMMANDS.md` | Every terminal command in detail: options, inputs, outputs, examples, headless mode | Touching the CLI or control center, or explaining usage |
+| `docs/PLAN.md` | Phases, exit criteria, current phase | Picking up work |
+| `docs/DECISIONS.md` | What was decided, by whom, and why. Proposed items still need the owner | Before changing a design choice |
+| `docs/SITE_NOTES.md` | What we know about the target app: routes, components, DOM facts | Building the mock app or adapters |
+| `docs/OPEN_QUESTIONS.md` | Risks and unanswered questions, each with the default we assume | Before assuming anything |
+| `docs/HUMAN_EFFORT.md` | What a person has to do and provide, and when: setup, stuck forms, reviews, checkpoints | Explaining usage, or changing anything that asks more or less of a person |
+| `apps/mock-bank/README.md` | How to run the sample bank, its login, what it imitates, how to add a screen | Running or changing the sample bank |
+| `packages/engine/README.md` | The engine's modules and folders, what is built, how to add a journey command | Touching the engine |
+| `workspaces/mock-bank/README.md` | The sample workspace: its files, its five journeys and what each one shows | Writing journeys, or setting up a workspace for another app |
+| `apps/mock-bank/GROUND_TRUTH.md` | Generated answer key: every screen, journey and rule of the sample bank | Building or measuring the explorer, writing journeys for the sample bank |
+
+## Hard rules
+
+1. **No AI.** No LLM, no ML model, no cloud or local inference, anywhere in the tool. Every
+   decision is a deterministic rule. Randomness uses a seeded generator.
+2. **Fully local.** The tool talks only to the localhost app. The single exception is the
+   Applitools upload, which is opt-in, runner-only, and approved by the owner. In the default
+   Ultrafast Grid mode that upload is a DOM snapshot of the page, not only a picture (D-41).
+3. **Visible text is the last resort for finding an element.** The app is multilingual. Targets
+   use, in order: test id, then `id` or `name`, then other stable attributes, then role plus
+   structure, and only when none of those works, visible text (`text=...`). A text target works
+   only in the language it was recorded in, so it is always reported and listed first in the
+   test-id worklist. Placeholder, `aria-label` and `title` are never used. Screen fingerprints
+   never contain text.
+4. **Journeys are YAML for people.** No JSON in anything a person edits. A non-technical person
+   must be able to read a journey top to bottom and change a value or a step.
+5. **Every journey replays alone.** Each starts with `use: common/login`, which means "make
+   sure I am logged in". No journey depends on another journey having run first. Within one
+   run the runner keeps one login for many journeys and logs in again after a failure or a
+   white page (D-36).
+6. **One journey at a time.** Never run journeys in parallel. Keep the code able to add
+   parallel runs later, but do not build it now.
+7. **`journeys/manual/` belongs to people.** No tool overwrites or deletes anything in it. A manual
+   file with the same relative path as a generated file wins.
+8. **The runner never imports the explorer.** Runner, recorder and explorer share `core` only.
+9. **The explorer only places `snapshot` steps.** Screenshots and Applitools uploads happen only
+   in the runner, and never on a blank page.
+10. **Never touch the real bank site.** Only its public login page was viewed, once, to learn the
+    DOM. Never sign in to it, never automate it. The mock app uses neutral "Demo Bank" branding.
+11. **No secrets in git.** Passwords and API keys live in `secrets.local.yaml` or environment
+    variables, which are git-ignored and never logged. They are masked in every report, and a
+    trace is never recorded while a secret is typed (B-14). The one committed secrets file is
+    the sample bank's, whose login is public (B-10).
+12. **Every step carries its own target.** `click: Next` is followed by
+    `target: testid=paynow-next`. There is no shared file of targets per screen. The name
+    after the command is only a label for people (D-25).
+13. **After login, move only by clicking.** Never use browser back, reload or a typed address:
+    on the bank app that logs the session out. On a white page, record it and start a fresh
+    login (D-35).
+14. **Nothing is pushed to GitHub yet.** The code stays in the local `AutoExplore` folder until
+    the owner says the initial code is ready to push. Ask where to push at that point (D-26).
+
+## Working agreement (owner's standing instructions)
+
+- Think step by step. If something is unclear, ask the owner instead of guessing.
+- Docs first. When a decision changes, update the matching file in `docs/` before the code.
+- Follow the folder structure in `docs/ARCHITECTURE.md`. New code goes where that file says.
+- Record every new design choice in `docs/DECISIONS.md` with its reason.
+- Keep these files current so any new chat or agent can pick up the work cold.
+- Be clear about what is expected from a person. Whenever a change asks more or less of a
+  person, update `docs/HUMAN_EFFORT.md` (owner's request, 7 Dec 2026).
+
+## Vocabulary
+
+| Word | Meaning |
+|---|---|
+| Journey | One YAML file: one path from login to an end screen, with checks |
+| Shared flow | A reusable YAML file such as login, pulled in with `use:` |
+| Screen | One page or dialog of the app, identified by a text-free fingerprint |
+| Element | A thing on a screen (button, field, card). Its name in a journey is a label for people |
+| Target | The expression that finds an element, such as `testid=amount-input`, written on every step. Text-free except for the last-resort `text=` form |
+| Healed | A step that passed on a fallback target because its first target no longer matched. Always reported |
+| Found by text | A step whose first or only target is `text=`. "Healed by text" is a step that fell back to a `text=` target. Both are reported and top the test-id worklist |
+| Blocked | A journey that could not run because a shared flow it uses (usually the login) failed. Three in a row stop the run |
+| Settle | The automatic wait after every action, until the page is ready. No fixed sleeps |
+| Fresh login | Closing the browser context and logging in again. Used at the start of a run, after a failure and after a white page |
+| Adapter | The small piece of code that knows how to operate one kind of component, such as a dropdown, a date picker or the OTP boxes. "Tuning" an adapter means adjusting it to the bank's own version of that component |
+| Workspace | The folder for one target app: config, seed, journeys, guides, reports |
+| Seed | The small file of up-front human help: entry points, do-not-click list, limits |
+| Stuck queue | Forms the explorer could not pass, waiting for a person to show the way once. In `ask` mode the explorer stops and asks at that moment; in `park` mode it queues the form and continues |
+| Guide | A short list of waypoints that the tool expands into a full journey |
+
+## Layout (details in ARCHITECTURE.md)
+
+```
+AutoExplore/
+  CLAUDE.md  README.md  package.json  eslint.config.js  vitest.config.ts  tsconfig.base.json
+  docs/
+  packages/engine/        core, runner, explorer, recorder, guide, report, visual, cli, server
+                          (core, runner, recorder, report, visual and cli are built; the rest
+                          are empty. boundaries.config.js says who may import whom)
+    bin/autoexplore.js    what `npx autoexplore` starts
+    src/<module>/         the code, one folder per module
+    test/                 unit tests, no browser (npm test)
+    e2e/                  the exit checks that need a browser, their fixture journeys, and
+                          drivers/: scripts that play the person for the recorder's checks
+  apps/mock-bank/         sample React + MUI bank used for development (built, Phase 1)
+  apps/control-center/    local web page over the CLI (placeholder until Phase 8)
+  workspaces/mock-bank/   config, seed, shared flows and five journeys for the sample app (Phase 2)
+```
+
+## Commands that work today
+
+Run from the `AutoExplore` folder. Node 24 LTS is the target; Node 22.12 or newer also works.
+
+```
+npm install            once, and again after package.json changes
+npm run mock           start the sample bank on http://localhost:3000 (login: demo.user / Demo@1234)
+npm run check          type check + lint + unit tests
+npm run e2e            the exit checks of Phases 2 and 3 in a real Chrome, about a quarter of an
+                       hour. Starts its own sample bank on port 3210, in English and then Chinese.
+                       `npm run e2e -- K L` runs only the checks with those letters (A to N the
+                       runner, O to U the recorder and probe; S replays what O and P recorded)
+npm run mock:e2e       browser check of the sample bank, in English and Chinese (uses installed Chrome)
+npm run ground-truth   rebuild apps/mock-bank/GROUND_TRUTH.md after changing a screen, flow or rule
+npm run mock:build     production build of the sample bank
+```
+
+The tool itself, from a workspace folder such as `workspaces/mock-bank` (the sample bank must
+be running in another terminal):
+
+```
+npx autoexplore doctor                 check the setup and that login works (safe to pass on)
+npx autoexplore doctor --details       the same with the full reasons (quotes the page: not for sharing)
+npx autoexplore lint                   check the journey files, no browser
+npx autoexplore run --all              replay every journey (add --headless for no window)
+npx autoexplore run <file or folder>   replay one journey or one folder
+npx autoexplore run --failed           replay what did not pass last time
+npx autoexplore run --resume           continue a run that was paused (Ctrl+C) or interrupted
+npx autoexplore report                 open the result page of the last run
+npx autoexplore retarget --from <target> --to <target> [--dry-run]
+npx autoexplore commands [--write]     list the journey commands, or regenerate their help page
+npx autoexplore init <folder>          starter files for a new app
+npx autoexplore record --name <path>   you click in the browser, it writes journeys/manual/<path>.yaml
+npx autoexplore record --flow common/login            record the login flow, from the login page
+npx autoexplore probe --manual         you click to a page and press Enter; it writes how the page
+                                       is built to reports/probe/, with no page text or values
+npx autoexplore probe --after <journey> [--popups] [--only <kind>]
+```
+
+`VITE_DEFAULT_LANGUAGE=zh npm run mock` starts the sample bank in Chinese.
+
+## Rules for changing the engine
+
+- A new journey command is one file in `packages/engine/src/core/commands/` plus one line in
+  `registry.ts`. Then run `npx autoexplore commands --write`: the tables in
+  `docs/YAML_COMMANDS.md` are generated, and a unit test fails when they are stale.
+- Anything that reads the page runs inside the page scripts: `src/core/inpage/script.ts`
+  (kinds, finding, page state), `ladder.ts` (targets and labels) and `probe.ts` (structure
+  for `probe`), and the recorder's listener `src/recorder/inpage.ts`. Each must stay
+  self-contained (no imports other than types), and what it returns for a report must be free
+  of page text. Never write a `\uXXXX` escape in these files or in a regular expression:
+  write the character, or build it with `String.fromCharCode`.
+- A change to what `probe` writes must keep exit check T green: it searches the report for
+  every test id, sentence and data value of the sample bank.
+- `doctor` output is passed on as a photo too. A new line in it may hold only what cannot
+  come from the page: a reason from the fixed list, a file, a line, a command, a count, a
+  config value. Anything else (a message, a target, a step as written, a test id) goes
+  behind `--details` with the `detail:` mark. Exit check J searches the output the same way
+  (DECISIONS B-32).
+- The recorder names the config's home page "Home" and its login page "Login". Do not go
+  back to naming them by their heading: a home page greets the person by name.
+- A change to the recorder is checked by the driver scripts in `packages/engine/e2e/drivers/`
+  (exit checks O to U). Add a driver when a new kind of component is handled.
+- Messages for people name the file and the line, and say how to fix the problem.
+- After changing the engine run `npm run check`, then the letters of `npm run e2e` that the
+  change touches. Before calling a phase done, run all of `npm run e2e`.
+- After changing the sample bank run `npm run ground-truth`, `npm run check` and
+  `npm run mock:e2e`.
+
+## Where the code lives and how it gets there
+
+- The owner's copy is the `AutoExplore` folder on the owner's laptop. A second copy sits in
+  the project's shared files under `AutoExplore/`.
+- Code is written and tested in a cloud container, then the source is copied to both places.
+  `node_modules/` and `dist/` are never copied: the laptop runs its own `npm install`.
+- Never run `npm install` inside the laptop folder from a Linux sandbox: it would put Linux
+  builds of native packages into a macOS folder.
+- No git repository and no GitHub push yet (hard rule 14).
+
+## Commands that are planned and not built yet
+
+```
+autoexplore explore     crawl and write journeys                            (Phases 4 and 5)
+autoexplore guide       expand a waypoint file into a journey               (Phase 7)
+autoexplore ui          start the control center                            (Phase 8)
+```
+
+Until then each of them answers "not built yet" and ends with code 2. Full detail for every
+command, built or planned, is in `docs/CLI_COMMANDS.md`.
+
+Every command that opens a browser (`explore`, `run`, `guide`, `probe`, `doctor`) takes
+`--headless` (no browser window) or `--headed`. The default comes from `show window` in the
+config. `record` always shows the window. Links with `target="_blank"` are skipped for now.
+
+## Facts about the bank app and machine (owner, 7 Dec 2026)
+
+- Node 24 LTS or newer is installed. The tool targets Node 24.
+- About 300 to 400 screens. The owner's photos show only a few of them.
+- Its components are not stock Material UI. Expect to correct adapters after `doctor` and
+  `probe` are run there. The owner shares `probe` output as a screenshot or photo.
+- Explore and run in English only for now. The language toggle is before login.
+- Cancel and go-back paths are not journeys for now.
+- A visual difference never fails a journey; it is listed separately.
+- Maestro was an earlier experiment by the owner. Ignore it.
