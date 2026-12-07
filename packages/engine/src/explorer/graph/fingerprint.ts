@@ -1,0 +1,120 @@
+// State and screen identity from what the page script saw (docs/ARCHITECTURE.md, 6.4 and 7.13).
+// No text goes into either: the same screen has the same identity in every language.
+import { createHash } from 'node:crypto';
+import { targetsToWrite } from '../../core/index.js';
+import { safePath } from '../../runner/index.js';
+import type { PageLook, Region } from '../actions/inpage.js';
+import type { ScreenKind } from './model.js';
+
+/** One element of the page, ready for the crawl: its key and the targets a step would carry. */
+export interface FoundItem {
+  /**
+   * The same on every visit: the first text-free target, or the kind and its place. When that
+   * is only a place (`main > card[2]`), the label is added, because two tabs of one page can
+   * show different cards in the same place (B-33).
+   */
+  key: string;
+  /** The key with no text in it, for the state fingerprint. */
+  textFreeKey: string;
+  label: string;
+  kind: string;
+  /** As written on a journey step, best first. Empty when nothing finds it. */
+  targets: string[];
+  region: Region;
+  field: boolean;
+  enabled: boolean;
+  testId: boolean;
+  textOnly: boolean;
+  link: { newTab: boolean; external: boolean; path: string | null; address: string } | null;
+  list: { id: string; size: number } | null;
+}
+
+export interface Observation {
+  /** Path of the address as the page shows it. */
+  path: string;
+  /** The same with record numbers replaced. */
+  route: string;
+  overlay: 'dialog' | 'menu' | null;
+  shell: boolean;
+  stateId: string;
+  screenId: string;
+  screenKind: ScreenKind;
+  items: FoundItem[];
+  /** Later items of lists, left out. */
+  listed: number;
+}
+
+const hash = (text: string, length: number): string => createHash('sha1').update(text).digest('hex').slice(0, length);
+
+/** The address as the crawl compares it: no trailing slash, record numbers replaced. */
+export function routePattern(path: string): string {
+  return safePath(path.split(/[?#]/)[0]!.replace(/\/+$/, '') || '/');
+}
+
+export function observe(look: PageLook, writeFallbacks: 'when weak' | 'always'): Observation {
+  const unnamed = new Map<string, number>();
+  const items: FoundItem[] = look.items.map((item) => {
+    const targets = targetsToWrite(item.description, writeFallbacks);
+    const textFree = targets.find((target) => !target.startsWith('text='));
+    let key = textFree;
+    if (key === undefined) {
+      // Nothing text-free finds it: its kind and its place among such elements of its region.
+      const counter = `${item.region}:${item.kind}`;
+      const count = (unnamed.get(counter) ?? 0) + 1;
+      unnamed.set(counter, count);
+      key = `${item.region} > ${item.kind}#${count}`;
+    }
+    // Any item of a list stands for the list: which item came first must not change the key.
+    let list: FoundItem['list'] = null;
+    let textFreeKey = key;
+    if (item.list) {
+      const id = `list: ${key.replace(/\d+/g, '#')}`;
+      // With "rows per list" above 1, the later rows kept are told apart by their place.
+      key = item.list.index > 0 ? `${id} (item ${item.list.index + 1})` : id;
+      textFreeKey = key;
+      list = { id, size: item.list.size };
+    } else if (item.region === 'shell' && !/^testid=[^>[]*$/.test(key)) {
+      // The header and menu are the same on every screen, but how a target finds them changes
+      // with what else the screen holds. Their key is what they are, not how they are found.
+      const leadsTo = item.link && !item.link.newTab && !item.link.external ? (item.link.path ?? '') : '';
+      key = `shell > ${item.kind}${leadsTo ? ` ${leadsTo}` : ''} "${item.description.label}"`;
+      textFreeKey = key;
+    } else if (/\[\d+\]|#\d+$/.test(key) && !/^(testid|link)=[^>]*$/.test(key)) {
+      key = `${key} "${item.description.label}"`;
+    }
+    return {
+      key,
+      textFreeKey,
+      label: item.description.label,
+      kind: item.kind,
+      targets,
+      region: item.region,
+      field: item.field,
+      enabled: item.enabled,
+      testId: item.testId,
+      textOnly: item.description.targets.length === 0,
+      link: item.link,
+      list,
+    };
+  });
+
+  const route = routePattern(look.path);
+  const content = items.filter((item) => item.region !== 'shell');
+  const entries = Array.from(new Set(content.map((item) => `${item.region}:${item.kind}:${item.textFreeKey}`))).sort();
+  const stateId = `s-${hash(`${route}|${look.overlay ?? 'page'}|${entries.join('\n')}`, 12)}`;
+  let screenId: string;
+  let screenKind: ScreenKind;
+  if (look.overlay) {
+    const inside = Array.from(new Set(content.map((item) => `${item.kind}:${item.textFreeKey}`))).sort();
+    screenId = `${look.overlay}:${route}:${hash(inside.join('\n'), 8)}`;
+    screenKind = look.overlay;
+  } else {
+    screenId = `page:${route}`;
+    screenKind = 'page';
+  }
+  return { path: look.path, route, overlay: look.overlay, shell: look.shell, stateId, screenId, screenKind, items, listed: look.listed };
+}
+
+export function whiteScreenId(route: string): string {
+  return `white:${route}`;
+}

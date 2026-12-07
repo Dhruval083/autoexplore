@@ -1,0 +1,230 @@
+// The explorer's page script: what can be clicked on the screen the page shows now
+// (docs/ARCHITECTURE.md, sections 7.3 and 7.13). It runs inside the page, so it is
+// self-contained: no imports other than types, and it is injected as text (asPageScript).
+// It builds on the core's page scripts: window.__autoexplore and window.__autoexploreTools.
+import type { ElementDescription, InPageApi, InPageTools } from '../../core/inpage/types.js';
+import type { Kind } from '../../core/selectors/kinds.js';
+
+export type Region = 'main' | 'overlay' | 'shell';
+
+/** One element the page shows, as the page script sees it. */
+export interface PageItem {
+  kind: Kind;
+  region: Region;
+  /** A field, or a button that belongs to one (calendar, show password): never clicked in Phase 4. */
+  field: boolean;
+  enabled: boolean;
+  /** Kind, label and checked targets, from the core's ladder. */
+  description: ElementDescription;
+  /** True when the element carries a usable test id of its own. */
+  testId: boolean;
+  /** Set for a link: where it leads, and whether it opens a new tab or another site. */
+  link: { newTab: boolean; external: boolean; path: string | null; address: string } | null;
+  /** Set for an item of a list (7.7): how many items the list has, and which one this is, from 0. */
+  list: { size: number; index: number } | null;
+}
+
+export interface PageLook {
+  /** Path of the address, without parameters. */
+  path: string;
+  /** What is open on top of the page, if anything. */
+  overlay: 'dialog' | 'menu' | null;
+  /** True when the page shows a shell (header, top menu). */
+  shell: boolean;
+  items: PageItem[];
+  /** Items left out because they are later items of a list, past `rows per list`. */
+  listed: number;
+}
+
+export function discoverMain(): void {
+  const host = window as unknown as {
+    __autoexplore?: InPageApi;
+    __autoexploreTools?: InPageTools;
+    __autoexploreDiscover?: (rowsPerList?: number) => PageLook | null;
+  };
+
+  const SHELL = 'header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]';
+  const FIELD_KINDS = new Set(['textbox', 'password', 'otp', 'autocomplete', 'date', 'select', 'checkbox', 'switch', 'radio', 'upload']);
+  const FIELD_ROOT = '.MuiFormControl-root, .MuiTextField-root, .MuiInputBase-root, .MuiAutocomplete-root, .MuiInputAdornment-root';
+  const LIST_ITEM = 'tr, li, [role="row"], [role="listitem"]';
+  // Items of these lead to different places even when they look alike: never one list.
+  const NOT_A_LIST = 'nav, [role="navigation"], [role="menu"], [role="menubar"], [role="tablist"], [role="listbox"], [role="tree"]';
+  const NEVER_LISTED = new Set(['menu item', 'tab']);
+  const SKIPPED = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'PATH']);
+
+  /** The dialog or menu on top of the page, if one is open. A dropdown list or a calendar is not one. */
+  function overlayOf(tools: InPageTools): { element: Element; kind: 'dialog' | 'menu' } | null {
+    const found: Array<{ element: Element; kind: 'dialog' | 'menu' }> = [];
+    for (const element of Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]'))) {
+      if (!tools.isVisible(element)) continue;
+      if (tools.holdsCalendar(element) || element.closest('[role="tooltip"]')) continue;
+      const kind = element.getAttribute('role') === 'menu' ? 'menu' : 'dialog';
+      // A dialog Material UI builds for a menu holds the menu: the menu is what counts.
+      if (kind === 'dialog' && element.closest('.MuiPopover-root, .MuiPopper-root') && !element.querySelector('[role="menu"]')) continue;
+      if (kind === 'dialog' && element.querySelector('[role="menu"]')) continue;
+      found.push({ element, kind });
+    }
+    return found[found.length - 1] ?? null;
+  }
+
+  function normalisedTestId(tools: InPageTools, element: Element): string {
+    const id = tools.testIdOf(element);
+    return id ? id.replace(/\d+/g, '#') : '';
+  }
+
+  /** The shape of an element and what is inside it, with no text: tags, roles, classes and test ids with digits replaced. */
+  function shapeOf(tools: InPageTools, element: Element, depth = 0): string {
+    if (SKIPPED.has(element.tagName.toUpperCase())) return '';
+    // The ripple of a button that has the focus comes and goes: it says nothing about the shape.
+    if (element.classList.contains('MuiTouchRipple-root')) return '';
+    // Classes such as Mui-selected or Mui-expanded say what state an element is in, not what it is.
+    const classes = tools.stableClasses(element).split(' ').filter((name) => name !== '' && !name.startsWith('Mui-')).join(' ');
+    const own = `${element.tagName.toLowerCase()}.${element.getAttribute('role') ?? ''}.${classes}.${normalisedTestId(tools, element)}`;
+    if (depth >= 4) return own;
+    const inner = Array.from(element.children)
+      .map((child) => shapeOf(tools, child, depth + 1))
+      .filter((part) => part !== '')
+      .join(',');
+    return inner === '' ? own : `${own}(${inner})`;
+  }
+
+  /**
+   * Where the first link inside an element leads, with numbers replaced: the rows of a list of
+   * records lead to the same kind of page, a list of shortcuts leads to different pages.
+   */
+  function linkPatternOf(element: Element): string {
+    const anchor = element.matches('a[href]') ? element : element.querySelector('a[href]');
+    return anchor ? (anchor.getAttribute('href') ?? '').split(/[?#]/)[0]!.replace(/\d+/g, '#') : '';
+  }
+
+  /**
+   * The list item an element belongs to, when the app says it is a list: a table row or list
+   * item with siblings of the same shape, or an element whose test id is the same as its
+   * neighbours' once digits are replaced. Cards that only look alike are not a list (B-33).
+   */
+  function listItemOf(tools: InPageTools, element: Element, kind: string, scope: Element): { item: Element; siblings: Element[] } | null {
+    if (NEVER_LISTED.has(kind) || element.closest(NOT_A_LIST)) return null;
+    const row = element.closest(LIST_ITEM);
+    if (row && scope.contains(row) && row.parentElement) {
+      const shape = shapeOf(tools, row);
+      const leadsTo = linkPatternOf(row);
+      const siblings = Array.from(row.parentElement.children).filter(
+        (child) => child.tagName === row.tagName && shapeOf(tools, child) === shape && linkPatternOf(child) === leadsTo,
+      );
+      if (siblings.length > 1) return { item: row, siblings };
+    }
+    for (let node: Element | null = element, depth = 0; node && node !== scope && depth < 6; node = node.parentElement, depth += 1) {
+      const id = normalisedTestId(tools, node);
+      const parent = node.parentElement;
+      if (id === '' || !parent) continue;
+      const shape = shapeOf(tools, node);
+      // Items of a list sit side by side, or each in a wrapper of its own (a grid cell).
+      const container = parent.parentElement ?? parent;
+      const siblings = Array.from(container.querySelectorAll('*')).filter(
+        (other) => normalisedTestId(tools, other) === id && (other.parentElement === parent || other.parentElement?.parentElement === parent.parentElement) && shapeOf(tools, other) === shape,
+      );
+      if (siblings.length > 1) return { item: node, siblings };
+      return null;
+    }
+    return null;
+  }
+
+  function covered(element: Element): boolean {
+    const box = element.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    // Outside the window the click scrolls it into view first, so nothing can be said.
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false;
+    const top = document.elementFromPoint(x, y);
+    return top !== null && top !== element && !element.contains(top) && !top.contains(element);
+  }
+
+  function linkOf(tools: InPageTools, element: Element): PageItem['link'] {
+    const anchor = (element.tagName === 'A' ? element : element.closest('a[href]')) as HTMLAnchorElement | null;
+    if (!anchor || !anchor.hasAttribute('href')) return null;
+    const href = anchor.getAttribute('href') ?? '';
+    let external: boolean;
+    let address = href;
+    try {
+      const url = new URL(anchor.href, location.href);
+      external = /^https?:$/.test(url.protocol) && url.origin !== location.origin;
+      address = external ? `${url.origin}${url.pathname}` : url.pathname;
+    } catch {
+      external = false;
+    }
+    // An empty href, or one to a spot on the same page, leads to no other page.
+    const nowhere = href.trim() === '' || href.trim().startsWith('#');
+    return { newTab: (anchor.getAttribute('target') ?? '').toLowerCase() === '_blank', external, path: nowhere ? null : tools.linkPath(anchor), address: nowhere ? '' : address };
+  }
+
+  host.__autoexploreDiscover = (rowsPerList = 1) => {
+    const tools = host.__autoexploreTools;
+    const api = host.__autoexplore;
+    if (!tools || !api) return null;
+    tools.newPass();
+    // A fixed header can cover what a click scrolled under it. At the top nothing is under it.
+    window.scrollTo(0, 0);
+    const path = location.pathname.replace(/\/+$/, '') === '' ? '/' : location.pathname;
+    const overlay = overlayOf(tools);
+    const root = tools.contentRoot() ?? document.body;
+
+    const scopes: Array<{ element: Element; region: Region }> = [];
+    if (overlay) {
+      scopes.push({ element: overlay.element, region: 'overlay' });
+    } else {
+      scopes.push({ element: root, region: 'main' });
+      for (const shell of Array.from(document.querySelectorAll(SHELL))) {
+        if (!root.contains(shell) && !shell.parentElement?.closest(SHELL)) scopes.push({ element: shell, region: 'shell' });
+      }
+    }
+    const shell = Array.from(document.querySelectorAll(SHELL)).some((element) => tools.isVisible(element));
+
+    const items: PageItem[] = [];
+    const taken = new Set<Element>();
+    let listed = 0;
+    for (const scope of scopes) {
+      const candidates = Array.from(scope.element.querySelectorAll('*'));
+      for (const element of candidates) {
+        if (taken.has(element)) continue;
+        if (scope.region === 'main' && element.closest(SHELL) && element.closest(SHELL) !== scope.element && root !== document.body) continue;
+        if (scope.region === 'main' && root === document.body && element.closest(SHELL)) continue;
+        const kind = tools.kindOf(element);
+        if (kind === null || kind === 'row') continue;
+        if (kind !== 'upload' && !tools.isVisible(element)) continue;
+        const box = element.getBoundingClientRect();
+        if (kind !== 'upload' && (box.width === 0 || box.height === 0)) continue;
+        if (kind !== 'upload' && covered(element)) continue;
+        taken.add(element);
+
+        const list = listItemOf(tools, element, kind, scope.element);
+        let listNote: PageItem['list'] = null;
+        if (list) {
+          const index = list.siblings.indexOf(list.item);
+          if (index >= Math.max(1, rowsPerList)) {
+            listed += 1;
+            continue;
+          }
+          listNote = { size: list.siblings.length, index };
+        }
+
+        // A button that holds or labels a file input only opens the file window: it is part of the upload field.
+        const filePicker =
+          element.querySelector('input[type="file"]') !== null || (element instanceof HTMLLabelElement && element.control instanceof HTMLInputElement && element.control.type === 'file');
+        const field = FIELD_KINDS.has(kind) || ((kind === 'button' || kind === 'icon button') && (element.closest(FIELD_ROOT) !== null || filePicker));
+        const description = api.describe(element, field ? 'any' : 'click');
+        if (!description) continue;
+        items.push({
+          kind,
+          region: scope.region,
+          field,
+          enabled: tools.isEnabled(element),
+          description,
+          testId: Boolean(tools.testIdOf(element)),
+          link: linkOf(tools, element),
+          list: listNote,
+        });
+      }
+    }
+    return { path, overlay: overlay ? overlay.kind : null, shell, items, listed };
+  };
+}

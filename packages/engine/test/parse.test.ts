@@ -147,6 +147,12 @@ describe('lint checks that need no workspace', () => {
     ]);
   });
 
+  it('warns about an id the app makes up while drawing the page, such as React\'s (B-35)', () => {
+    expect(inspect('  - fill: Pay (SGD)\n    target: id=«r1k»\n    with: "90.00"\n  - click: Next\n    target: id=loginButton\n')).toEqual([
+      'sample.yaml, line 5: warning: "id=«r1k»" is an id the app makes up while the page is drawn, so it can change.\n  Record the step again, or ask for a test id: the recorder no longer writes such ids (B-35).',
+    ]);
+  });
+
   it('warns about a fixed date that has passed, and not about one still ahead', () => {
     expect(inspect('  - pick date: Day\n    target: form > date[1]\n    date: 2026-12-05\n')).toEqual([
       'sample.yaml, line 6: warning: the date 2026-12-05 has passed, so this step will fail.\n  Use "today", "tomorrow" or "in 7 days" to keep the journey working.',

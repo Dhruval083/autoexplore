@@ -288,6 +288,18 @@ describe('turning what a person did into steps', () => {
     expect(changes).toEqual(['added click', 'removed click', 'added upload', 'added snapshot']);
   });
 
+  it('writes no step for a link that leaves the app, and says so (B-34)', () => {
+    const told: string[] = [];
+    const steps = builder({ onLeftOut: (why) => told.push(why) });
+    steps.startOn(FORM);
+    steps.push({ type: 'typed', screen: FORM, element: element('Amount', ['testid=amount'], { kind: 'textbox' }), value: '10' });
+    steps.push({ type: 'left out', screen: FORM, why: 'a link to another site' });
+    steps.push({ type: 'left out', screen: FORM, why: 'a link that opens a new tab' });
+    steps.push({ type: 'click', screen: FORM, element: element('Next', ['testid=next']) });
+    expect(lines(steps.finish())).toEqual(['fill: Amount @ testid=amount with=10', 'click: Next @ testid=next', 'snapshot']);
+    expect(told).toEqual(['a link to another site', 'a link that opens a new tab']);
+  });
+
   it('reaches a hidden file input with no test id through the button that opens it', () => {
     const steps = builder();
     steps.startOn(FORM);

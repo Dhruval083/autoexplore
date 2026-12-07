@@ -116,6 +116,32 @@ reports/
 *.yaml.bak
 `;
 
+/**
+ * A one-page PDF for the seed's `upload file`, so a new workspace has a file to upload
+ * (B-34). Built here with its byte offsets counted, so no binary file ships with the tool.
+ */
+export function samplePdf(): string {
+  const text = 'BT /F1 18 Tf 72 720 Td (AutoExplore sample upload) Tj ET';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let body = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objects.forEach((object, index) => {
+    offsets.push(body.length);
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const start = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) body += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`;
+  return body;
+}
+
 export interface InitResult {
   root: string;
   created: string[];
@@ -138,6 +164,7 @@ export function createWorkspace(folder: string): InitResult {
     [path.join(paths.common, 'login.yaml'), LOGIN_FLOW],
     [path.join(paths.common, 'go-home.yaml'), HOME_FLOW],
     [path.join(paths.root, '.gitignore'), GITIGNORE],
+    [path.join(paths.root, 'fixtures', 'sample-upload.pdf'), samplePdf()],
   ];
   for (const [file, content] of files) {
     if (existsSync(file)) {

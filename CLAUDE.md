@@ -5,20 +5,24 @@ human-readable YAML journeys, and replays them later as regression tests.
 First target: a retail internet-banking app on `http://localhost:3000` backed by mock data.
 
 **Status: BUILDING. Phases 1 (project skeleton and sample bank), 2 (core and runner) and 3
-(recorder and probe) are done. Next is Checkpoint A, the owner's first trial on the bank
-machine, and then Phase 4 (the explorer).** The owner approved the plan on 7 Dec 2026 after
-reviewing every document.
+(recorder and probe) are done. Phase 4 (the explorer, step 1: moving between screens) is
+written and its exit checks V to Y pass. Checkpoint A, the owner's first trial on the bank
+machine, has reported (D-44); its gaps are fixed and tested (B-34, B-35,
+`docs/SITE_NOTES.md` section 6), including the bank's date picker, whose days carry no date
+attribute. Copy nothing to the laptop and push nothing until the owner agrees.** The owner approved the plan on 7 Dec
+2026 after reviewing every document.
 `docs/PLAN.md` shows the current phase. Do not start a phase before the one before it meets
 its exit checks.
 The owner's review answers of 7 Dec 2026 are recorded in `docs/DECISIONS.md` as D-25 to D-43.
 Choices made while building are recorded there as B-01 onward.
 
 What exists today: the sample bank ("Demo Bank") with its answer key; the engine's `core`,
-`runner`, `recorder`, `report`, `visual` (local screenshots) and `cli` modules; the commands
-`autoexplore init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report`, `record` and
-`probe`; and the sample workspace with five hand-written journeys. Journeys are recorded or
-written by hand until the explorer (Phases 4 and 5) exists. The modules `explorer`, `guide`
-and `server` are still empty.
+`runner`, `recorder`, `explorer` (step 1: it maps the app by clicking, fills no form and
+writes no journey yet), `report`, `visual` (local screenshots) and `cli` modules; the
+commands `autoexplore init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report`,
+`record`, `probe` and `explore`; and the sample workspace with five hand-written journeys.
+Journeys are recorded or written by hand until Phase 5 makes the explorer write them. The
+modules `guide` and `server` are still empty.
 
 ## Read these before doing anything
 
@@ -75,8 +79,10 @@ and `server` are still empty.
 13. **After login, move only by clicking.** Never use browser back, reload or a typed address:
     on the bank app that logs the session out. On a white page, record it and start a fresh
     login (D-35).
-14. **Nothing is pushed to GitHub yet.** The code stays in the local `AutoExplore` folder until
-    the owner says the initial code is ready to push. Ask where to push at that point (D-26).
+14. **Push to GitHub only when the owner asks.** The repository is
+    `github.com/Dhruval083/autoexplore`, branch `main`. Phase 3 was pushed there on 7 Dec 2026
+    at the owner's request (D-46). Never commit secrets, `node_modules/`, `reports/` or
+    `.autoexplore/` (`.gitignore` covers them).
 
 ## Working agreement (owner's standing instructions)
 
@@ -135,10 +141,12 @@ Run from the `AutoExplore` folder. Node 24 LTS is the target; Node 22.12 or newe
 npm install            once, and again after package.json changes
 npm run mock           start the sample bank on http://localhost:3000 (login: demo.user / Demo@1234)
 npm run check          type check + lint + unit tests
-npm run e2e            the exit checks of Phases 2 and 3 in a real Chrome, about a quarter of an
-                       hour. Starts its own sample bank on port 3210, in English and then Chinese.
+npm run e2e            the exit checks of Phases 2 to 4 in a real Chrome, about twenty-five
+                       minutes. Starts its own sample bank on port 3210, in English and then Chinese.
                        `npm run e2e -- K L` runs only the checks with those letters (A to N the
-                       runner, O to U the recorder and probe; S replays what O and P recorded)
+                       runner, O to U the recorder and probe, V to Y the crawl; S replays what O
+                       and P recorded). Stop any `vite preview` of the sample bank first: Vite
+                       allows one preview per project. `npm run mock` (the dev server) is fine
 npm run mock:e2e       browser check of the sample bank, in English and Chinese (uses installed Chrome)
 npm run ground-truth   rebuild apps/mock-bank/GROUND_TRUTH.md after changing a screen, flow or rule
 npm run mock:build     production build of the sample bank
@@ -164,6 +172,10 @@ npx autoexplore record --flow common/login            record the login flow, fro
 npx autoexplore probe --manual         you click to a page and press Enter; it writes how the page
                                        is built to reports/probe/, with no page text or values
 npx autoexplore probe --after <journey> [--popups] [--only <kind>]
+npx autoexplore explore [--headless]   crawl the app by clicking; writes reports/coverage.md and
+                                       reports/testid-worklist.md (Phase 4: no journeys yet)
+npx autoexplore explore --resume       continue a crawl that was paused (Ctrl+C), stopped or killed
+npx autoexplore explore --area "Pay & transfer" --budget 30m
 ```
 
 `VITE_DEFAULT_LANGUAGE=zh npm run mock` starts the sample bank in Chinese.
@@ -204,12 +216,50 @@ npx autoexplore probe --after <journey> [--popups] [--only <kind>]
   `node_modules/` and `dist/` are never copied: the laptop runs its own `npm install`.
 - Never run `npm install` inside the laptop folder from a Linux sandbox: it would put Linux
   builds of native packages into a macOS folder.
-- No git repository and no GitHub push yet (hard rule 14).
+- The laptop folder is a git clone of `github.com/Dhruval083/autoexplore` (hard rule 14). A
+  copy to the laptop never touches `.git/`, and the checksum comparison leaves `.git/` out.
+  Committing and pushing happen only when the owner asks.
+- How the copy to the laptop works now (7 Dec 2026): first copy the source to the project
+  files and verify it there. Then compare per-file md5 lists of the project files and the
+  laptop folder (same exclusions on both sides, plus `workspaces/my-bank/`, the owner's own
+  workspace, which is never copied into or read). Copy the changed and new files with
+  `device_commit_files`, naming each by `stagedPath` under `/mnt/project-files/AutoExplore/`.
+  A file that already exists on the laptop is refused until it has been read: stage it first
+  with `device_stage_files` and commit it with the `mtimeMs` that returns as
+  `expectedMtimeMs` (never `force`). Then compare one combined checksum of the source file
+  list on both sides. A Haiku helper does all of this (D-45).
+
+## Which model does what (owner's rule, D-45)
+
+Keep this for the whole project; the owner should never have to repeat it.
+
+- **Opus 5.5**: architecture, design, writing code and debugging. Opus runs no tests, type
+  checks or lint itself.
+- **Sonnet 5.5, medium effort**: every test run: `npm run check` (type check, lint, unit
+  tests), `npm run e2e`, and crawls of the sample bank that confirm a result.
+- **Haiku 5.5, medium effort**: file writing and copying (to the project files or the
+  laptop), pushes to GitHub, and other small chores.
+- Hand work out with the Agent tool (`model: sonnet` or `model: haiku`, `effort: medium`),
+  telling the helper exactly what to run and to change no code. For a full run on a clean
+  machine, ask for a **separate thread** instead: send the coordinator a message
+  (`message_coordinator`) that asks for a test thread on Sonnet at medium effort and says
+  exactly what to run. That thread has its own machine, so the message must include these
+  steps:
+  1. Copy the source from the project's shared files, `/mnt/project-files/AutoExplore/`, to
+     a local folder (the shared folder is a network mount; never install or run there).
+  2. Node 24 (`node -v`; install Node 24 LTS if it is older than 22.12), then `npm ci`.
+  3. A browser: Google Chrome if it is installed, otherwise `npx playwright install
+     chromium` and `browser: use: chromium` in a copy of the workspace config. On Linux
+     without a screen, run the e2e checks under `xvfb-run -a` (install `xvfb` if missing).
+  4. `npm run check`, then `npm run e2e -- <letters>` or all of `npm run e2e`.
+  5. Report back: the last lines of each, every failed check with its message, and the
+     Node and Chrome versions. Change no code.
+- Copying to the laptop: hand it to a Haiku helper (the Agent tool with `model: haiku`
+  and `effort: medium`). How the copy works is under "Where the code lives".
 
 ## Commands that are planned and not built yet
 
 ```
-autoexplore explore     crawl and write journeys                            (Phases 4 and 5)
 autoexplore guide       expand a waypoint file into a journey               (Phase 7)
 autoexplore ui          start the control center                            (Phase 8)
 ```

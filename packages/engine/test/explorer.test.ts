@@ -1,0 +1,410 @@
+// The explorer's plain logic (docs/ARCHITECTURE.md, 7.13): the seed, the do-not-click rules,
+// fingerprints, the screen graph, the next action, the saved state and the reports.
+// What needs a browser is proven by exit checks V to Y.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { parseSeed, SEED_DEFAULTS, type DoNotClick } from '../src/core/config/seed.js';
+import type { ElementDescription } from '../src/core/inpage/types.js';
+import { parseTarget, type Segment } from '../src/core/selectors/grammar.js';
+import type { Kind } from '../src/core/selectors/kinds.js';
+import { readYaml } from '../src/core/yaml/read.js';
+import { SetupError } from '../src/core/problems.js';
+import type { PageItem, PageLook, Region } from '../src/explorer/actions/inpage.js';
+import { forbiddenRoute, verdictFor } from '../src/explorer/actions/rules.js';
+import { coverageMarkdown, worklistMarkdown } from '../src/explorer/coverage.js';
+import { observe, routePattern, type FoundItem } from '../src/explorer/graph/fingerprint.js';
+import { openActions, pickNext } from '../src/explorer/graph/frontier.js';
+import { emptyCrawl, pathText, SHELL_SCREEN, type CrawlState, type PathStep } from '../src/explorer/graph/model.js';
+import { appendLog, crawlFiles, loadCrawl, readLog, saveCrawl, setAside } from '../src/explorer/graph/store.js';
+import { areaOf, recordState, type UpdateOptions } from '../src/explorer/graph/update.js';
+
+// ---------------------------------------------------------------- helpers
+
+function segments(raw: string): Segment[] {
+  const parsed = parseTarget(raw);
+  if (!parsed.ok) throw new Error(`${raw}: ${parsed.message}`);
+  return parsed.target.segments;
+}
+
+interface ItemOptions {
+  region?: Region;
+  field?: boolean;
+  enabled?: boolean;
+  testId?: boolean;
+  text?: string;
+  link?: PageItem['link'];
+  list?: PageItem['list'];
+}
+
+/** One element as the page script reports it. */
+function item(kind: Kind, label: string, targets: string[], more: ItemOptions = {}): PageItem {
+  const description: ElementDescription = { kind, label, targets: targets.map(segments), text: more.text ? segments(more.text) : null, secret: false };
+  return {
+    kind,
+    region: more.region ?? 'main',
+    field: more.field ?? false,
+    enabled: more.enabled ?? true,
+    description,
+    testId: more.testId ?? targets.some((target) => target.startsWith('testid=') && !target.includes('>')),
+    link: more.link ?? null,
+    list: more.list ?? null,
+  };
+}
+
+function look(path: string, items: PageItem[], overlay: PageLook['overlay'] = null): PageLook {
+  return { path, overlay, shell: true, items, listed: 0 };
+}
+
+const link = (to: string, more: Partial<NonNullable<PageItem['link']>> = {}): NonNullable<PageItem['link']> => ({ newTab: false, external: false, path: to, address: to, ...more });
+
+const MENU = [
+  item('link', 'Accounts', ['testid=nav-accounts'], { region: 'shell', link: link('/accountsDashboard') }),
+  item('link', 'Pay & transfer', ['testid=nav-pay'], { region: 'shell', link: link('/paymentTransfer') }),
+  item('link', 'Wealth', ['link=/wealthHome'], { region: 'shell', link: link('/wealthHome') }),
+  item('button', 'Log out', ['testid=nav-logout'], { region: 'shell' }),
+];
+
+const RULES: DoNotClick[] = [
+  { kind: 'label', label: 'Log out', line: 5 },
+  { kind: 'route', route: '/auth/logout', line: 6 },
+];
+
+const OPTIONS: UpdateOptions = {
+  rules: RULES,
+  stepsPerJourney: 25,
+  area: null,
+  homeRoute: '/accountsDashboard',
+  loginRoute: '/auth',
+  entryPoints: ['Accounts', 'Pay & transfer', 'Wealth', 'Services'],
+};
+
+const step = (label: string, target: string, on = 'Home'): PathStep => ({ label, targets: [target], on });
+
+function homeLook(): PageLook {
+  return look('/accountsDashboard', [...MENU, item('card', 'Savings', ['testid=account-card'], { list: { size: 3, index: 0 } }), item('chip', 'Deposits', ['main > chip[2]'])]);
+}
+
+/** A crawl that has seen the home screen and the Pay & transfer screen. */
+function smallCrawl(): CrawlState {
+  const crawl = emptyCrawl(null);
+  const home = recordState(crawl, observe(homeLook(), 'when weak'), 'Good morning, Alex', [], OPTIONS);
+  crawl.home = home.state.id;
+  recordState(
+    crawl,
+    observe(look('/paymentTransfer', [...MENU, item('card', 'PayNow', ['testid=card-paynow']), item('icon button', 'Payee options', ['testid=payee-table > row[1] > icon button[1]'], { list: { size: 4, index: 0 } })]), 'when weak'),
+    'Pay & transfer',
+    [step('Pay & transfer', 'testid=nav-pay')],
+    OPTIONS,
+  );
+  return crawl;
+}
+
+// ---------------------------------------------------------------- the seed
+
+describe('the seed file', () => {
+  const read = (text: string) => parseSeed(readYaml(text, 'explore.seed.yaml'));
+
+  it('reads the sample seed: entry points, do-not-click rules and limits', () => {
+    const { seed, problems } = read(
+      [
+        'entry points: [Accounts, Pay & transfer]',
+        'do not click:',
+        '  - Log out',
+        '  - route: /auth/logout/',
+        '  - target: testid=danger',
+        '  - external links',
+        '  - links that open a new tab',
+        'limits:',
+        '  total screens: 40',
+        '  rows per list: 2',
+      ].join('\n'),
+    );
+    expect(problems).toEqual([]);
+    expect(seed?.entryPoints).toEqual(['Accounts', 'Pay & transfer']);
+    expect(seed?.doNotClick.map((rule) => rule.kind)).toEqual(['label', 'route', 'target']);
+    expect(seed?.doNotClick[1]).toMatchObject({ kind: 'route', route: '/auth/logout', line: 4 });
+    expect(seed?.limits).toEqual({ stepsPerJourney: 25, optionsToTry: 10, rowsPerList: 2, totalScreens: 40 });
+  });
+
+  it('gives the defaults for an empty file', () => {
+    const { seed, problems } = read('');
+    expect(problems).toEqual([]);
+    expect(seed).toEqual(SEED_DEFAULTS);
+  });
+
+  it('says which line is wrong', () => {
+    const unknown = read('entry points: [Accounts]\nmax screens: 5\n');
+    expect(unknown.seed).toBeUndefined();
+    expect(unknown.problems[0]).toMatchObject({ line: 2, severity: 'error' });
+    expect(unknown.problems[0]?.message).toContain('max screens');
+
+    const route = read('do not click:\n  - route: auth/logout\n');
+    expect(route.problems[0]).toMatchObject({ line: 2 });
+    expect(route.problems[0]?.message).toContain('starts with "/"');
+
+    const target = read('do not click:\n  - target: "testid="\n');
+    expect(target.problems[0]?.line).toBe(2);
+  });
+});
+
+// ---------------------------------------------------------------- do-not-click
+
+describe('the do-not-click rules', () => {
+  const found = (label: string, targets: string[], more: ItemOptions = {}): FoundItem => observe(look('/x', [item('button', label, targets, more)]), 'when weak').items[0]!;
+
+  it('never clicks a link that opens a new tab or leads to another site, whatever the seed says', () => {
+    expect(verdictFor(found('Terms', ['link[6]'], { link: link('', { newTab: true, path: null, address: '' }) }), [])).toMatchObject({ click: false, list: 'new tab' });
+    expect(verdictFor(found('Refer here', ['main > link[3]'], { link: link('', { external: true }) }), [])).toMatchObject({ click: false, why: 'leads to another site' });
+  });
+
+  it('matches a label without regard to case and spacing, a route by where a link leads, and a target as written', () => {
+    expect(verdictFor(found('  log   OUT ', ['testid=nav-logout']), RULES)).toMatchObject({ click: false, why: 'on the do-not-click list (line 5)' });
+    expect(verdictFor(found('Sign off', ['link=/auth/logout'], { link: link('/auth/logout/') }), RULES)).toMatchObject({ click: false, list: 'skipped' });
+    const danger = parseTarget('testid=danger');
+    if (!danger.ok) throw new Error(danger.message);
+    const byTarget: DoNotClick[] = [{ kind: 'target', target: danger.target, line: 9 }];
+    expect(verdictFor(found('Close account', ['testid=danger']), byTarget)).toMatchObject({ click: false });
+    expect(verdictFor(found('PayNow', ['testid=card-paynow']), RULES)).toEqual({ click: true });
+  });
+
+  it('does not click what nothing finds again', () => {
+    expect(verdictFor(found('Ghost', []), RULES)).toMatchObject({ click: false, why: 'nothing finds it again: no target' });
+  });
+
+  it('knows a forbidden route with or without a slash at the end', () => {
+    expect(forbiddenRoute('/auth/logout/', RULES)).toBe(true);
+    expect(forbiddenRoute('/auth', RULES)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------- fingerprints
+
+describe('fingerprints', () => {
+  it('compares addresses without the slash at the end and with record numbers replaced', () => {
+    expect(routePattern('/payNow/')).toBe('/payNow');
+    expect(routePattern('/')).toBe('/');
+    expect(routePattern('/accounts/123456/details?tab=2')).toBe(routePattern('/accounts/987654/details'));
+  });
+
+  it('puts no text in the state: the same screen in another language is the same state', () => {
+    const english = observe(look('/payNow', [item('tab', 'Mobile', ['testid=paynow-tab-mobile']), item('button', 'Go back', ['form > button[1]'], { text: 'text=Go back' })]), 'when weak');
+    const chinese = observe(look('/payNow', [item('tab', '手机', ['testid=paynow-tab-mobile']), item('button', '返回', ['form > button[1]'], { text: 'text=返回' })]), 'when weak');
+    expect(chinese.stateId).toBe(english.stateId);
+    expect(chinese.screenId).toBe('page:/payNow');
+  });
+
+  it('tells apart two elements found only by their place, by their label', () => {
+    const transfers = observe(look('/paymentTransfer', [item('card', 'To my accounts', ['main > card[2]'])]), 'when weak');
+    const bills = observe(look('/paymentTransfer', [item('card', 'Manage billers', ['main > card[2]'])]), 'when weak');
+    expect(transfers.items[0]!.key).toBe('main > card[2] "To my accounts"');
+    expect(bills.items[0]!.key).toBe('main > card[2] "Manage billers"');
+    expect(transfers.items[0]!.textFreeKey).toBe('main > card[2]');
+  });
+
+  it('keys an item of a list by the list, whichever row came first', () => {
+    const first = observe(look('/paymentTransfer', [item('icon button', 'Payee options', ['testid=payee-table > row[1] > icon button[1]'], { list: { size: 4, index: 0 } })]), 'when weak');
+    const second = observe(look('/paymentTransfer', [item('icon button', 'Payee options', ['testid=payee-table > row[2] > icon button[1]'], { list: { size: 3, index: 0 } })]), 'when weak');
+    expect(first.items[0]!.key).toBe('list: testid=payee-table > row[#] > icon button[#]');
+    expect(second.items[0]!.key).toBe(first.items[0]!.key);
+    expect(second.stateId).toBe(first.stateId);
+    const kept = observe(look('/x', [item('card', 'Savings', ['testid=account-card[2]'], { list: { size: 3, index: 1 } })]), 'when weak');
+    expect(kept.items[0]!.key).toBe('list: testid=account-card[#] (item 2)');
+    expect(kept.items[0]!.list).toEqual({ id: 'list: testid=account-card[#]', size: 3 });
+  });
+
+  it('keys the top menu by what each item is, not by how a target finds it on this screen', () => {
+    const plainPage = observe(look('/a', [item('link', 'Wealth', ['link=/wealthHome'], { region: 'shell', link: link('/wealthHome') })]), 'when weak');
+    const busyPage = observe(look('/b', [item('link', 'Wealth', ['nav > link=/wealthHome'], { region: 'shell', link: link('/wealthHome') })]), 'when weak');
+    expect(plainPage.items[0]!.key).toBe('shell > link /wealthHome "Wealth"');
+    expect(busyPage.items[0]!.key).toBe(plainPage.items[0]!.key);
+    const withId = observe(look('/a', [item('link', 'Pay & transfer', ['testid=nav-pay'], { region: 'shell' })]), 'when weak');
+    expect(withId.items[0]!.key).toBe('testid=nav-pay');
+  });
+
+  it('leaves the top menu out of the state, and gives a dialog a screen of its own shape', () => {
+    const withMenu = observe(look('/payNow', [...MENU, item('tab', 'Mobile', ['testid=paynow-tab-mobile'])]), 'when weak');
+    const without = observe(look('/payNow', [item('tab', 'Mobile', ['testid=paynow-tab-mobile'])]), 'when weak');
+    expect(withMenu.stateId).toBe(without.stateId);
+    const dialog = observe(look('/paymentTransfer', [item('button', 'Cancel', ['dialog > button[1]'], { region: 'overlay' })], 'dialog'), 'when weak');
+    expect(dialog.screenId).toMatch(/^dialog:\/paymentTransfer:[0-9a-f]{8}$/);
+    expect(dialog.screenKind).toBe('dialog');
+  });
+});
+
+// ---------------------------------------------------------------- the screen graph
+
+describe('recording what the crawl saw', () => {
+  it('names the home screen Home, a menu after the button that opened it, and a page by its title', () => {
+    const crawl = smallCrawl();
+    expect(crawl.screens['page:/accountsDashboard']?.name).toBe('Home');
+    expect(crawl.screens['page:/paymentTransfer']?.name).toBe('Pay & transfer');
+    const menu = recordState(
+      crawl,
+      observe(look('/paymentTransfer', [item('menu item', 'Edit', ['menu > menu item[1]'], { region: 'overlay' }), item('menu item', 'Delete', ['menu > menu item[2]'], { region: 'overlay' })], 'menu'), 'when weak'),
+      'Pay & transfer',
+      [step('Pay & transfer', 'testid=nav-pay'), step('Payee options', 'testid=payee-table > row[1] > icon button[1]', 'Pay & transfer')],
+      OPTIONS,
+    );
+    expect(menu.screen.name).toBe('Payee options menu');
+    expect(menu.screen.kind).toBe('menu');
+    expect(Object.keys(menu.screen.actions)).toHaveLength(2);
+  });
+
+  it('puts the top menu in one shared screen and leaves out what must not be clicked, once', () => {
+    const crawl = smallCrawl();
+    const shell = crawl.screens[SHELL_SCREEN]!;
+    expect(Object.values(shell.actions).map((action) => action.label)).toEqual(['Accounts', 'Pay & transfer', 'Wealth']);
+    expect(crawl.skipped).toEqual([{ screen: SHELL_SCREEN, label: 'Log out', why: 'on the do-not-click list (line 5)' }]);
+    // Both screens showed the menu; each item is still one action.
+    expect(shell.actions['testid=nav-pay']?.seenIn).toHaveLength(2);
+  });
+
+  it('names the area by the entry point the path starts with', () => {
+    const crawl = smallCrawl();
+    expect(crawl.screens['page:/paymentTransfer']?.area).toBe('Pay & transfer');
+    expect(areaOf([], crawl, OPTIONS.entryPoints)).toBe('Home');
+    expect(areaOf([step('link 5', 'testid=nav-profile')], crawl, OPTIONS.entryPoints)).toBe('Home');
+    expect(areaOf([step('pay  & TRANSFER', 'testid=nav-pay')], crawl, OPTIONS.entryPoints)).toBe('Pay & transfer');
+  });
+
+  it('marks a form: fields counted by kind, buttons inside fields left out, disabled buttons listed, nothing of it clicked', () => {
+    const crawl = smallCrawl();
+    const note = recordState(
+      crawl,
+      observe(
+        look('/servicesChangePassword', [
+          item('password', 'Current password', ['testid=current'], { field: true }),
+          item('password', 'New password', ['testid=new'], { field: true }),
+          item('icon button', 'Show password', ['form > icon button[1]'], { field: true }),
+          item('button', 'Save', ['testid=save'], { enabled: false }),
+          item('button', 'Go back', ['form > button[1]']),
+        ]),
+        'when weak',
+      ),
+      'Change password',
+      [step('Services', 'link=/servicesHome'), step('Change password', 'testid=card-password', 'Services')],
+      OPTIONS,
+    );
+    expect(note.screen.form).toEqual({ fields: { password: 2 }, disabled: ['Save'] });
+    expect(Object.values(note.screen.actions).map((action) => action.label)).toEqual(['Go back']);
+  });
+
+  it('keeps the shortest path to a state, and tries what is too deep once it is met closer to home', () => {
+    const crawl = smallCrawl();
+    const deep: UpdateOptions = { ...OPTIONS, stepsPerJourney: 2 };
+    const payNow = look('/payNow', [item('tab', 'UEN', ['testid=paynow-tab-uen'])]);
+    const far = [step('A', 'testid=a'), step('B', 'testid=b'), step('C', 'testid=c')];
+    const first = recordState(crawl, observe(payNow, 'when weak'), 'PayNow', far, deep);
+    expect(first.newState).toBe(true);
+    expect(first.screen.actions['testid=paynow-tab-uen']?.status).toBe('too deep');
+    const again = recordState(crawl, observe(payNow, 'when weak'), 'PayNow', [step('PayNow', 'testid=card-paynow')], deep);
+    expect(again.newState).toBe(false);
+    expect(again.state.path).toHaveLength(1);
+    expect(again.screen.actions['testid=paynow-tab-uen']?.status).toBe('untried');
+  });
+
+  it('with --area, follows only that top menu item and nothing else from home', () => {
+    const crawl = emptyCrawl('Wealth');
+    const options: UpdateOptions = { ...OPTIONS, area: 'Wealth' };
+    const home = recordState(crawl, observe(homeLook(), 'when weak'), 'Home', [], options);
+    const statuses = Object.fromEntries(Object.values(crawl.screens[SHELL_SCREEN]!.actions).map((action) => [action.label, action.status]));
+    expect(statuses).toEqual({ Accounts: 'outside area', 'Pay & transfer': 'outside area', Wealth: 'untried' });
+    expect(Object.values(home.screen.actions).every((action) => action.status === 'outside area')).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------- the next action
+
+describe('the next action', () => {
+  it('takes what the current screen shows first, the top menu after it, and travels only when nothing is left here', () => {
+    const crawl = smallCrawl();
+    const home = crawl.home!;
+    const first = pickNext(crawl, home);
+    expect(first?.from).toBe(home);
+    expect(first?.screen.id).toBe('page:/accountsDashboard');
+    for (const action of Object.values(crawl.screens['page:/accountsDashboard']!.actions)) action.status = 'done';
+    const menu = pickNext(crawl, home);
+    expect(menu?.screen.id).toBe(SHELL_SCREEN);
+    for (const action of Object.values(crawl.screens[SHELL_SCREEN]!.actions)) action.status = 'done';
+    const away = pickNext(crawl, home);
+    expect(away?.screen.id).toBe('page:/paymentTransfer');
+    expect(crawl.states[away!.from]?.path).toHaveLength(1);
+  });
+
+  it('does again first what was being done when the crawl stopped, and answers null when nothing is left', () => {
+    const crawl = smallCrawl();
+    const payNow = crawl.screens['page:/paymentTransfer']!.actions['testid=card-paynow']!;
+    payNow.status = 'doing';
+    expect(pickNext(crawl, null)?.action.key).toBe('testid=card-paynow');
+    for (const screen of Object.values(crawl.screens)) for (const action of Object.values(screen.actions)) action.status = 'done';
+    expect(pickNext(crawl, crawl.home)).toBeNull();
+    expect(openActions(crawl)).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------- the saved state
+
+describe('the saved crawl state', () => {
+  let folder = '';
+  afterEach(() => {
+    if (folder) rmSync(folder, { recursive: true, force: true });
+  });
+
+  it('saves and reads back the state, sets it aside for a new crawl, and keeps the action log', () => {
+    folder = mkdtempSync(path.join(tmpdir(), 'autoexplore-crawl-'));
+    const files = crawlFiles(folder);
+    expect(loadCrawl(files)).toBeNull();
+    const crawl = smallCrawl();
+    saveCrawl(files, crawl, new Date('2026-12-07T02:00:00Z'));
+    expect(loadCrawl(files)).toEqual(crawl);
+    expect(crawl.updatedAt).toBe('2026-12-07T02:00:00.000Z');
+
+    appendLog(files, { at: 'now', number: 1, screen: 'page:/x', action: 'testid=a', from: 's-1', outcome: 'done', to: 's-2' });
+    appendLog(files, { at: 'now', number: 2, screen: 'page:/x', action: 'testid=b', from: 's-1', outcome: 'white page' });
+    expect(readLog(files).map((line) => line.action)).toEqual(['testid=a', 'testid=b']);
+
+    setAside(files);
+    expect(loadCrawl(files)).toBeNull();
+    expect(readFileSync(path.join(files.previous, 'crawl.json'), 'utf8')).toContain('"version": 1');
+  });
+
+  it('refuses a state it cannot read, or one from another version', () => {
+    folder = mkdtempSync(path.join(tmpdir(), 'autoexplore-crawl-'));
+    const files = crawlFiles(folder);
+    saveCrawl(files, smallCrawl());
+    writeFileSync(files.state, '{ "version": 2 }', 'utf8');
+    expect(() => loadCrawl(files)).toThrow(SetupError);
+    writeFileSync(files.state, '{ half', 'utf8');
+    expect(() => loadCrawl(files)).toThrow(/--fresh/);
+  });
+});
+
+// ---------------------------------------------------------------- the reports
+
+describe('the coverage report and the worklist', () => {
+  it('counts screens, lists white pages with their path, and says why the crawl ended', () => {
+    const crawl = smallCrawl();
+    crawl.status = 'finished';
+    crawl.reason = 'Nothing is left to click.';
+    crawl.screens['white:/transferLimits'] = { id: 'white:/transferLimits', kind: 'white', route: '/transferLimits', name: '/transferLimits', area: 'Pay & transfer', states: [], actions: {}, elements: {}, lists: {}, order: 99 };
+    crawl.whitePages.push({ route: '/transferLimits', path: [step('Pay & transfer', 'testid=nav-pay'), step('Update transfer limits', 'link=/transferLimits', 'Pay & transfer')], errors: ['The app reported: boom'] });
+    const text = coverageMarkdown(crawl);
+    expect(text).toContain('Status: **finished**. Nothing is left to click.');
+    expect(text).toContain('| Screens found | 3: 2 pages, 0 dialogs and menus, 1 white pages |');
+    expect(text).toContain('| /transferLimits | Pay & transfer > Update transfer limits | The app reported: boom |');
+    expect(text).toContain('| Top menu | Log out | on the do-not-click list (line 5) |');
+    expect(pathText([])).toBe('(home)');
+  });
+
+  it('lists elements with no test id, those found only by text first, with a suggested id', () => {
+    const crawl = smallCrawl();
+    crawl.screens['page:/paymentTransfer']!.elements['text=Show all'] = { label: 'Show all', kind: 'button', target: 'text=Show all', testId: false, textOnly: true };
+    const text = worklistMarkdown(crawl);
+    expect(text).toContain('## Found only by visible text (1)');
+    expect(text).toContain('| Pay & transfer | Show all | button | text=Show all | pay-transfer-show-all-button |');
+    expect(text).toContain('| Top menu | Wealth | link | link=/wealthHome | menu-wealth-link |');
+    expect(text).not.toContain('nav-pay');
+  });
+});

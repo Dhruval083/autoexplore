@@ -169,6 +169,7 @@ export async function recordCommand(options: RecordCliOptions): Promise<number> 
         if (change === 'removed') say('       (left out: the click that only opened the file window)');
         else say(`${String(number).padStart(4)}${change === 'changed' ? ' =' : '  '} ${workspace.values.mask(describeStep(step))}`);
       },
+      onLeftOut: (why) => say(`       (left out: a click on ${why}; a replay stays in the app)`),
     });
 
     const driverFile = process.env[DRIVER_VARIABLE];

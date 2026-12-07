@@ -1,0 +1,81 @@
+// Picks the next action of the crawl (docs/ARCHITECTURE.md, 7.13, step 2). Plain logic.
+import { SHELL_SCREEN, type Action, type CrawlState, type Screen } from './model.js';
+
+export interface NextAction {
+  screen: Screen;
+  action: Action;
+  /** The state to do it from. Equal to the current state when no travel is needed. */
+  from: string;
+}
+
+const open = (action: Action): boolean => action.status === 'untried' || action.status === 'doing';
+
+function byOrder(a: Action, b: Action): number {
+  // An action that was being done when the crawl stopped comes first on --resume.
+  if (a.status !== b.status) return a.status === 'doing' ? -1 : b.status === 'doing' ? 1 : 0;
+  return a.order - b.order;
+}
+
+/** The state that shows the action and is nearest to home. */
+export function nearestState(crawl: CrawlState, action: Action): string | null {
+  let best: string | null = null;
+  let bestDepth = Number.POSITIVE_INFINITY;
+  let bestOrder = Number.POSITIVE_INFINITY;
+  for (const id of action.seenIn) {
+    const state = crawl.states[id];
+    if (!state) continue;
+    const depth = state.path.length;
+    if (depth < bestDepth || (depth === bestDepth && state.order < bestOrder)) {
+      best = id;
+      bestDepth = depth;
+      bestOrder = state.order;
+    }
+  }
+  return best;
+}
+
+/**
+ * The next action: one the current state shows (its own screen first, the top menu last),
+ * otherwise the one whose nearest state is closest to home. Null when nothing is left.
+ */
+export function pickNext(crawl: CrawlState, current: string | null): NextAction | null {
+  const shell = crawl.screens[SHELL_SCREEN];
+  if (current !== null) {
+    const state = crawl.states[current];
+    const screen = state ? crawl.screens[state.screen] : undefined;
+    if (state && screen) {
+      const here = Object.values(screen.actions).filter((action) => open(action) && action.seenIn.includes(current)).sort(byOrder)[0];
+      if (here) return { screen, action: here, from: current };
+      const menu = shell ? Object.values(shell.actions).filter((action) => open(action) && action.seenIn.includes(current)).sort(byOrder)[0] : undefined;
+      if (shell && menu) return { screen: shell, action: menu, from: current };
+    }
+  }
+
+  // On --resume, the action that was being done when the crawl stopped is done again first.
+  const doing = (action: Action): boolean => action.status === 'doing';
+  const resumed = Object.values(crawl.screens).some((screen) => Object.values(screen.actions).some(doing));
+
+  let best: NextAction | null = null;
+  let bestDepth = Number.POSITIVE_INFINITY;
+  for (const screen of Object.values(crawl.screens)) {
+    for (const action of Object.values(screen.actions)) {
+      if (!open(action) || (resumed && !doing(action))) continue;
+      // The top menu is the same from everywhere: from home it is one click.
+      const from = screen.id === SHELL_SCREEN && crawl.home !== null && action.seenIn.includes(crawl.home) ? crawl.home : nearestState(crawl, action);
+      if (from === null) continue;
+      const depth = crawl.states[from]!.path.length;
+      if (depth < bestDepth || (depth === bestDepth && best !== null && byOrder(action, best.action) < 0)) {
+        best = { screen, action, from };
+        bestDepth = depth;
+      }
+    }
+  }
+  return best;
+}
+
+/** How many actions are still to be tried. */
+export function openActions(crawl: CrawlState): number {
+  let count = 0;
+  for (const screen of Object.values(crawl.screens)) for (const action of Object.values(screen.actions)) if (open(action)) count += 1;
+  return count;
+}

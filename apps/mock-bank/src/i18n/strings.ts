@@ -96,6 +96,7 @@ export const strings = {
   'field.purpose': ['Purpose of transfer', '转账用途'],
   'field.purposeDetail': ['Please specify', '请说明'],
   'date.immediate': ['Immediate', '即时'],
+  'date.choose': ['Choose date', '选择日期'],
 
   // PayNow
   'paynow.title': ['Transfer via PayNow', '通过 PayNow 转账'],

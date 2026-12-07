@@ -6,7 +6,7 @@
 // page scripts. It must be self-contained: no imports other than types, nothing from the
 // surrounding file. It builds on `window.__autoexplore` and `window.__autoexploreTools`.
 import type { InPageApi, InPageTools, Kind, Purpose, ScreenFacts } from '../core/index.js';
-import type { RecorderEvent, SeenElement } from './events.js';
+import type { LeftOutReason, RecorderEvent, SeenElement } from './events.js';
 
 /** The name of the function Node puts on the window to receive the messages. */
 export const RECORD_BINDING = '__autoexploreRecord';
@@ -136,13 +136,23 @@ export function recorderMain(): void {
     }
   }
 
-  /** The date field a button opens the calendar of, if it is such a button. */
-  function dateFieldOf(button: Element): Element | null {
+  /**
+   * The date field whose input box holds this element, if any: its calendar button, its
+   * clickable adornment, or the field itself. A click there opens the calendar, and is part of
+   * picking the date, not a step of its own (B-34).
+   */
+  function dateFieldOf(element: Element): Element | null {
     const tools = parts()?.tools;
     if (!tools) return null;
-    const around = button.closest('.MuiInputBase-root') ?? button.parentElement;
+    const around = element.closest('.MuiInputBase-root') ?? element.closest('.MuiInputAdornment-root')?.parentElement ?? element.parentElement;
     const inputs = around ? Array.from(around.querySelectorAll('input')) : [];
-    return inputs.find((input) => tools.kindOf(input) === 'date' && tools.calendarButtonOf(input) === button) ?? null;
+    return (
+      inputs.find((input) => {
+        if (tools.kindOf(input) !== 'date') return false;
+        const opener = tools.calendarButtonOf(input);
+        return input === element || (opener !== null && (opener === element || opener.contains(element) || element.contains(opener)));
+      }) ?? null
+    );
   }
 
   /** How an `option:` line names one of a list of options: by its value when that is safe, else by position. */
@@ -196,27 +206,38 @@ export function recorderMain(): void {
     if (seen) send({ type: 'chosen', screen, element: seen, option: optionSpec(group.map((entry) => entry.value), index) });
   }
 
-  function dayPicked(cell: Element, screen: ScreenFacts): void {
+  function dayPicked(cell: Element, time: number, screen: ScreenFacts): void {
     const tools = parts()?.tools;
     if (!tools) return;
-    const raw = Number(cell.getAttribute('data-timestamp'));
-    if (!Number.isFinite(raw)) return;
     let field = dateField?.element.isConnected ? dateField : null;
     if (!field) {
       const only = tools.elementsOfKind(document.documentElement, 'date');
       const seen = only.length === 1 && only[0] ? see(only[0], 'date') : null;
       if (seen && only[0]) field = { element: only[0], seen };
     }
-    if (field) send({ type: 'date', screen, element: field.seen, time: raw < 100_000_000_000 ? raw * 1000 : raw });
+    if (field) {
+      send({ type: 'date', screen, element: field.seen, time });
+      return;
+    }
+    // A calendar that belongs to no field the tool knows: the best that can be written is a click.
+    const seen = see(cell, 'click');
+    if (seen && (seen.targets.length > 0 || seen.text)) send({ type: 'click', screen, element: seen });
   }
+
+  /** The popup of the calendar seen last. It stays the calendar while it shows a grid of months or years instead of days. */
+  let lastCalendar: Element | null = null;
 
   /** The popup of the open calendar, when there is one. */
   function openCalendar(): Element | null {
     const tools = parts()?.tools;
     if (!tools) return null;
-    const cell = Array.from(document.querySelectorAll('[data-timestamp]')).find((node) => tools.isVisible(node));
-    if (!cell) return null;
-    return cell.closest('[role="dialog"], .MuiPopover-root, .MuiPopper-root') ?? cell.parentElement?.parentElement ?? null;
+    const cell = tools.calendarCells()[0]?.cell;
+    if (cell) {
+      lastCalendar = cell.closest('[role="dialog"], [role="alertdialog"], .MuiPopover-root, .MuiPopper-root') ?? cell.parentElement?.parentElement ?? null;
+      return lastCalendar;
+    }
+    // The month or year dropdown of the calendar replaced the days with its own grid (B-35).
+    return lastCalendar?.isConnected && tools.isVisible(lastCalendar) ? lastCalendar : null;
   }
 
   // ---------------------------------------------------------------- the events
@@ -263,8 +284,32 @@ export function recorderMain(): void {
         return;
       }
     }
+    const away = leadsAway(element);
+    if (away) {
+      send({ type: 'left out', screen, why: away });
+      return;
+    }
     const seen = see(element, 'click');
     if (seen) send({ type: 'click', screen, element: seen });
+  }
+
+  /**
+   * Set when the element is a link, or sits in one, that leads to another site or opens a new
+   * tab. A replay stays in the app's own tab, so such a click is not written (B-34).
+   */
+  function leadsAway(element: Element): LeftOutReason | null {
+    const anchor = element.closest('a');
+    if (!anchor) return null;
+    if ((anchor.getAttribute('target') ?? '').toLowerCase() === '_blank') return 'a link that opens a new tab';
+    const href = anchor.getAttribute('href');
+    if (!href) return null;
+    try {
+      const url = new URL(href, location.href);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+      return url.origin !== location.origin ? 'a link to another site' : null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -275,6 +320,14 @@ export function recorderMain(): void {
   function usedByKey(active: Element, screen: ScreenFacts): boolean {
     const tools = parts()?.tools;
     if (!tools) return false;
+    const calendar = openCalendar();
+    if (calendar?.contains(active)) {
+      // A day picked with the keyboard is the step; moving around the calendar is not.
+      const day = tools.dayCellOf(active);
+      finishTyping();
+      if (day && tools.isEnabled(day.cell)) dayPicked(day.cell, day.time, screen);
+      return true;
+    }
     const option = active.closest('[role="option"]');
     const list = option?.closest('[role="listbox"]');
     if (option && list && tools.isVisible(list)) {
@@ -296,14 +349,15 @@ export function recorderMain(): void {
     const target = targetOf(event);
     if (!both || !target || !event.isTrusted) return;
     both.tools.newPass();
+    const field = dateFieldOf(target);
+    if (field) {
+      remember(field, 'date');
+      return;
+    }
     const actor = actorOf(target);
     if (!actor) return;
     // Material UI opens a dropdown when the mouse button goes down, before any click arrives.
     if (actor.kind === 'select' || actor.kind === 'autocomplete' || actor.kind === 'date') remember(actor.element, actor.kind);
-    if (actor.kind === 'icon button' || actor.kind === 'button') {
-      const field = dateFieldOf(actor.element);
-      if (field) remember(field, 'date');
-    }
   }
 
   function onClick(event: Event): void {
@@ -321,6 +375,18 @@ export function recorderMain(): void {
     finishTyping();
     const screen = api.screen();
 
+    // First the calendar: its days may be the options of a list (B-35).
+    const calendar = openCalendar();
+    if (calendar) {
+      const day = tools.dayCellOf(target);
+      if (day) {
+        if (tools.isEnabled(day.cell)) dayPicked(day.cell, day.time, screen);
+        return;
+      }
+      // The arrows and the month and year dropdowns are part of picking the date.
+      if (calendar.contains(target)) return;
+    }
+
     const option = target.closest('[role="option"]');
     const list = option?.closest('[role="listbox"]');
     if (option && list && tools.isVisible(list)) {
@@ -328,15 +394,11 @@ export function recorderMain(): void {
       return;
     }
 
-    const calendar = openCalendar();
-    if (calendar) {
-      const cell = target.closest('[data-timestamp]');
-      if (cell) {
-        if (tools.isEnabled(cell)) dayPicked(cell, screen);
-        return;
-      }
-      // The arrows that move between months are part of picking the date.
-      if (calendar.contains(target)) return;
+    // A click on a date field's button or icon opens its calendar: the day picked is the step.
+    const field = dateFieldOf(target);
+    if (field) {
+      remember(field, 'date');
+      return;
     }
 
     const actor = actorOf(target);

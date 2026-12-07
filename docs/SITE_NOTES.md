@@ -153,3 +153,28 @@ building. The real app runs the same versions, so they are worth checking there 
 | A page that fails while it is being drawn takes the whole app off the screen, top menu included, and leaves an error in the console | The app has no error boundary around that page | A white page may have no menu to click. The only way on is a fresh login (already the rule, D-35) |
 | The stock Material UI Select puts the untranslated value of each option in `data-value` | Material UI does this by itself | Options of a stock Select can be picked without text. The bank's own dropdown may not do this: check with `probe` |
 | A button that becomes enabled changes colour over about a quarter of a second | Material UI animates the change | A screenshot taken at once can show the button half-grey. Built in Phase 2: every picture is taken with animations and transitions jumped to their end and the text cursor hidden |
+
+## 6. What Checkpoint A showed (7 Dec 2026)
+
+The owner ran `doctor`, recorded and replayed login, go-home and one journey, and ran
+`probe --manual --popups` on several pages of the real app on the bank machine. The reports
+were shared as photos (each long report in three parts). They hold no page text. What they
+showed, and what was done about it (B-34):
+
+| Seen on the real app | What it means for the tool |
+|---|---|
+| React and Material UI found on every page; click handlers readable | The kind of an element and whether it reacts to clicks can be read as planned |
+| Test ids on 9% (Pay & transfer, 5 of 54) to 33% of the elements; an empty test id on every page; two test ids used twice on Pay & transfer | Most targets fall back to roles, places and visible text, so the worklist matters. Empty test ids are treated as missing |
+| The top menu is a Material UI tab bar with test ids | The explorer keys top menu items by kind, where they lead and label (B-33), so this needs nothing new |
+| Three small icon buttons, one of them disabled and marked `aria-current`, on the page after logging out (`/auth/logout`) | Almost surely the language switch, with the current language disabled (D-29). Not in the logged-in header, which holds the logo, the top menu, a profile icon (a menu with Your details and Change password), Log out, and a round icon at the far right that probe does not count as clickable. The explorer never logs out on purpose, so it never meets them (B-35) |
+| Three footer links with an empty `href`, `target="_blank"` and a click handler | Open a new tab. Never clicked by the explorer (already the rule) and now left out by the recorder |
+| A link in a journey that leads to another site (`refer here`) was recorded, and the replay stopped on it | The recorder now leaves out clicks on links to another site or a new tab, and says so |
+| The six code boxes of the review dialog: numeric keyboard (`inputmode=numeric`), one digit each, `aria-label`, **no maxlength** | Not recognised as a one-time password before. Now a group of 4 to 8 narrow numeric boxes is one OTP field |
+| The Pay to cards date field: a read-only input with `inputmode=none`, holding "Immediate - <date>" style text, with a clickable `MuiInputAdornment` (not a button) at its end | Not recognised as a date before, and its adornment was taken for a card. Now a read-only field with a clickable end adornment and a date in it, or a calendar icon, is a date field; the adornment is part of it |
+| The open Pay to cards date picker (probe with it open, and the owner's photo) | A dialog with `aria-modal=true` and a label, above the field: a "Select date" heading with the chosen day, a month dropdown and a year dropdown (each opens a grid of months or years), arrows to the months before and after, the week days, and the days of the month as items of one `role=listbox`. Days before today are greyed out. Picking a day closes it. The month dropdown opens a 3 by 4 grid of months and the year dropdown a row of three years (this year and the two after), in place of the days; both grids are clickable elements, not buttons. No `data-timestamp`, and not a Material UI X picker. The tool now reads each day's date from the app's own React data, and an open calendar is no longer a dialog screen (B-35) |
+| Fields whose only id is made up by React while the page is drawn (`«r1j»`, `«r1k»` on Pay to cards) | The app runs React 19.0 or 19.1, whose `useId` looks like this. Such ids are never written as targets, and `lint` warns about them (B-35) |
+| Each Material UI dropdown has its hidden twin input (`MuiSelect-nativeInput`), listed by probe as "not recognised" | Noise. Probe now leaves it out |
+| The Pay to cards dropdown: 10 options, only 5 with a value | Probably group headings. Options marked read-only (`aria-readonly`) or that are list headings count as not enabled |
+| `use: chromium` could not start; the installed Chrome was used | Playwright's own browser may not be allowed on the bank machine. `use: chrome` is the safe setting there |
+| `fixtures/sample-upload.pdf` missing | `init` now writes a small sample PDF |
+| The first `doctor` failed on the login page's first step with "Blank page", and pointed to the secrets file | The base url or login page was wrong. Doctor now points to those two settings when the login page shows nothing |

@@ -56,7 +56,7 @@ terms checkbox.
 | The real app | The sample bank |
 |---|---|
 | React 18, React Router 7, Material UI with Emotion | The same major versions |
-| Its own design layer over Material UI | `src/components/ds/`: own dropdown, date picker, text field, autocomplete wrapper and OTP dialog, marked with `data-uds-component`. Two stock Material UI Selects are left in on purpose (overseas transfer, notifications) |
+| Its own design layer over Material UI | `src/components/ds/`: own dropdown, date picker, text field, autocomplete wrapper and OTP dialog, marked with `data-uds-component` (except the date picker: modelled on the bank's Pay to cards field, it is a read-only field with a clickable calendar icon, and carries no name that says "date" so the hardest case is tested. Its calendar, like the bank's, is a dialog with month and year dropdowns and arrows, whose days are options of a list box with no date attribute, B-35. The OTP boxes, like the bank's, set no maxlength. B-34). Two stock Material UI Selects are left in on purpose (overseas transfer, notifications) |
 | Field labels are plain text, not linked to the input | Same: no `<label>`, no `aria-label`, no `id` on the bank's own fields |
 | Login fields have no id, name or test id | Same |
 | Few test ids; one empty one | About half of the elements have a test id; one is empty; `account-card` is on five elements |

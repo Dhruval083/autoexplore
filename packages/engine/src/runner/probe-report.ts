@@ -4,7 +4,7 @@
 //
 // The owner shares this file as a photo, so every line is at most 72 characters and carries
 // a tag of its own: `E3` for the first line of an entry, `E3a`, `E3b` for the lines under it.
-import type { Kind, ProbeElement, ProbeFacts, ProbeNode, ProbePopup } from '../core/index.js';
+import type { Kind, ProbeElement, ProbeFacts, ProbeNode, ProbePopup, ProbeRepeated } from '../core/index.js';
 
 export const PROBE_LINE_WIDTH = 72;
 const TAG_WIDTH = 7;
@@ -213,7 +213,13 @@ function groupLines(group: Group): string[] {
   for (const part of first.parts) lines.push(`${part.what}: ${wrapperText(part.node)}`);
   const checks = members.flatMap((member) => member.checks);
   if (checks.length > 0) lines.push(`checks: ${counted(checks)}`);
+  for (const inner of first.holds ?? []) lines.push(...repeatedLines('holds', inner));
   return lines;
+}
+
+/** `holds, x31: div role=option +1 own class`, its attributes, and how many react to clicks. */
+function repeatedLines(what: string, repeated: ProbeRepeated): string[] {
+  return [`${what}, x${repeated.count}: ${nodeText(repeated.node)}`, attributeText([repeated.node]), `react to clicks: ${repeated.reacting} of ${repeated.count}`];
 }
 
 function popupLines(finding: PopupFinding): string[] {
@@ -222,10 +228,7 @@ function popupLines(finding: PopupFinding): string[] {
   if (finding.popup && roots.length === 0) lines.push('nothing new appeared on the page');
   roots.forEach((root, index) => {
     root.chain.forEach((node, depth) => lines.push(`${depth === 0 ? `new part ${index + 1}:` : `${'>'.repeat(Math.min(depth, 5))}`} ${wrapperText(node)}`));
-    if (root.repeated) {
-      lines.push(`most repeated inside, x${root.repeated.count}: ${nodeText(root.repeated.node)}`);
-      lines.push(attributeText([root.repeated.node]));
-    }
+    if (root.repeated) lines.push(...repeatedLines('most repeated inside', root.repeated));
   });
   if (finding.closed !== undefined) lines.push(`closed with Escape: ${yesNo(finding.closed)}`);
   return lines;

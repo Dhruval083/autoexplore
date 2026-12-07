@@ -1,8 +1,10 @@
 # Build plan
 
 Status: approved by the owner on 7 Dec 2026. **Phases 1 (project skeleton and sample bank),
-2 (core and runner) and 3 (recorder and probe) are done. Next is Checkpoint A, the owner's
-first trial on the bank machine; `docs/HUMAN_EFFORT.md`, section 8.1, lists its steps.**
+2 (core and runner) and 3 (recorder and probe) are done. Phase 4 (the explorer, step 1) is
+written and its four exit checks pass. Checkpoint A has reported and its fixes are in
+(B-34).** Phase 4's code stays in the project files only until the owner agrees to copy it
+to the laptop.
 Each later phase starts only when the one before it meets its exit criteria.
 
 Sizes are relative (S, M, L, XL), not dates.
@@ -262,7 +264,71 @@ and the adapters corrected before the explorer is built on top of them. Fixes fr
 come before Phase 4. If a package cannot be installed on the bank machine, `doctor` names it
 and that one is solved then.
 
-### Phase 4: explorer, step 1 of 2: moving between screens (L)
+Result, 7 Dec 2026: login, go-home, recording and replay work on the bank machine with the
+installed Chrome (`use: chromium` could not start there). The probe reports showed six gaps,
+listed with what was done in `docs/SITE_NOTES.md` section 6 and decision B-34: links to
+another site were recorded, code boxes without maxlength and a read-only date field were
+not recognised, the hidden twin of each dropdown was listed as not recognised, dropdown
+headings counted as options, and `init` wrote no sample PDF. Still asked of the owner: a
+probe with the Pay to cards calendar open, and what the three small header buttons are.
+
+The fixes, 7 Dec 2026: the sample bank's code boxes and date field were made like the
+bank's (no maxlength; a read-only field with a clickable calendar icon and no name that says
+"date"), and a footer link that opens a new tab was added to a recording. On Node 22 in a
+separate thread (D-45): `npm run check` passes (194 unit tests) and all 25 exit checks, A to
+Y, pass, with S run together with O and P, whose recordings it replays.
+
+The owner's answers then closed the open questions (B-35): the three small buttons are the
+language switch on the page after logging out, and the date picker is a calendar whose days
+carry no date attribute. The tool now reads each day's date from the app's React data,
+an open calendar is no longer a dialog screen, clicks inside it are never steps, and ids
+React makes up are never targets. The sample bank's calendar was rebuilt like the bank's.
+On Node 22, by Sonnet helpers (D-45): 198 unit tests and all 25 exit checks pass.
+
+### Phase 4: explorer, step 1 of 2: moving between screens (L) — written, on hold until Checkpoint A
+
+How it is built: `docs/ARCHITECTURE.md`, section 7.13. Its exit is checked by four new exit
+checks on the sample bank, V to Y:
+
+| Check | What it proves |
+|---|---|
+| V | A full crawl with no window finds at least 95% of the screens `GROUND_TRUTH.md` lists as reachable without a form (pages by address, dialogs and menus per address), lists all 12 white pages with their address and the clicks that led there, logs in again after each, never ends the session any other way, and finishes |
+| W | Nothing on the do-not-click list is clicked: Log out and a label added to the seed for the check are listed as not clicked and what is behind them is not found; the new-tab links are listed as skipped and no other tab is opened |
+| X | A crawl paused with Ctrl+C and one killed outright both resume and finish with the same screens as V, and the action log shows no finished action done twice |
+| Y | `--area`, `--budget` and the `total screens` limit stop or narrow the crawl and say so; four wrong uses answer 2 |
+
+The test runs themselves are done in a separate thread on a smaller model (D-45).
+
+Result so far, 7 Dec 2026:
+
+- Built: the `explorer` module (the page script that lists what can be clicked, the
+  do-not-click rules, fingerprints, the screen graph, the next-action picker, the saved
+  state and action log, the crawl loop, the coverage report and the worklist); in `core` the
+  strict reading of `explore.seed.yaml`; the command `explore` with `--headless`,
+  `--headed`, `--resume`, `--fresh`, `--area` and `--budget`.
+- Checked without a browser: type check, lint and 193 unit tests (25 of them new) pass on
+  Node 22.
+- Checked in a real Chrome on Node 22, with no window: checks V to Y pass.
+
+  | Exit line | What the check saw |
+  |---|---|
+  | At least 95% of the screens reachable without a form | 21 of 21: 17 pages, the payee options menu, Edit payee, Delete payee? and the edit dialog of Your details, in 73 clicks and about two minutes |
+  | Every white page with its route and path | 12 of 12, each with the clicks that led there; 15 fresh logins for 12 white pages; no click ended the session or left the app |
+  | Nothing on the do-not-click list is clicked | Log out and an added "Save new payee" are listed as not clicked and the page behind it is not found; the three footer links that open a new tab are listed; no tab was opened |
+  | A stopped crawl resumes without redoing work | Paused with Ctrl+C after 12 clicks and killed after 30, it finished with the same screens as the full crawl; 73 clicks over three sessions, none done twice |
+  | Area, budget and limit | `--area "Pay & transfer"` found 13 screens, all of that area or home; `--budget 15s` stopped and said how to resume; `total screens: 6` stopped at 6; four wrong uses answered 2 |
+
+- The first crawls showed four things, fixed before the checks were written (B-33): the
+  Edit and Delete items of a menu were merged as a list, a focused button's ripple split
+  the payee table in two, two tabs put different cards in the same place, and the top
+  menu was found by different targets on different screens.
+- Full test run in a separate thread (D-45), on a clean copy with Node 22 and Chrome 158:
+  `npm run check` passes (193 tests) and 24 of the 25 exit checks passed. Check N failed on
+  a stale line of Phase 2 that expected `explore` to answer "not built yet"; it now asks
+  that of `guide`, and N passes again. So all 25 pass.
+- Still to do before Phase 4 is done: the fixes from Checkpoint A are in (B-34, B-35).
+  Next, the owner tries them on the bank machine (record a journey with a date, probe Pay
+  to cards with `--popups`), then the full run again, on Node 24.
 
 Phases 4 and 5 are two build steps of one explorer, not two releases. In a form-heavy app
 most screens sit behind a form, so the explorer is only useful once both steps are done.

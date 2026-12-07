@@ -5,6 +5,7 @@ import { Command, CommanderError } from 'commander';
 import { SetupError } from '../core/index.js';
 import { commandsCommand } from './commands.js';
 import { doctorCommand, type DoctorCliOptions } from './doctor.js';
+import { exploreCommand, type ExploreCliOptions } from './explore.js';
 import { initCommand } from './init.js';
 import { lintCommand } from './lint.js';
 import { probeCommand, type ProbeCliOptions } from './probe.js';
@@ -16,7 +17,6 @@ import { reportSetupError, say, withCommonOptions, workspaceFolder, type CommonO
 
 /** Commands that are planned and not built yet, with the phase of docs/PLAN.md that brings them. */
 const LATER: Array<[string, string, number]> = [
-  ['explore', 'crawls the app by itself and writes journeys', 4],
   ['guide', 'turns a short waypoint list into a full journey', 7],
   ['ui', 'starts the control center page', 8],
 ];
@@ -95,6 +95,15 @@ export async function main(argv: string[]): Promise<number> {
     .option('--after <journey or flow>', 'replay this first, then record from where it ends')
     .option('--title <text>', 'the title to write on the first line of the file')
     .action(action((options: RecordCliOptions) => recordCommand(options), 0));
+
+  withCommonOptions(program.command('explore').description('crawl the app by itself, by clicking (Phase 4: maps screens; journeys come in Phase 5)'), true)
+    .option('--resume', 'continue a crawl that was paused, stopped or interrupted')
+    .option('--fresh', 'forget the saved crawl and start over; the old one is kept in .autoexplore/explore-previous/')
+    .option('--area <name>', 'crawl only one top menu item, one of the entry points in explore.seed.yaml')
+    .option('--budget <time>', 'stop by itself after this long, such as 2h or 45m; it can be resumed')
+    .option('--max-journeys <n>', 'stop after writing this many journeys (comes with Phase 5)')
+    .option('--when-stuck <what>', 'ask or park, for forms it cannot pass (comes with Phase 5)')
+    .action(action((options: ExploreCliOptions) => exploreCommand(options), 0));
 
   for (const [name, description, phase] of LATER) {
     program

@@ -106,6 +106,15 @@ describe('a workspace on disk', () => {
     expect(first.created).toContain('autoexplore.config.yaml');
     expect(first.created).toContain(path.join('journeys', 'common', 'login.yaml'));
     expect(readFileSync(path.join(folder, '.gitignore'), 'utf8')).toContain('secrets.local.yaml');
+    // The seed's upload file exists, and is a PDF whose cross-reference table points at its objects (B-34).
+    expect(first.created).toContain(path.join('fixtures', 'sample-upload.pdf'));
+    const pdf = readFileSync(path.join(folder, 'fixtures', 'sample-upload.pdf'), 'latin1');
+    expect(pdf.startsWith('%PDF-1.4')).toBe(true);
+    const start = Number(/startxref\n(\d+)/.exec(pdf)?.[1]);
+    expect(pdf.slice(start, start + 4)).toBe('xref');
+    const offsets = Array.from(pdf.matchAll(/^(\d{10}) 00000 n $/gm), (match) => Number(match[1]));
+    expect(offsets).toHaveLength(5);
+    offsets.forEach((offset, index) => expect(pdf.slice(offset, offset + `${index + 1} 0 obj`.length)).toBe(`${index + 1} 0 obj`));
 
     const workspace = loadWorkspace(folder, {});
     expect(workspace.config.app.backAndReloadLogOut).toBe(true);

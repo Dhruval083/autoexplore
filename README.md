@@ -9,7 +9,9 @@ on mock data.
 the tool that reads journey files and replays them (`autoexplore run`, `lint`, `doctor`,
 `retarget`, `commands`, `init`, `report`), the recorder (`record`: you click, it writes the
 journey) and `probe`, which describes how a page is built without any of its text. The
-explorer, which finds journeys by itself, is Phases 4 and 5. See `docs/PLAN.md`.
+explorer, which finds journeys by itself, is Phases 4 and 5. Its first step is built:
+`explore` maps the app by clicking and writes a coverage report, and writes journeys from
+Phase 5. See `docs/PLAN.md`.
 
 ## What you need
 
@@ -66,6 +68,16 @@ npx autoexplore probe --manual --popups
 Click to the page you want described, press Enter in the terminal, and read the file it
 names under `reports/probe/`.
 
+And to let the tool map the app by itself (no journeys yet, that is Phase 5):
+
+```
+npx autoexplore explore --headless
+```
+
+It clicks through every screen it can reach without filling a form and writes
+`reports/coverage.md` (screens, white pages, forms reached, what it did not click) and
+`reports/testid-worklist.md`. Ctrl+C pauses it; `--resume` continues.
+
 More about each command: `docs/CLI_COMMANDS.md`. The words used in journey files:
 `docs/YAML_COMMANDS.md`. The sample journeys: `workspaces/mock-bank/README.md`.
 
@@ -74,7 +86,7 @@ More about each command: `docs/CLI_COMMANDS.md`. The words used in journey files
 | Command | What it does |
 |---|---|
 | `npm run check` | Type check, lint and unit tests |
-| `npm run e2e` | The exit checks of Phases 2 and 3: drives the real `autoexplore` command against the sample bank, in English and Chinese. For the recorder a script plays the person. About a quarter of an hour. It starts its own copy of the sample bank on port 3210 |
+| `npm run e2e` | The exit checks of Phases 2 to 4: drives the real `autoexplore` command against the sample bank, in English and Chinese. For the recorder a script plays the person. About twenty-five minutes. It starts its own copy of the sample bank on port 3210 |
 | `npm run mock:e2e` | Drives a real Chrome through every flow of the sample bank, in English and Chinese |
 | `npm run ground-truth` | Rebuilds the sample bank's answer key, `apps/mock-bank/GROUND_TRUTH.md` |
 | `npm run mock:build` | Production build of the sample bank |

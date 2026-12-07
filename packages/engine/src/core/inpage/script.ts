@@ -121,6 +121,7 @@ export function inpageMain(options: InPageOptions): void {
   }
 
   let reactPropsKey: string | null = null;
+  let reactFiberKey: string | null = null;
 
   function reactProps(element: Element): Record<string, unknown> | null {
     const bag = element as unknown as Record<string, unknown>;
@@ -130,6 +131,55 @@ export function inpageMain(options: InPageOptions): void {
         reactPropsKey = key;
         return bag[key] as Record<string, unknown>;
       }
+    }
+    return null;
+  }
+
+  interface Fiber {
+    memoizedProps?: unknown;
+    return?: Fiber | null;
+  }
+
+  /** React's own record of the element: its props, and the components it was drawn by. */
+  function reactFiber(element: Element): Fiber | null {
+    const bag = element as unknown as Record<string, unknown>;
+    if (reactFiberKey && reactFiberKey in bag) return bag[reactFiberKey] as Fiber;
+    for (const key of Object.keys(bag)) {
+      if (key.startsWith('__reactFiber$')) {
+        reactFiberKey = key;
+        return bag[key] as Fiber;
+      }
+    }
+    return null;
+  }
+
+  /** Milliseconds for a `Date`, or for a date object of a library (dayjs, moment, Luxon). Null for anything else. */
+  function millisecondsOf(value: unknown): number | null {
+    if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : null;
+    if (value === null || typeof value !== 'object') return null;
+    const plain = (value as { valueOf?: () => unknown }).valueOf?.();
+    // Between 1973 and 2286: a real moment, not a count or an id.
+    return typeof plain === 'number' && plain > 1e11 && plain < 1e13 ? plain : null;
+  }
+
+  /**
+   * The day the app's own React component for this cell was given (a `day` or `date` prop), as
+   * local midnight in milliseconds, found at most five levels up. Reads no page text (B-35).
+   */
+  function reactDayOf(element: Element): number | null {
+    let fiber = reactFiber(element);
+    for (let depth = 0; fiber && depth < 5; depth += 1) {
+      const props = fiber.memoizedProps;
+      if (props !== null && typeof props === 'object') {
+        for (const key of ['day', 'date']) {
+          const time = millisecondsOf((props as Record<string, unknown>)[key]);
+          if (time !== null) {
+            const day = new Date(time);
+            return new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+          }
+        }
+      }
+      fiber = fiber.return ?? null;
     }
     return null;
   }
@@ -149,33 +199,99 @@ export function inpageMain(options: InPageOptions): void {
     return ['text', 'email', 'tel', 'number', 'search', 'url', 'date', ''].includes(type);
   }
 
+  /** The widest a box for one character of a code can be, in pixels (B-34). */
+  const CODE_BOX_WIDTH = 64;
+
+  /**
+   * True for a box that may hold one character of a code: `maxlength=1`, or, when the app sets
+   * no maxlength, narrow and asking for a numeric keyboard. A single numeric field, such as an
+   * amount or a phone number, is wide.
+   */
+  function isCodeBox(box: HTMLInputElement): boolean {
+    if (!isTextLikeInput(box) || box.getAttribute('aria-hidden') === 'true') return false;
+    if (box.maxLength === 1) return true;
+    if (box.maxLength > 1) return false;
+    const type = (box.getAttribute('type') ?? 'text').toLowerCase();
+    const numeric = (box.getAttribute('inputmode') ?? '').toLowerCase() === 'numeric' || type === 'tel' || type === 'number';
+    if (!numeric) return false;
+    const width = box.getBoundingClientRect().width;
+    return width > 0 && width <= CODE_BOX_WIDTH;
+  }
+
   /** The boxes of a one-time password that this input belongs to, or null when it is a normal field. */
   function otpGroup(input: HTMLInputElement): HTMLInputElement[] | null {
-    const oneCharacter = input.maxLength === 1;
     const isCode = (input.getAttribute('autocomplete') ?? '').toLowerCase() === 'one-time-code';
-    if (!oneCharacter && !isCode) return null;
-    if (!oneCharacter) return [input];
+    if (!isCodeBox(input)) return isCode ? [input] : null;
+    const oneCharacter = input.maxLength === 1;
     let node = input.parentElement;
     for (let depth = 0; node && depth < 5; depth += 1) {
-      const boxes = Array.from(node.querySelectorAll('input')).filter((box) => box.maxLength === 1 && isTextLikeInput(box));
-      if (boxes.length >= 3) return boxes;
+      const fields = Array.from(node.querySelectorAll('input')).filter((field) => isTextLikeInput(field) && field.getAttribute('aria-hidden') !== 'true');
+      if (oneCharacter) {
+        const boxes = fields.filter((box) => box.maxLength === 1);
+        if (boxes.length >= 3) return boxes;
+      } else {
+        // Without maxlength the boxes must be 4 to 8 together, with no other text field among them.
+        const boxes = fields.filter(isCodeBox);
+        if (boxes.length >= 4) return boxes.length <= 8 && boxes.length === fields.length ? boxes : isCode ? [input] : null;
+      }
       node = node.parentElement;
     }
     return isCode ? [input] : null;
+  }
+
+  /** Material UI icons carry their name as a test id: `CalendarTodayIcon`, `EventIcon`, `DateRangeIcon`. */
+  const CALENDAR_ICON = /\b(calendar|date|event|today)\b/i;
+  const MONTH_NAME = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i;
+
+  /** True when the text holds a year and a month: `Immediate - 07 Dec 2026`, `07/12/2026`, `2026年12月7日`. */
+  function looksLikeADate(text: string): boolean {
+    if (/(19|20)\d{2}\s*年\s*\d{1,2}\s*月/.test(text)) return true;
+    if (!/\b(19|20)\d{2}\b/.test(text)) return false;
+    return MONTH_NAME.test(text) || /\b\d{1,2}[/.-]\d{1,2}[/.-](19|20)\d{2}\b/.test(text) || /\b(19|20)\d{2}[/.-]\d{1,2}[/.-]\d{1,2}\b/.test(text);
+  }
+
+  /** A person cannot type into it: read-only, or it asks for no keyboard. */
+  function takesNoTyping(input: HTMLInputElement): boolean {
+    return input.readOnly || (input.getAttribute('inputmode') ?? '').toLowerCase() === 'none';
+  }
+
+  /**
+   * The part of a field's input box that opens something: a button, or else an end adornment
+   * that reacts to clicks (B-34). Null when there is none.
+   */
+  function openerIn(base: Element): Element | null {
+    const button = base.querySelector('button, [role="button"]');
+    if (button) return button;
+    for (const adornment of Array.from(base.querySelectorAll('.MuiInputAdornment-root'))) {
+      const parts = [adornment, ...Array.from(adornment.querySelectorAll('*'))];
+      const clickable = parts.find((part) => typeof reactProps(part)?.['onClick'] === 'function');
+      if (clickable) return clickable;
+      if (getComputedStyle(adornment).cursor === 'pointer') return adornment;
+    }
+    return null;
   }
 
   function isDateField(input: HTMLInputElement): boolean {
     if ((input.getAttribute('type') ?? '').toLowerCase() === 'date') return true;
     const base = input.closest('.MuiInputBase-root') ?? input.parentElement;
     if (!base) return false;
-    const button = base.querySelector('button, [role="button"]');
-    if (!button) return false;
-    const around = [input, base, button, base.parentElement, base.parentElement?.parentElement];
-    return around.some((node) => {
+    const opener = openerIn(base);
+    const around = [input, base, opener, base.parentElement, base.parentElement?.parentElement];
+    const named = around.some((node) => {
       if (!node) return false;
       if (/(date|calendar|picker)/i.test(stableClasses(node))) return true;
       return /(date|calendar)/i.test(node.getAttribute('data-uds-component') ?? '');
     });
+    if (opener?.matches('button, [role="button"]') && named) return true;
+    // A field a person cannot type into, which opens something when clicked: a date field when
+    // its name, its icon or the date it holds says so. Its value is the app's own, never typed.
+    if (!takesNoTyping(input)) return false;
+    if (named) return true;
+    // Material UI's input box itself always reacts to clicks (it focuses the input), so it is not asked.
+    if (!opener && !reactsToClicks(input)) return false;
+    const icons = Array.from(base.querySelectorAll('svg[data-testid], [data-testid] > svg')).map((icon) => icon.getAttribute('data-testid') ?? icon.parentElement?.getAttribute('data-testid') ?? '');
+    // `CalendarTodayIcon` is read as the words "Calendar Today Icon", so `UpdateIcon` is not a date.
+    return icons.some((name) => CALENDAR_ICON.test(name.replace(/([a-z])([A-Z])/g, '$1 $2'))) || looksLikeADate(input.value);
   }
 
   function holdsOnlyAnIcon(element: Element): boolean {
@@ -212,6 +328,8 @@ export function inpageMain(options: InPageOptions): void {
     if (element.closest(INSIDE_SOMETHING_CLICKABLE)) return false;
     if (MUI_PLUMBING.test(stableClasses(element))) return false;
     if (element.hasAttribute(OVERLAY_ATTRIBUTE)) return false;
+    // A clickable part of a field's input box, such as a calendar icon, belongs to the field (B-34).
+    if (element.closest('.MuiInputBase-root, .MuiInputAdornment-root')) return false;
     if (!reactsToClicks(element)) return false;
     // A wrapper that only passes the click on to the field inside it is not a card.
     return !element.querySelector('input:not([type="hidden"]), textarea, select');
@@ -470,8 +588,9 @@ export function inpageMain(options: InPageOptions): void {
     };
   }
 
+  /** The same patterns as GENERATED_ID_PATTERNS in core/text.ts (a unit test keeps them in step). */
   function looksGenerated(value: string): boolean {
-    return /^:r[0-9a-z]+:/.test(value) || /^mui-\d+/.test(value) || /^\d+$/.test(value) || /[0-9a-f]{8}-[0-9a-f]{4}/.test(value);
+    return [/^:[rR][0-9a-zA-Z]*:/, /^«[rR][0-9a-zA-Z]*»/, /^_[rR]_[0-9a-zA-Z]*_/, /^mui-\d+/, /^\d+$/, /[0-9a-f]{8}-[0-9a-f]{4}/].some((pattern) => pattern.test(value));
   }
 
   /** A text-free way to point at an element, for failure reports. */
@@ -713,7 +832,8 @@ export function inpageMain(options: InPageOptions): void {
     return {
       ref: keep(option),
       value: option.getAttribute('data-value') ?? option.getAttribute('value'),
-      enabled: isEnabled(option),
+      // A group heading has the role of an option in a Material UI dropdown, but cannot be picked (B-34).
+      enabled: isEnabled(option) && option.getAttribute('aria-readonly') !== 'true' && !option.classList.contains('MuiListSubheader-root'),
       selected: option.getAttribute('aria-selected') === 'true' || isChecked(option),
     };
   }
@@ -751,9 +871,12 @@ export function inpageMain(options: InPageOptions): void {
     return radios.filter(isVisible).map(optionInfo);
   }
 
+  /** What opens a date field's calendar: its button or clickable adornment, else the field itself when it takes no typing. */
   function calendarButtonOf(field: Element): Element | null {
     const base = field.closest('.MuiInputBase-root') ?? field.parentElement;
-    return base?.querySelector('button, [role="button"]') ?? null;
+    const opener = base ? openerIn(base) : null;
+    if (opener) return opener;
+    return field.tagName === 'INPUT' && takesNoTyping(field as HTMLInputElement) ? field : null;
   }
 
   function calendarButton(ref: number): number | null {
@@ -763,23 +886,72 @@ export function inpageMain(options: InPageOptions): void {
     return button ? keep(button) : null;
   }
 
+  /** Cells that may be the days of a calendar whose days carry no `data-timestamp` (B-35). */
+  const DAY_CELL = '[role="listbox"] [role="option"], [role="grid"] [role="gridcell"], [role="grid"] button';
+  const POPUP = '[role="dialog"], [role="alertdialog"], .MuiPopover-root, .MuiPopper-root';
+  /** The most days a calendar shows at once: six weeks. */
+  const CALENDAR_DAYS = 42;
+
+  /**
+   * The visible days of an open calendar inside `scope`, each with the day it stands for (local
+   * midnight, ms), in page order. Empty when no calendar is open there. A day is a cell with
+   * `data-timestamp`, or else a cell inside a popup whose React component was given a date.
+   * Cells that share a date got it from a component around them, not their own, and are left
+   * out. At least 7 must be left, all within six weeks (B-35).
+   */
+  function calendarCells(scope: ParentNode = document): Array<{ cell: Element; time: number }> {
+    const stamped = Array.from(scope.querySelectorAll('[data-timestamp]')).filter(isVisible);
+    if (stamped.length > 0) {
+      return stamped
+        .map((cell) => {
+          const raw = Number(cell.getAttribute('data-timestamp'));
+          return { cell, time: raw < 100_000_000_000 ? raw * 1000 : raw };
+        })
+        .filter((day) => Number.isFinite(day.time));
+    }
+    const dated: Array<{ cell: Element; time: number }> = [];
+    for (const cell of Array.from(scope.querySelectorAll(DAY_CELL))) {
+      if (!cell.closest(POPUP) || !isVisible(cell)) continue;
+      const time = reactDayOf(cell);
+      if (time !== null) dated.push({ cell, time });
+    }
+    const counts = new Map<number, number>();
+    for (const day of dated) counts.set(day.time, (counts.get(day.time) ?? 0) + 1);
+    const days = dated.filter((day) => counts.get(day.time) === 1);
+    if (days.length < 7) return [];
+    const times = days.map((day) => day.time);
+    const span = (Math.max(...times) - Math.min(...times)) / 86_400_000;
+    return span < CALENDAR_DAYS ? days : [];
+  }
+
+  /** The day this element is, or is inside, in the open calendar, with the day it stands for. */
+  function dayCellOf(element: Element): { cell: Element; time: number } | null {
+    const days = calendarCells();
+    return days.find((day) => day.cell === element || day.cell.contains(element)) ?? null;
+  }
+
+  /** True when the element holds an open calendar: then it is part of a field, not a dialog of its own. */
+  function holdsCalendar(element: Element): boolean {
+    return calendarCells(element).length > 0;
+  }
+
   function calendar(): CalendarInfo | null {
-    const cells = Array.from(document.querySelectorAll('[data-timestamp]')).filter(isVisible);
-    const first = cells[0];
+    const found = calendarCells();
+    const first = found[0]?.cell;
     if (!first) return null;
-    const popup = first.closest('[role="dialog"], .MuiPopover-root, .MuiPopper-root') ?? first.parentElement?.parentElement ?? document.body;
-    const days = cells
-      .map((cell) => {
-        const raw = Number(cell.getAttribute('data-timestamp'));
-        const time = raw < 100_000_000_000 ? raw * 1000 : raw;
-        return { ref: keep(cell), time, enabled: isEnabled(cell) };
-      })
-      .filter((day) => Number.isFinite(day.time));
+    const popup = first.closest(POPUP) ?? first.parentElement?.parentElement ?? document.body;
+    const days = found.map((day) => ({ ref: keep(day.cell), time: day.time, enabled: isEnabled(day.cell) }));
+    const cells = new Set(found.map((day) => day.cell));
     // The buttons above the day grid move between months: the last one goes forward, the one before it goes back.
-    const movers = Array.from(popup.querySelectorAll('button, [role="button"]')).filter((button) => {
-      if (button.hasAttribute('data-timestamp') || !isVisible(button)) return false;
-      return Boolean(button.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING);
+    // An arrow may be an icon that only reacts to clicks, not a button (B-35).
+    const clickable = Array.from(popup.querySelectorAll('*')).filter((element) => {
+      if (cells.has(element) || element.hasAttribute('data-timestamp') || !isVisible(element)) return false;
+      if (!(element.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+      if (element.matches('button, [role="button"]')) return true;
+      const icon = element.matches('svg') || holdsOnlyAnIcon(element);
+      return icon && shownText(element) === '' && typeof reactProps(element)?.['onClick'] === 'function';
     });
+    const movers = clickable.filter((element) => !clickable.some((other) => other !== element && other.contains(element)));
     const next = movers[movers.length - 1];
     const previous = movers[movers.length - 2];
     return { days, next: next ? keep(next) : null, previous: previous ? keep(previous) : null };
@@ -898,6 +1070,9 @@ export function inpageMain(options: InPageOptions): void {
     linkPath,
     otpGroup,
     calendarButtonOf,
+    calendarCells,
+    dayCellOf,
+    holdsCalendar,
     reactsToClicks,
     valueOf,
     contentRoot,

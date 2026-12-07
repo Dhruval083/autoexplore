@@ -47,6 +47,18 @@ const unknown: ProbeElement = {
   parts: [],
 };
 
+/** A list with no kind inside a dialog, like the date picker of the bank's Pay to cards page (B-34). */
+const list: ProbeElement = {
+  kind: null,
+  node: node('div', { role: 'listbox', hiddenClasses: 1, attributes: [{ name: 'aria-label', shape: 'text(20)' }] }),
+  wrappers: [node('div', { role: 'dialog', hiddenClasses: 1, attributes: [{ name: 'aria-label', shape: 'text(11)' }, { name: 'aria-modal', value: 'true' }] })],
+  target: 'none',
+  enabled: true,
+  checks: [],
+  parts: [],
+  holds: [{ count: 31, reacting: 31, node: node('div', { role: 'option', hiddenClasses: 1, attributes: [{ name: 'aria-selected', value: 'false' }, { name: 'data-value', shape: 'text(10)' }] }) }],
+};
+
 function facts(more: Partial<ProbeFacts> = {}): ProbeFacts {
   return {
     path: '/transferToOwnAccount',
@@ -67,7 +79,7 @@ function facts(more: Partial<ProbeFacts> = {}): ProbeFacts {
     busy: false,
     blank: false,
     elements: [field(10), field(14), field(null, false), date],
-    unknown: [unknown],
+    unknown: [unknown, list],
     ...more,
   };
 }
@@ -82,7 +94,7 @@ const popup: PopupFinding = {
     roots: [
       {
         chain: [node('div', { role: 'presentation', classes: ['MuiPopover-root', 'MuiModal-root'] }), node('div', { role: 'dialog', classes: ['MuiBox-root'], hiddenClasses: 1 })],
-        repeated: { count: 26, node: node('button', { role: 'gridcell', classes: ['MuiButtonBase-root'], attributes: [{ name: 'data-timestamp', shape: 'digits(13)' }, { name: 'type', value: 'button' }] }) },
+        repeated: { count: 26, reacting: 26, node: node('button', { role: 'gridcell', classes: ['MuiButtonBase-root'], attributes: [{ name: 'data-timestamp', shape: 'digits(13)' }, { name: 'type', value: 'button' }] }) },
       },
     ],
   },
@@ -163,6 +175,13 @@ describe('the probe report', () => {
   it('lists what looks like a field and has no kind', () => {
     expect(text).toContain('U1     no kind x1 | target: none (1) | enabled: 1 of 1');
     expect(text).toContain('div role=spinbutton +2 own classes');
+  });
+
+  it('says how the items of a list with no kind are built, and how many react to clicks', () => {
+    expect(text).toContain('holds, x31: div role=option +1 own class');
+    expect(text).toContain('attrs: aria-selected=false data-value:text(10)');
+    expect(text).toContain('react to clicks: 31 of 31');
+    expect(text).toContain('most repeated inside, x26: button role=gridcell');
   });
 
   it('starts with a summary that fits one screen', () => {

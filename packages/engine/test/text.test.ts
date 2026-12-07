@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { closest, didYouMean, editDistance, formatDuration, parseDuration, parseYesNo, slug } from '../src/core/text.js';
+import { readFileSync } from 'node:fs';
+import { closest, didYouMean, editDistance, formatDuration, GENERATED_ID_PATTERNS, looksGeneratedId, parseDuration, parseYesNo, slug } from '../src/core/text.js';
 
 describe('text helpers', () => {
   it('counts the edits between two words', () => {
@@ -47,5 +48,17 @@ describe('text helpers', () => {
     expect(parseYesNo('yes')).toBe(true);
     expect(parseYesNo(' No ')).toBe(false);
     expect(parseYesNo('maybe')).toBeUndefined();
+  });
+});
+
+describe('ids a library makes up while the page is drawn (B-35)', () => {
+  it('knows the ids of React in every version, of Material UI, plain numbers and UUIDs', () => {
+    for (const id of [':r1j:', ':R2a:', '«r1j»', '«R5»', '_r_1j_', 'mui-12', '42', '123e4567-e89b-12d3-a456-426614174000']) expect(looksGeneratedId(id), id).toBe(true);
+    for (const id of ['loginButton', 'amount', 'r1j', 'user-2fa', 'step-3']) expect(looksGeneratedId(id), id).toBe(false);
+  });
+
+  it('has the same patterns in the page script, which cannot import them', () => {
+    const script = readFileSync(new URL('../src/core/inpage/script.ts', import.meta.url), 'utf8');
+    for (const pattern of GENERATED_ID_PATTERNS) expect(script).toContain(String(pattern));
   });
 });

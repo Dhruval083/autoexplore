@@ -87,3 +87,22 @@ export function parseYesNo(text: string): boolean | undefined {
   if (value === 'no' || value === 'false' || value === 'off') return false;
   return undefined;
 }
+
+/**
+ * Ids that a library makes up while the page is drawn, which change when the page is drawn in
+ * another order: React's `useId` (`:r1j:` in React 18, `«r1j»` in React 19.0 and 19.1,
+ * `_r_1j_` from React 19.2), Material UI's `mui-12`, plain numbers, and UUIDs. Never used as a
+ * target (B-35). The page script keeps the same patterns in `looksGenerated` (script.ts).
+ */
+export const GENERATED_ID_PATTERNS: readonly RegExp[] = [
+  /^:[rR][0-9a-zA-Z]*:/,
+  /^«[rR][0-9a-zA-Z]*»/,
+  /^_[rR]_[0-9a-zA-Z]*_/,
+  /^mui-\d+/,
+  /^\d+$/,
+  /[0-9a-f]{8}-[0-9a-f]{4}/,
+];
+
+export function looksGeneratedId(value: string): boolean {
+  return GENERATED_ID_PATTERNS.some((pattern) => pattern.test(value));
+}

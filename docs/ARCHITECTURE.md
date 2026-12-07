@@ -138,11 +138,12 @@ AutoExplore/
         runner/           executor, session and login, failure classifier, run state, doctor,
                           probe (probe.ts) and its text report (probe-report.ts)
         explorer/
-          graph/          states, edges, frontier, persistence
-          actions/        discovery and classification
-          forms/          field detection, value ladder, validity check
-          journeys/       path to YAML, naming, negative variants, verification
-          stuck/          stuck queue
+          crawl.ts        the crawl loop (7.13); coverage.ts: coverage report and worklist
+          graph/          states, screens, actions, fingerprints, frontier, save and resume
+          actions/        page script that finds what can be clicked; do-not-click rules
+          forms/          field detection, value ladder, validity check (Phase 5)
+          journeys/       path to YAML, naming, negative variants, verification (Phase 5)
+          stuck/          stuck queue (Phase 5)
         recorder/         page listener, step builder, the recording session
         guide/            waypoint compiler
         report/           HTML report, coverage, test-id worklist, JUnit
@@ -280,10 +281,10 @@ as `css-15v65ck` change between builds and are never used.
 | password | `input[type=password]` | type |
 | select | `.MuiSelect-select`, `[role=combobox]` with a listbox popup | open, wait for `[role=listbox]`, pick `[role=option]` by position or `data-value` |
 | autocomplete | `.MuiAutocomplete-root` | type or open, pick option by position |
-| date | date picker field with a calendar button | open calendar, pick the day by its timestamp attribute; fallback: type into the field |
+| date | date picker field with a calendar button; or a field a person cannot type into (read-only or `inputmode=none`) with a clickable end adornment, when its name, a calendar icon or the date it holds says so (B-34) | open calendar (its button, its adornment, or the field itself), pick the day by its timestamp attribute or, when days carry none, by the date the app's React component for each day holds (B-35); move months with the arrows; fallback: type into the field |
 | checkbox, switch | `input[type=checkbox]` | set to the wanted state |
 | radio | `input[type=radio]`, `[role=radiogroup]` | pick by `value` or position |
-| otp | a row of single-character inputs, or `autocomplete=one-time-code` | type one digit per box |
+| otp | a row of single-character inputs (`maxlength=1`), or 4 to 8 narrow numeric boxes together with no other text field among them (B-34), or `autocomplete=one-time-code` | type one digit per box |
 | upload | `input[type=file]`, often hidden | attach the configured sample file |
 | menu item | `[role=menuitem]` inside `[role=menu]` | click |
 | dialog | `[role=dialog]`, `.MuiModal-root` | scope for the elements inside |
@@ -646,6 +647,119 @@ reported, not silent.
 The owner estimates the real app at 300 to 400 screens (D-37). The default cap on total
 screens is set above that, at 600, so the cap only catches a crawl that has gone wrong.
 
+### 7.13 How the crawl is built (Phase 4)
+
+Phase 4 builds the part of the explorer that moves between screens. It fills no form and
+writes no journey; both come in Phase 5. What follows is how it works in detail. Choices
+made here are listed in `docs/DECISIONS.md` as B-33.
+
+**Files.**
+
+| File | What it does |
+|---|---|
+| `explorer/actions/inpage.ts` | Page script, self-contained like the core's. Lists what can be clicked on the current screen, with its kind, label, targets, region and list group, and the shape of the screen |
+| `explorer/actions/rules.ts` | The do-not-click rules of the seed, applied to what the page script found |
+| `explorer/graph/model.ts` | Screens, states, actions and the crawl state, as plain data |
+| `explorer/graph/fingerprint.ts` | State and screen identity from what the page script found (6.4) |
+| `explorer/graph/store.ts` | Saves the crawl state after every action and reads it back (atomic write) |
+| `explorer/graph/frontier.ts` | Picks the next action and the state to do it from |
+| `explorer/crawl.ts` | The loop of 7.2: travel, click, look, record |
+| `explorer/coverage.ts` | Writes `reports/coverage.md` and `reports/testid-worklist.md` from the crawl state |
+| `core/config/seed.ts` | Reads and checks `explore.seed.yaml` |
+| `cli/explore.ts` | The `explore` command |
+
+**Screens, states and actions.**
+
+- A *state* is one fine fingerprint (6.4): the route pattern, whether a dialog or menu is
+  open, and the sorted list of `kind:key` of everything on it outside the shell. A list
+  counts once (7.7). Values, enabled or disabled, checked or not, and all text are left out.
+- A *screen* groups states. A page is one screen per route pattern, so the four tabs of
+  PayNow are four states of one screen. A dialog or menu is one screen per route pattern
+  and the shape of the dialog itself. A white page is one screen per route pattern.
+- An *action* is one thing that can be clicked, named by its key: the first text-free target
+  the ladder finds for it (`testid=paynow-tab-uen`, `main > card[3]`), or its kind and place
+  when it has none. Actions belong to the screen, not to the state: an action tried from one
+  state of a screen is not tried again from another state of the same screen. So the tabs of
+  PayNow are each clicked once, from whichever state shows them.
+- Actions of the shell (header, top menu, footer) belong to one shared "shell" screen and are
+  each tried once in the whole crawl. The top menu is assumed to lead to the same place
+  from every screen, so the path to what it opens is recorded as one click from home.
+- Each state keeps the path that first reached it: the clicks from the home screen, written
+  as journey steps with their targets. The crawl picks the nearest work first, so this path
+  is close to the shortest.
+
+**What the page script finds.** The four sources of 7.3, inside the open dialog or menu if
+there is one, otherwise inside the content area and the shell. Then:
+
+- Fields and their parts are not clicked: text boxes, passwords, one-time password boxes,
+  dropdowns, autocompletes, dates, checkboxes, switches, radios, uploads, and any button
+  inside a field (a calendar button, a show-password eye, a button that opens the file
+  window). A state that has them is marked as a form that needs input, with the count of
+  fields of each kind.
+- A disabled button is not clicked. It is listed with the form it belongs to. An enabled
+  button is clicked as the screen stands, Save and Delete in a dialog included (B-33).
+- Hidden, zero-size and covered elements are left out.
+- Lists (7.7): elements in table rows or list items of the same shape whose links lead to
+  the same kind of page, and elements whose own test ids are the same once digits are
+  replaced, are one list. The first `rows per list` items (1 unless the seed says more) are
+  acted on, and the size of the list is recorded. Cards of the same shape that differ only
+  in their text are *not* merged: each is clicked, because a page of service cards looks
+  exactly like a list but leads to different screens. Menu items, tabs, and anything in a
+  navigation bar, menu, tab bar or list box are never a list.
+- The key of an action is its first text-free target; when that is only a place, the label
+  is added, and an item of a list is keyed by the list. Top menu items are keyed by kind,
+  where they lead and label. The state fingerprint uses the keys without any label (B-33).
+
+**Do-not-click.** From the seed: a label (compared without regard to case and spacing), a
+`route:` (a link to that address, and any click that lands there counts as ending the
+session), or a `target:`. Links that open a new tab and links to another site are never
+clicked, whatever the seed says. Each skipped element is recorded once per screen with the
+reason.
+
+**The loop.**
+
+1. Fresh login (`common/login`). The page after it is the home state.
+2. Pick the next action: an untried action that the current state shows, main content first
+   and shell last; otherwise the untried action whose nearest state has the shortest path.
+3. Travel there when needed: press Escape if a dialog or menu is open, run `common/go-home`,
+   then replay the state's path. When going home fails, a fresh login replaces it. On
+   arrival the state is compared again; if the page shows another state of the same screen
+   that still has the action, the crawl acts from there; if not, the action is marked as
+   "could not be reached again" and the crawl moves on.
+4. Mark the action as being done and save, click it with the runner's own click (so the
+   step is the one a journey would replay), and wait for the page to settle.
+5. Look at the result:
+   - the login page or a do-not-click route: "ended the session", fresh login next;
+   - another site: "left the app", fresh login next;
+   - a blank page (6.6): recorded with its route, the clicks that led there and any app
+     errors; "leads to a white page"; fresh login next;
+   - otherwise: the state is found or added, the edge is recorded, and its actions are
+     added to its screen.
+6. Save the crawl state and write one line to the action log. Go to 2.
+
+The crawl ends when no untried action is left, or stops early at a limit: `steps per
+journey` (a state further from home is recorded but not explored), `total screens`, the
+`--budget` time, or Ctrl+C. Every stop is reported with its reason. Nothing after login
+uses a typed address, back or reload, so the unit test that guards this (6.7) covers the
+explorer too.
+
+**Saved state.** `.autoexplore/explore/crawl.json` holds screens, states, actions and the
+lists below; it is written to a temporary file and renamed, so a crash never leaves half a
+file. `.autoexplore/explore/actions.log` gets one line per action tried, written after the state
+is saved. Pictures of clicks that failed go to `.autoexplore/explore/runner/`. With `--resume`
+the crawl continues from the saved state; an action that was being done when the crawl
+stopped is done again, anything finished is not. `--fresh` moves the old state to
+`.autoexplore/explore-previous/` and starts over.
+
+**What it writes.** `reports/coverage.md`: the totals and the reason the crawl ended;
+screens by area (the first menu item on the path, or Home), each with its route, kind,
+the clicks that reach it and whether it holds a form; white pages with route, path and app
+errors; forms reached that need input (Phase 5 fills them); new-tab and external links
+skipped; elements not clicked and why; actions that failed or ended the session; limits
+hit. `reports/testid-worklist.md`: every element the crawl met with no test id, by screen,
+with a suggested id, those found only by visible text first. Both files show the app's
+text and are for the person at the machine, like the run report.
+
 ## 8. Runner
 
 1. Collect the journeys asked for: one file, a folder, a tag, everything, or the failures of the
@@ -763,7 +877,8 @@ journey writer  (core/yaml/write.ts)    writes the YAML text, which is read back
 | Types a one-time password into its boxes | One `fill` on the first box, with all the digits |
 | Opens a dropdown and picks an option | One `select`. `option: value=...` when the option carries an untranslated value that is unique in its list, otherwise its position |
 | Picks a radio | One `select` on the radio group, by value when the radios have one, otherwise by position |
-| Opens a calendar, moves between months, picks a day | One `pick date`. Today and later are written relative (`today`, `tomorrow`, `in 9 days`). A day in the past is written as that day |
+| Opens a calendar (by its button, its icon, or the field), moves between months, picks a day | One `pick date`. Today and later are written relative (`today`, `tomorrow`, `in 9 days`). A day in the past is written as that day. A day picked in a calendar that belongs to no date field the tool knows is written as a `click` on the day |
+| Clicks a link that leads to another site or opens a new tab | Nothing. The terminal says `(left out: ...)`, because a replay stays in the app's own tab (B-34) |
 | Ticks or clears a checkbox or switch | `check` or `uncheck`, by the state it ends in |
 | Chooses a file | `upload` with no `file:` line, so a replay attaches the workspace's sample file. The click that opened the file window is not written |
 | Presses Enter in a field, or an arrow key in an autocomplete | `press` with the field as its `target:`. Enter in a form makes the browser click the form's own button: that click is not written, because the person did not make it |

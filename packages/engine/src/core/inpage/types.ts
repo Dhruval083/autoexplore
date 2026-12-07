@@ -150,6 +150,12 @@ export interface InPageTools {
   otpGroup(input: HTMLInputElement): HTMLInputElement[] | null;
   /** The button that opens the calendar of a date field. */
   calendarButtonOf(field: Element): Element | null;
+  /** The visible days of an open calendar inside `scope` (the page when left out), each with its day as local midnight in ms (B-35). */
+  calendarCells(scope?: ParentNode): Array<{ cell: Element; time: number }>;
+  /** The day of the open calendar that this element is or is inside, or null. */
+  dayCellOf(element: Element): { cell: Element; time: number } | null;
+  /** True when the element holds an open calendar. A calendar is part of a field, never a dialog of its own. */
+  holdsCalendar(element: Element): boolean;
   /** True when React holds a click handler for the element, or it shows a pointer cursor of its own. */
   reactsToClicks(element: Element): boolean;
   valueOf(element: Element): string | null;
@@ -185,6 +191,19 @@ export interface ProbeElement {
   checks: string[];
   /** Other elements that belong to it, such as the button that opens a date field's calendar. */
   parts: Array<{ what: string; node: ProbeNode }>;
+  /**
+   * For a list or grid the tool gives no kind: what is built the same way most often inside it
+   * (its items), with how many there are and how many react to clicks. Up to two shapes.
+   */
+  holds?: ProbeRepeated[];
+}
+
+/** Elements built the same way inside a part of the page, such as the options of a list or the days of a calendar. */
+export interface ProbeRepeated {
+  node: ProbeNode;
+  count: number;
+  /** How many of them react to clicks: a click handler of their own, or a pointer cursor. */
+  reacting: number;
 }
 
 export interface ProbeRequest {
@@ -216,7 +235,7 @@ export interface ProbePopup {
     /** The chain of elements from the new part down to the one that holds its content. */
     chain: ProbeNode[];
     /** The element built the same way most often inside it, such as an option or a day, with how many there are. */
-    repeated: { node: ProbeNode; count: number } | null;
+    repeated: ProbeRepeated | null;
   }>;
 }
 

@@ -19,6 +19,7 @@ npx autoexplore lint              # checks the journey files, no browser
 npx autoexplore run --all         # replays the five journeys
 npx autoexplore run journeys/manual/pay-and-transfer/paynow/mobile-happy.yaml
 npx autoexplore report            # opens the result page of the last run
+npx autoexplore explore --headless  # maps the sample bank by clicking: reports/coverage.md
 ```
 
 ## What is here
@@ -27,12 +28,12 @@ npx autoexplore report            # opens the result page of the last run
 |---|---|
 | `autoexplore.config.yaml` | Where the app is, which browser to use, timeouts. It names the sample bank's own loader under `busy indicators` |
 | `secrets.local.yaml` | The login. For the sample bank it is public and committed (`docs/DECISIONS.md`, B-10). For a real app this file is never committed |
-| `explore.seed.yaml`, `data-rules.yaml` | Starting hints and sample values for the explorer, which is built in a later phase |
+| `explore.seed.yaml`, `data-rules.yaml` | Starting hints for the explorer (entry points, what never to click, limits), read by `explore`; and sample values for filling forms, used from Phase 5 |
 | `fixtures/sample-upload.pdf` | The file `upload` steps attach |
 | `journeys/common/login.yaml` | The shared flow that logs in. The runner runs it once and reuses the login |
 | `journeys/common/go-home.yaml` | The shared flow that clicks back to the home screen between journeys |
 | `journeys/manual/` | Journeys written by people |
-| `journeys/generated/` | Journeys written by the explorer. Empty until the explorer is built |
+| `journeys/generated/` | Journeys written by the explorer. Empty until Phase 5, when it starts writing them |
 | `guides/` | Waypoint lists for `autoexplore guide`. Empty until that is built |
 | `reports/` | Made by `run`. One folder per run, and the test-id worklist. Not in git |
 | `.autoexplore/` | The tool's own state, which makes pause and resume work. Not in git |

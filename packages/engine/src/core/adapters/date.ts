@@ -1,5 +1,6 @@
-// Date pickers: open the calendar and pick the day by its timestamp attribute, so no text is
-// read. Falls back to typing into the field when there is no calendar button.
+// Date pickers: open the calendar and pick the day by its timestamp attribute, or by the date
+// the app's React component holds for it (B-35), so no text is read. Falls back to typing
+// into the field when there is no calendar button.
 // This adapter is marked "confirm on the real app" in docs/ARCHITECTURE.md, section 6.2.
 import type { FoundElement } from '../commands/types.js';
 import { asStepFailure, StepFailure } from '../failure.js';
@@ -64,7 +65,7 @@ export async function pickDate(context: ActionContext, found: FoundElement, date
 
     let calendar: CalendarInfo | null = await poll(() => context.inpage.call('calendar'), Math.min(context.timeoutMs, 5000));
     if (!calendar) {
-      throw new StepFailure('action failed', 'The calendar did not open.', ['The tool looks for day buttons that carry a "data-timestamp" attribute.']);
+      throw new StepFailure('action failed', 'The calendar did not open.', ['The tool looks for days that carry a "data-timestamp" attribute, or whose React component is given their date.']);
     }
     // At most three years of months, forward or back.
     for (let moves = 0; moves < 36; moves += 1) {

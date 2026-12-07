@@ -7,11 +7,11 @@ The tool itself, as one package with nine modules under `src/`. Code arrives pha
 |---|---|---|
 | `core` | Journey files (reading, checking, retargeting, writing), the command registry, targets and which of them a step gets, the scripts that run inside the page, Material UI adapters, settle, config and secrets | Built in Phase 2. The journey writer, the target ladder and the probe script in Phase 3 |
 | `runner` | Replays journeys, keeps the login session, classifies failures, keeps run state, `doctor`, `probe` | Built in Phase 2. `probe` in Phase 3 |
-| `report` | HTML run report, `results.json`, test-id worklist | Built in Phase 2. Coverage comes with the explorer |
+| `report` | HTML run report, `results.json`, test-id worklist | Built in Phase 2. The crawl writes its own coverage report (`explorer/coverage.ts`) |
 | `visual` | Screenshots behind a small provider interface | Local screenshots built in Phase 2. Applitools in Phase 9 |
-| `cli` | The `autoexplore` commands | `init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report` built in Phase 2. `record` and `probe` in Phase 3 |
+| `cli` | The `autoexplore` commands | `init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report` built in Phase 2. `record` and `probe` in Phase 3. `explore` in Phase 4 |
 | `recorder` | Saves a journey from clicks made by hand: the listener inside the page, the step builder, the recording session, saving | Built in Phase 3 |
-| `explorer` | Crawls the app and writes journeys | Phase 4 |
+| `explorer` | Crawls the app by clicking, keeps the screen graph and its saved state, writes the coverage report; writes journeys from Phase 5 | Step 1 (moving between screens) built in Phase 4. Forms and journeys in Phase 5 |
 | `guide` | Expands a list of waypoints into a journey | Phase 7 |
 | `server` | Local API for the control center | Phase 8 |
 
@@ -29,8 +29,9 @@ The tool itself, as one package with nine modules under `src/`. Code arrives pha
 | `src/core/config/` | The settings file, `${...}` values and secrets, workspace folders, `init` |
 | `src/recorder/` | `inpage.ts` hears what the person does and sends one message per action. `steps.ts` turns the messages into steps (plain logic, unit tested). `session.ts` connects the two. `save.ts` writes the file |
 | `src/runner/probe.ts`, `probe-report.ts` | `probe`: opening the popups, and the text report with its numbered lines |
+| `src/explorer/` | The crawl (docs/ARCHITECTURE.md, 7.13). `actions/inpage.ts` lists what can be clicked on a screen, `actions/rules.ts` applies the do-not-click list, `graph/` holds the screen graph (fingerprints, recording what was seen, the next action, the saved state), `crawl.ts` is the loop, `coverage.ts` writes the reports |
 | `test/` | Unit tests (`npm test`). No browser needed |
-| `e2e/` | The exit checks that need a browser (`npm run e2e`) and their fixture journeys |
+| `e2e/` | The exit checks that need a browser (`npm run e2e`, checks A to Y) and their fixture journeys |
 | `e2e/drivers/` | Scripts that play a person for the recorder's checks: they click and type in the recorder's own browser window. Run one by hand with `AUTOEXPLORE_RECORD_DRIVER=<file> npx autoexplore record --name trial/x` |
 
 ## Adding a journey command

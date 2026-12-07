@@ -258,11 +258,18 @@ export async function runDoctor(workspaceRoot: string, options: DoctorOptions, l
       let loggedIn = false;
       let homeFacts: PageFacts | undefined;
       if (!login.ok) {
-        add('Login', 'problem', failed('The login flow', login.failure), `Check the login in ${SECRETS_FILE}. Then correct journeys/${LOGIN_FLOW}.yaml, or record it again with "autoexplore record --flow ${LOGIN_FLOW}".`);
+        // A blank page on the very first step is the address, not the password (B-34).
+        const hint =
+          (login.failure.cause ?? login.failure.reason) === 'Blank page' && login.failure.step.command === 'open'
+            ? `The login page showed nothing at ${config.app.baseUrl}${config.app.loginPage}. Check "base url" and "login page" in ${CONFIG_FILE}, and that the app is running there.`
+            : `Check the login in ${SECRETS_FILE}. Then correct journeys/${LOGIN_FLOW}.yaml, or record it again with "autoexplore record --flow ${LOGIN_FLOW}".`;
+        add('Login', 'problem', failed('The login flow', login.failure), hint);
       } else if (!(await atHome())) {
         add('Login', 'problem', [`The login flow passed but did not end on the home page ${config.app.homePage}.`], 'Check "home page" in the config and the last step of the login flow.');
       } else {
         loggedIn = true;
+        // Counted once the home page is quiet, like probe does, so late parts are in the count.
+        await quiet();
         homeFacts = await session.current.inpage.call('facts');
         const home = existsSync(flowFile(paths, HOME_FLOW)) ? await runner.tryFlows([HOME_FLOW], false) : undefined;
         if (!home) add('Login', 'problem', ['The login flow works and reaches the home page.', `journeys/${HOME_FLOW}.yaml is missing.`], 'Record it with "autoexplore record --flow common/go-home --after common/login".');

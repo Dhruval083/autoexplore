@@ -23,4 +23,9 @@ export type RecorderEvent =
   | { type: 'chooser' }
   | { type: 'file'; screen: ScreenFacts; element: SeenElement }
   /** A key that does something by itself. `element` is the field it was pressed in, if any. */
-  | { type: 'key'; screen: ScreenFacts; key: string; element: SeenElement | null };
+  | { type: 'key'; screen: ScreenFacts; key: string; element: SeenElement | null }
+  /** A click that is not written as a step, because a replay could not do it. `why` is one of a fixed list. */
+  | { type: 'left out'; screen: ScreenFacts; why: LeftOutReason };
+
+/** Why a click is not written. Fixed words: they hold no page text. */
+export type LeftOutReason = 'a link to another site' | 'a link that opens a new tab';

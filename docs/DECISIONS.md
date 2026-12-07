@@ -53,6 +53,10 @@ with the date. Never change a Decided item without asking the owner.
 | D-42 | Browser back, refresh and a typed address each log the session out, everywhere in the app after login, not only on white pages | Confirmed by the owner on 7 Dec 2026 (answer to Q-15). After login the tool moves only by clicking. A page cannot be opened by its address, so on the bank app `probe` is used as `probe --after <journey>` or `probe --manual`, never `probe <route>` |
 | D-43 | A `retarget` command changes one target in every journey that uses it | Accepted by the owner on 7 Dec 2026 (was proposal P-21). Follows from D-25: a target is repeated in every journey that touches the element, so a renamed test id would otherwise mean editing many files by hand. `autoexplore retarget --from testid=old-name --to testid=new-name` changes all journeys under `generated/` and `common/` in one go. It lists the matching lines in `manual/` without changing them unless `--include-manual` is given. `--dry-run` only shows what would change |
 
+| D-44 | Phase 4 was written before the owner's Checkpoint A trial, and is held until the trial's results are in | The owner's "okay please continue" after Phase 3 was read as a go-ahead for Phase 4. On 7 Dec 2026 the owner said they expected the build to wait for their Checkpoint A results. Phase 4's code stays in the project files only: not on the laptop, not on GitHub. No new phase work starts until the results are in. Then what the trial finds is fixed first, Phase 4 is adjusted to it, and only then is Phase 4 finished and copied. Lesson: when an answer could mean "go on" or "wait", ask |
+| D-45 | Opus 5.5 does the architecture, the design, the code and the debugging. Sonnet 5.5, at medium effort, runs every test: `npm run check` (type check, lint, unit tests), the exit checks, and crawls of the sample bank that confirm a result. Haiku 5.5, at medium effort, does file writing and copying (to the project files or the laptop), pushes to GitHub, and other small chores. Opus runs no tests, type checks or lint itself | Standing rule from the owner, 7 Dec 2026, to save tokens, made more precise the same day and restated firmly that evening: keep it for the whole project, without reminders. A thread runs on Opus and hands work out through helpers (the Agent tool with `model: sonnet` or `model: haiku` and `effort: medium`), or asks the coordinator for a Sonnet test thread. How to hand work over is in `CLAUDE.md` |
+| D-46 | The code is on GitHub at `github.com/Dhruval083/autoexplore`, branch `main`. Phase 3 was pushed there on 7 Dec 2026, before Phase 4 was copied to the laptop. Later pushes happen when the owner asks | The owner created the repository and asked for the push, 7 Dec 2026; it was done by a Haiku thread at medium effort (D-45). This settles the question D-26 left open. The laptop folder is now a git clone, so copies to it leave `.git/` alone |
+
 ## Proposed by the planner, accepted with the plan
 
 **The owner approved the plan on 7 Dec 2026 after reviewing every document.** The items below
@@ -551,6 +555,144 @@ Found while preparing Checkpoint A, where the owner sends a photo of the `doctor
   sentence of the sample bank and whose target is one of its test ids, then compares the
   output with every test id, sentence and value of the sample bank, as check T does for
   `probe`. With `--details` the same words must be there.
+
+### B-33 How the crawl is built (Phase 4)
+
+The full description is `docs/ARCHITECTURE.md`, section 7.13. The choices, and why:
+
+- **Actions belong to a screen, not to a state.** A tab, accordion or button tried from one
+  state of a screen is not tried again from the others. Without this every tab of a page
+  would be tried once per tab already open, and every return would need a trip home and a
+  replay. The cost: a button that does something different depending on which tab is open is
+  tried only once. Phase 5 tries the variants that matter (7.6).
+- **The top menu is tried once in the whole crawl**, and what it opens is recorded as one
+  click from home. A person's top menu leads to the same place from every screen.
+- **Lists are merged only when the app says they are lists**: table rows and list items of
+  the same shape, or elements whose test ids are the same once digits are replaced
+  (`account-card`, `payee-row-3`). Cards of the same shape without such a sign are each
+  clicked. Merging them would lose screens on a page of service cards, which is built
+  exactly like a list; not merging a long list of cards only costs time, and each of them
+  then leads to a screen already known.
+- **Some things that look like lists never are**: menu items, tabs, and anything inside a
+  navigation bar, menu, tab bar or list box each lead somewhere different. Rows whose links
+  lead to different kinds of page (numbers left aside) are not one list either. The first
+  crawl of the sample bank merged Edit and Delete of the payee menu, which hid the Delete
+  payee? dialog. The ripple Material UI draws inside a focused button is left out of the
+  shape, because it made one row of the payee table look different from the others.
+- **An item of a list is keyed by the list**, with its numbers replaced
+  (`list: testid=payee-table > row[#] > icon button[#]`), so it is one action whichever row
+  happens to be first. `rows per list` above 1 keeps that many rows, each its own action.
+- **How an action is known.** By its first text-free target. When that is only a place
+  (`main > card[2]`), the label is added to the key, because two tabs of one page can show
+  different cards in the same place: on the sample bank, "To my accounts" on the Transfer
+  tab and "Manage billers" on the Pay bills tab. The state fingerprint still has no text in
+  it. Top menu items are keyed by kind, where they lead and label, because the target that
+  finds them changes with what else the screen holds.
+- **A menu is named after the button that opened it** ("Payee options menu"): it has no
+  heading, and the page's title is not its name. The area of a screen is the seed's entry
+  point its path starts with, or Home.
+- **Buttons and dialogs are clicked as they are.** Phase 4 fills nothing, but an enabled
+  Save, Next or Delete is clicked with whatever the screen already holds: an empty form
+  usually answers with its own error messages, an edit dialog saves what it showed. Anything
+  that must never be clicked goes in the seed's do-not-click list. A button that opens the
+  file window is part of the upload field and is not clicked.
+- **Fields are not clicked in Phase 4**, including the buttons inside them (calendar, show
+  password). A disabled button is not clicked either. They are listed as a form that needs
+  input, which is the work of Phase 5.
+- **Escape before going home.** A dialog or menu may cover the top menu, so the crawl
+  presses Escape first. If the dialog stays, it logs in again.
+- **"Ended the session"** is landing on the login page or on a `route:` of the
+  do-not-click list. It is recorded like a white page, and the crawl logs in again.
+- **The action being done is saved before the click.** After a crash it is done again on
+  `--resume`, before anything else; nothing finished is redone. After the click the state is
+  saved first and the action log line written second, so a crash between the two can lose a
+  log line but never redo a click. The action log has one line per action, which is how the
+  exit check proves it. The first Ctrl+C pauses after the click in progress; a second one
+  ends at once, like a kill.
+- **The crawl writes the test-id worklist from every element it met**, so it is longer than
+  the one a run writes from the steps it ran. Each writes `reports/testid-worklist.md`; the
+  latest wins, and its first line says which wrote it.
+- **The seed is now read strictly by `explore`**, with each mistake reported by line like the
+  config. The runner still reads only `upload file` from it, so a mistake in a part the
+  runner does not use never stops a run.
+
+### B-34 What Checkpoint A changed (7 Dec 2026)
+
+The owner's first trial on the bank machine (`docs/SITE_NOTES.md`, section 6) showed six
+things the tool did not handle. Each is fixed before Phase 4 goes on (D-44):
+
+- **The recorder leaves out a click on a link that leads to another site or opens a new
+  tab**, and prints `(left out: ...)` in its place. A replay refuses such a link, so writing
+  it only makes a journey that cannot pass. The explorer already never clicks them.
+- **One-time password boxes without maxlength.** A box is part of a code when it is a
+  text-like input that is narrow (64 pixels or less) and asks for a numeric keyboard
+  (`inputmode=numeric` or `type=tel`/`number`), and 4 to 8 such boxes sit together within
+  five levels, with no other text field among them. `maxlength=1` boxes and
+  `autocomplete=one-time-code` work as before. Width is used because a single numeric
+  field (an amount, a phone number) is wide, and a row of code boxes never is.
+- **A read-only date field with a clickable end adornment.** A text-like input is a date
+  field when it is read-only or asks for no keyboard (`inputmode=none`), has a clickable
+  end part (a button, or an adornment that reacts to clicks), and either a date-like word
+  is in its classes or design-system name (as before), or the icon in it is a calendar
+  (`data-testid` of a Material UI icon), or the text it holds has a year and a month in
+  it. Only the read-only case reads the value, because a person cannot type into it, so
+  the value is the app's own. The clickable part, or the input itself when there is
+  none, is what opens the calendar. Anything inside a field's input box is never a card.
+  How the calendar is read is unchanged (`data-timestamp` on day buttons) for now. The
+  owner's probe of the open Pay to cards picker showed no day buttons and no month arrows:
+  a dialog (`aria-modal`, with a label) holding one `role=listbox` with a label, whose items
+  the probe could not describe. So **probe now describes the items of a list or grid it
+  gives no kind** (`holds, x31: div role=option ...`, up to two shapes, and how many react
+  to clicks), and the popup part says how many of its repeated items react to clicks. How
+  `pick date` reads such a picker is decided once that probe and the owner's description
+  of the picker are in.
+- **Probe leaves out the hidden twin input of a dropdown** (`MuiSelect-nativeInput`, or any
+  `aria-hidden` input next to a dropdown), which was listed as "not recognised".
+- **An option marked read-only, or a list heading, is not enabled.** A Material UI
+  dropdown gives its group headings the role of an option. Recording and replay are
+  unchanged (an option is still found by its value or position); Phase 5 picks only
+  enabled options.
+- **`init` writes a small sample PDF** at `fixtures/sample-upload.pdf`, so the upload check
+  of `doctor` passes on a new workspace. **Doctor** counts test ids on the home page only
+  after it is quiet, and when the first step of the login flow finds a blank page it says
+  to check `base url` and `login page` in the config, not the secrets file.
+
+### B-35 A calendar whose days carry no date attribute (7 Dec 2026)
+
+The bank's date picker (Pay to cards, `docs/SITE_NOTES.md` section 6) is a dialog with a
+month dropdown, a year dropdown (each opens a grid of its own), arrows to the months before
+and after, and the days of the month as items of a list box (`role=option`). Picking a day
+closes it. No day carries `data-timestamp`, so the tool found no days. What changed:
+
+- **The day a cell stands for** is its `data-timestamp`, as before, or else the date the
+  app's own React component for that cell was given: a `day` or `date` prop that is a
+  `Date`, or a date object that turns into milliseconds (dayjs, moment, Luxon), found at
+  most three levels up from the cell. This reads no page text, so it works in every
+  language, like the timestamp. Only list items (`role=option` in a list box), grid cells
+  and buttons in a grid count as cells, inside a dialog or popup, and a set of them counts
+  as a calendar only when at least 7 have a date, no two the same, all within 42 days. A
+  table of payments whose rows carry dates is never mistaken for one.
+- **An open calendar is not a dialog screen**, whichever way its days carry their dates.
+  Before, only a calendar with `data-timestamp` was left out, so the bank's calendar made
+  the recorder write an `on screen` step for it.
+- **Moving between months** uses the arrows: the last two buttons above the days, or icons
+  there that react to clicks when the arrows are not buttons. The month and year dropdowns
+  are not used. The month dropdown opens a 3 by 4 grid of months, the year dropdown a row of
+  three years (this year and the two after), both in place of the days.
+- **While recording, every click inside the open calendar is part of picking the date**,
+  including the month and year grids, which hide the days for a moment. The calendar is
+  checked before the options of a list, because its days are options too. The owner's
+  recording with the old recorder showed both faults: the clicks on the year and the month
+  were written as steps, and the day was written as `select: From, option: 2`, an option of
+  the account dropdown opened before it.
+- **Ids that React makes up are never targets**: `«r1j»` (React 19.0 and 19.1) and `_r_1j_`
+  (React 19.2) join `:r1j:` (React 18). The owner's recording had two fields found by such
+  an id. `lint` warns about them in files already written.
+- The sample bank's calendar is now built like the bank's, so the exit checks cover this
+  way and not the `data-timestamp` one. The `data-timestamp` way is unchanged code.
+- **The three small buttons, one disabled and marked current**, are on the page after
+  logging out (`/auth/logout`), not in the logged-in header: almost surely the language
+  switch (D-29). The explorer never logs out on purpose, so it never meets them.
 
 ## Alternatives looked at and not chosen
 

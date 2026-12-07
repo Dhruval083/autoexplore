@@ -8,7 +8,7 @@
 // of the state attributes listed in STATE_ATTRIBUTES, and the shape of any other value.
 // Never: visible text, typed values, test ids, names, ids, addresses.
 import type { Kind } from '../selectors/kinds.js';
-import type { InPageApi, InPageTools, ProbeElement, ProbeFacts, ProbeNode, ProbePopup, ProbeRequest, Purpose } from './types.js';
+import type { InPageApi, InPageTools, ProbeElement, ProbeFacts, ProbeNode, ProbePopup, ProbeRepeated, ProbeRequest, Purpose } from './types.js';
 
 export function probeMain(): void {
   const host = window as unknown as { __autoexplore?: InPageApi; __autoexploreTools?: InPageTools; __autoexploreProbe?: boolean };
@@ -166,7 +166,16 @@ export function probeMain(): void {
       // The later boxes of a one-time password belong to the first one.
       if (element.tagName === 'INPUT' && tools!.otpGroup(element as HTMLInputElement)) continue;
       if (element.closest('[role="listbox"]') && element.getAttribute('role') !== 'listbox') continue;
-      if (unknown.length < 60) unknown.push(describe(element, null, request));
+      // The days of an open calendar are known: they belong to the date field (B-35).
+      if (tools!.holdsCalendar(element)) continue;
+      // The hidden input Material UI keeps next to a dropdown is part of the dropdown (B-34).
+      if (element.tagName === 'INPUT' && (element.matches('.MuiSelect-nativeInput') || (element.getAttribute('aria-hidden') === 'true' && element.parentElement?.querySelector('.MuiSelect-select, [role="combobox"]')))) continue;
+      if (unknown.length < 60) {
+        const described = describe(element, null, request);
+        // A list or grid with no kind: how its items are built tells how to pick one (B-34).
+        if (element.children.length > 0) described.holds = repeatedIn(element, request, 2, 2).map(({ node, count, reacting }) => ({ node, count, reacting }));
+        unknown.push(described);
+      }
     }
     const count = (selector: string): number => Array.from(document.querySelectorAll(selector)).filter((node) => tools!.isVisible(node)).length;
     const state = api!.state(null);
@@ -208,6 +217,31 @@ export function probeMain(): void {
     return element.closest('.MuiTouchRipple-root') !== null || getComputedStyle(element).pointerEvents === 'none';
   }
 
+  /**
+   * What is built the same way most often inside `root`: the options of a list, the days of a
+   * calendar. Groups of at least `least`, largest first, at most `most` of them.
+   */
+  function repeatedIn(root: Element, request: ProbeRequest, least: number, most: number): Array<ProbeRepeated & { first: Element }> {
+    const groups = new Map<string, ProbeRepeated & { first: Element }>();
+    for (const inner of Array.from(root.querySelectorAll('*'))) {
+      if (!tools!.isVisible(inner) || isDecoration(inner)) continue;
+      const reacts = tools!.reactsToClicks(inner);
+      const interesting =
+        reacts || inner.hasAttribute('role') || inner.matches('button, li, td, a, input, option') || inner.hasAttribute('data-value') || inner.hasAttribute('data-timestamp');
+      if (!interesting) continue;
+      const described = nodeOf(inner, request);
+      const group = groups.get(signature(described));
+      if (group) {
+        group.count += 1;
+        if (reacts) group.reacting += 1;
+      } else groups.set(signature(described), { node: described, count: 1, reacting: reacts ? 1 : 0, first: inner });
+    }
+    return Array.from(groups.values())
+      .filter((group) => group.count >= least)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, most);
+  }
+
   function probeNew(request: ProbeRequest): ProbePopup {
     const fresh = Array.from(document.querySelectorAll('body *')).filter((element) => {
       if (marked.has(element) || element.closest(`[${OVERLAY_ATTRIBUTE}]`)) return false;
@@ -218,17 +252,7 @@ export function probeMain(): void {
     reported = fresh.slice(0, 3);
     for (const root of reported) {
       // What is built the same way most often inside it: the options of a list, the days of a calendar.
-      const groups = new Map<string, { node: ProbeNode; count: number; first: Element }>();
-      for (const inner of Array.from(root.querySelectorAll('*'))) {
-        if (!tools!.isVisible(inner)) continue;
-        const interesting = inner.hasAttribute('role') || inner.matches('button, li, td, a, input, option') || inner.hasAttribute('data-value') || inner.hasAttribute('data-timestamp');
-        if (!interesting) continue;
-        const described = nodeOf(inner, request);
-        const group = groups.get(signature(described));
-        if (group) group.count += 1;
-        else groups.set(signature(described), { node: described, count: 1, first: inner });
-      }
-      const repeated = Array.from(groups.values()).sort((a, b) => b.count - a.count)[0] ?? null;
+      const repeated = repeatedIn(root, request, 1, 1)[0] ?? null;
 
       // The way from the new part down to where its content starts.
       const path: Element[] = [];
@@ -244,7 +268,7 @@ export function probeMain(): void {
         }
       }
       const chain = [root, ...path.slice(-5)].map((node) => nodeOf(node, request));
-      roots.push({ chain, repeated: repeated ? { node: repeated.node, count: repeated.count } : null });
+      roots.push({ chain, repeated: repeated ? { node: repeated.node, count: repeated.count, reacting: repeated.reacting } : null });
     }
     return { roots };
   }

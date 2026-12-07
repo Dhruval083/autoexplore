@@ -201,8 +201,8 @@ command refuses it while `back and reload log out: yes` is set in the config.
 | Top | | The page's address (path only), how it was reached, the date, the browser |
 | Summary | `S1`, `S2`, ... | Fits one screen: React and Material UI found or not, how many elements a person can use and what share has a test id, how many of each kind, how many are clickable only through a click handler or a pointer cursor, how many field-like things the tool does not recognise, and one verdict for each kind of component that needs special handling |
 | Elements | `E1`, `E2`, ... | One entry for each way an element is built: kind, how many, which sort of target it would get (test id, id, name, attribute, position), tag, role, class names, attributes, and up to three elements around it (`inside:`). A date field also shows its calendar button. Elements built the same way share one entry |
-| Not recognised | `U1`, `U2`, ... | Things that look like a field or a control and got no kind, with the elements around them. Left out with `--only` |
-| Popups | `P1`, `P2`, ... | Only with `--popups`: the part of the page that appeared, the way down to its content, the element repeated most often inside it (an option, a day), what the tool's own handling found (`tool found 31 days`), and whether Escape closed it |
+| Not recognised | `U1`, `U2`, ... | Things that look like a field or a control and got no kind, with the elements around them. For a list or grid, also how its items are built (`holds, x31: div role=option`), up to two shapes, and how many react to clicks (B-34). Left out with `--only` |
+| Popups | `P1`, `P2`, ... | Only with `--popups`: the part of the page that appeared, the way down to its content, the element repeated most often inside it (an option, a day) and how many of those react to clicks, what the tool's own handling found (`tool found 31 days`), and whether Escape closed it |
 
 Every line is at most 72 characters and starts with a tag of its own, so a line can be
 pointed at in a photo: `E3` is the first line of the third entry, `E3a` and `E3b` are the
@@ -266,6 +266,13 @@ the data rules, and writes one journey file for every path it completes.
 **When you use it.** The first time, to generate the journeys. Later, after the app has
 changed, to pick up new screens and update existing journeys.
 
+**Built so far (Phase 4).** The crawl moves between screens by clicking and maps the app:
+every screen and dialog it can reach without filling a form, the white pages, and the forms
+it reaches (left for Phase 5). It writes the coverage report and the test-id worklist, and
+no journeys yet. The options built now are `--headless`, `--headed`, `--resume`, `--fresh`,
+`--area` and `--budget`. `--max-journeys` and `--when-stuck` come with form filling in
+Phase 5 and are refused until then.
+
 ```
 autoexplore explore
 autoexplore explore --headless
@@ -287,6 +294,22 @@ autoexplore explore --when-stuck ask
 **It reads:** config, seed, data rules, `journeys/common/login.yaml`,
 `journeys/common/go-home.yaml`, and the saved crawl state if there is one.
 
+**Starting, pausing and resuming.**
+
+- With no saved crawl, `explore` starts one. With a finished one, it starts a new crawl and
+  keeps the old state in `.autoexplore/explore-previous/`.
+- With an unfinished one (paused, stopped at the budget, or interrupted), plain `explore` is
+  refused: add `--resume` to continue it or `--fresh` to start over.
+- `--area <name>` must be one of the `entry points` in the seed (case does not matter). Only
+  that top menu item is followed from home; everything else is recorded as outside the area.
+  A crawl is resumed with the area it started with.
+- Exit code 0 when the crawl finished or stopped at its budget or a limit (the last line
+  says which, and how to continue), 1 when it could not start (the login failed), 2 for a
+  wrong use, 130 after Ctrl+C.
+
+While it runs, the terminal shows one line per click: what was clicked, on which screen,
+and where it led. Those lines show the app's text, like the output of `record`.
+
 **It writes:**
 
 | Output | Where |
@@ -299,8 +322,12 @@ autoexplore explore --when-stuck ask
 
 **Good to know.**
 
-- Press Ctrl+C once to pause; the crawl state is saved after every step.
+- Press Ctrl+C once to pause after the click in progress; the crawl state is saved after
+  every click. A second Ctrl+C ends at once, and `--resume` then does that click again.
 - It never clicks Log out, external links, or links that open a new tab.
+- Until form filling arrives in Phase 5, it fills nothing but clicks every enabled button it
+  meets as the screen stands, Save and Delete in a dialog included. Put anything that must
+  never be clicked on the app you test into the do-not-click list of `explore.seed.yaml`.
 - It moves only by clicking. It never uses the browser's back button, never reloads and
   never types an address after login, because that logs the session out.
 - On a white page it records the page, logs in again and continues. It does not go back.

@@ -48,7 +48,7 @@ async function openOne(page: Page, inpage: InPage, kind: Kind, position: number,
       const calendar = await poll(() => inpage.call('calendar'), 2500);
       handled = calendar
         ? `tool found ${calendar.days.length} days, ${calendar.days.filter((day) => day.enabled).length} can be picked, next month button: ${calendar.next !== null ? 'yes' : 'no'}, previous: ${calendar.previous !== null ? 'yes' : 'no'}`
-        : 'tool found no days (it looks for data-timestamp on the day buttons)';
+        : 'tool found no days (by data-timestamp or the date React gives each day)';
     } else {
       await found.handle.click({ timeout: 3000 });
       const listed = async () => {

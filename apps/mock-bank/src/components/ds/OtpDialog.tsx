@@ -20,7 +20,11 @@ export interface OtpDialogProps {
   onSubmit: (code: string) => void;
 }
 
-/** One-time password dialog: six single-character boxes. Any six digits are accepted. */
+/**
+ * One-time password dialog: six single-digit boxes. Any six digits are accepted. Like the
+ * bank's own (Checkpoint A, SITE_NOTES section 6), the boxes ask for a numeric keyboard but
+ * set no maxlength and no `autocomplete`: the tool must know them by their shape.
+ */
 export function OtpDialog({ open, onClose, onSubmit }: OtpDialogProps) {
   const { t } = useI18n();
   const [digits, setDigits] = useState<string[]>(emptyBoxes);
@@ -59,7 +63,7 @@ export function OtpDialog({ open, onClose, onSubmit }: OtpDialogProps) {
                 inputs.current[index] = element;
               }}
               onChange={(event) => setDigit(index, event.target.value)}
-              inputProps={{ maxLength: 1, inputMode: 'numeric', autoComplete: 'one-time-code', style: { textAlign: 'center' } }}
+              inputProps={{ inputMode: 'numeric', style: { textAlign: 'center' } }}
               sx={{ width: 44 }}
             />
           ))}

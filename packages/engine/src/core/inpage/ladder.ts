@@ -315,7 +315,8 @@ export function ladderMain(): void {
     const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).filter((dialog) => {
       if (!tools!.isVisible(dialog)) return false;
       if (dialog.closest('.MuiPopover-root, .MuiPopper-root, [role="tooltip"]')) return false;
-      return !dialog.querySelector('[data-timestamp]');
+      // An open calendar belongs to its date field: it is not a screen of its own (B-35).
+      return !tools!.holdsCalendar(dialog);
     });
     return dialogs[dialogs.length - 1] ?? null;
   }

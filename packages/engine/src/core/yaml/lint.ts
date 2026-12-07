@@ -6,7 +6,7 @@ import path from 'node:path';
 import { resolveDate } from '../adapters/date.js';
 import { flowFile, LOGIN_FLOW, type Workspace } from '../config/workspace.js';
 import type { Problem } from '../problems.js';
-import { closest } from '../text.js';
+import { closest, looksGeneratedId } from '../text.js';
 import { listYamlFiles, readJourneyFile } from './files.js';
 import type { JourneyFile } from './model.js';
 import type { ParsedFile } from './parse.js';
@@ -36,6 +36,10 @@ export function inspectJourney(journey: JourneyFile, workspace?: Workspace, toda
     for (const entry of [...step.targets, ...step.ignore]) {
       if (entry.target.tier === 6) add(entry.line, 'warning', `"${entry.target.raw}" works only in the language it was recorded in.`);
       if (entry.target.tier === 0) add(entry.line, 'warning', `"${entry.target.raw}" is a raw CSS selector. Prefer a test id, an id, a name or a position.`);
+      const made = entry.target.segments.find((segment) => segment.type === 'id' && looksGeneratedId(segment.value));
+      if (made) {
+        add(entry.line, 'warning', `"${entry.target.raw}" is an id the app makes up while the page is drawn, so it can change.`, 'Record the step again, or ask for a test id: the recorder no longer writes such ids (B-35).');
+      }
     }
     if (logsOut && (step.command === 'go back' || step.command === 'reload')) {
       add(step.line, 'warning', `"${step.command}" logs the session out on this app ("back and reload log out: yes" in the config).`);

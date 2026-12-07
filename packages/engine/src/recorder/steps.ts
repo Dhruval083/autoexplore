@@ -1,7 +1,7 @@
 // The step builder: turns the messages of the page listener into the steps of a journey
 // (docs/ARCHITECTURE.md, section 9.2). Plain logic, no browser, so unit tests cover it.
 import { slug, targetsToWrite, type ScreenFacts, type WrittenStep } from '../core/index.js';
-import type { RecorderEvent, SeenElement } from './events.js';
+import type { LeftOutReason, RecorderEvent, SeenElement } from './events.js';
 
 export interface StepBuilderOptions {
   /** A journey gets `snapshot` after every `on screen` and at its end. A shared flow gets none. */
@@ -20,6 +20,8 @@ export interface StepBuilderOptions {
   screenName?: (screen: ScreenFacts) => string | undefined;
   /** Told about every step once it will not change any more, and about later corrections. */
   onStep?: (change: 'added' | 'changed' | 'removed', step: WrittenStep, number: number) => void;
+  /** Told about a click that is not written as a step, and why (B-34). */
+  onLeftOut?: (why: LeftOutReason) => void;
 }
 
 /** A password that was typed and is not in the secrets file: the person has to add it. */
@@ -175,6 +177,11 @@ export class StepBuilder {
     }
     this.enter(event.screen);
     if (event.type === 'screen') return;
+    if (event.type === 'left out') {
+      this.closeFill();
+      this.options.onLeftOut?.(event.why);
+      return;
+    }
     // Something is being done on this screen, so its name is settled.
     this.naming = null;
 

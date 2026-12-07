@@ -1,7 +1,8 @@
-// The exit checks of Phases 2 and 3 (docs/PLAN.md), run against the sample bank in a real browser.
-// Checks A to N are Phase 2 (the runner). Checks O to V are Phase 3 (the recorder and probe).
+// The exit checks of Phases 2 to 4 (docs/PLAN.md), run against the sample bank in a real browser.
+// Checks A to N are Phase 2 (the runner). Checks O to U are Phase 3 (the recorder and probe).
+// Checks V to Y are Phase 4 (the crawl).
 //
-// Run with: npm run e2e                 every check, about a quarter of an hour
+// Run with: npm run e2e                 every check, about twenty-five minutes
 //           npm run e2e -- B D          only the checks with these letters
 //           npm run e2e -- --keep       keep the scratch folder, to look at its reports
 //
@@ -430,6 +431,113 @@ function sampleBankContent(): { testIds: string[]; texts: string[]; data: string
     if (!/^[a-z]+(\.[a-zA-Z]+)+$/.test(value)) data.add(value);
   }
   return { testIds: Array.from(testIds), texts: Array.from(texts), data: Array.from(data) };
+}
+
+// ---------------------------------------------------------------- the crawl (Phase 4)
+
+/** The parts of the saved crawl state that the checks read (src/explorer/graph/model.ts). */
+interface SavedCrawl {
+  status: string;
+  reason: string;
+  area: string | null;
+  screens: Record<string, { id: string; kind: string; route: string; name: string; actions: Record<string, { label: string; status: string; note?: string }> }>;
+  whitePages: Array<{ route: string; path: Array<{ label: string }> }>;
+  skipped: Array<{ screen: string; label: string; why: string }>;
+  newTabLinks: Array<{ screen: string; label: string }>;
+  counters: { actions: number; freshLogins: number };
+}
+
+function crawlOf(workspace: string): SavedCrawl {
+  return JSON.parse(readFileSync(path.join(workspace, '.autoexplore', 'explore', 'crawl.json'), 'utf8')) as SavedCrawl;
+}
+
+function actionLogOf(workspace: string): Array<{ number: number; screen: string; action: string; outcome: string }> {
+  const file = path.join(workspace, '.autoexplore', 'explore', 'actions.log');
+  return readFileSync(file, 'utf8')
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .map((line) => JSON.parse(line) as { number: number; screen: string; action: string; outcome: string });
+}
+
+interface TruthRow {
+  section: string;
+  address: string;
+  kind: string;
+  behindForm: boolean;
+}
+
+/** The screens of GROUND_TRUTH.md, section 2, read from its tables. */
+function groundTruth(): { pages: string[]; overlays: Map<string, number>; white: string[]; rows: TruthRow[] } {
+  const text = readFileSync(path.join(bankDir, 'GROUND_TRUTH.md'), 'utf8');
+  const part = text.slice(text.indexOf('## 2. Screens'), text.indexOf('## 3.'));
+  const rows: TruthRow[] = [];
+  let section = '';
+  for (const line of part.split('\n')) {
+    if (line.startsWith('### ')) section = line.slice(4).trim();
+    const cells = line.split('|').map((cell) => cell.trim());
+    if (cells.length < 6 || cells[1] === 'Screen' || cells[1]?.startsWith('---')) continue;
+    rows.push({ section, address: (cells[2] ?? '').replace(/`/g, ''), kind: cells[3] ?? '', behindForm: cells[5] === 'yes' });
+  }
+  // The login page and the logged-out page are not part of the crawl: it starts after login and never logs out.
+  const reachable = rows.filter((row) => !row.behindForm && row.section !== 'Login');
+  const pages = reachable.filter((row) => row.kind === 'page').map((row) => row.address);
+  const overlays = new Map<string, number>();
+  for (const row of reachable.filter((entry) => entry.kind === 'dialog')) overlays.set(row.address, (overlays.get(row.address) ?? 0) + 1);
+  const white = reachable.filter((row) => row.kind.startsWith('white')).map((row) => row.address);
+  expectEqual([pages.length, Array.from(overlays.values()).reduce((a, b) => a + b, 0), white.length], [17, 4, 12], 'GROUND_TRUTH.md must list 17 pages, 4 dialogs and menus and 12 white pages reachable without a form');
+  return { pages, overlays, white, rows };
+}
+
+/** How many of the screens GROUND_TRUTH.md lists as reachable without a form the crawl found: pages by address, dialogs and menus per address. */
+function crawlScore(crawl: SavedCrawl): { found: number; total: number; missing: string[]; extra: string[] } {
+  const truth = groundTruth();
+  const screens = Object.values(crawl.screens);
+  const pages = new Set(screens.filter((screen) => screen.kind === 'page').map((screen) => screen.route));
+  const missing: string[] = [];
+  let found = 0;
+  for (const page of truth.pages) {
+    if (pages.has(page)) found += 1;
+    else missing.push(page);
+  }
+  for (const [address, count] of truth.overlays) {
+    const here = screens.filter((screen) => (screen.kind === 'dialog' || screen.kind === 'menu') && screen.route === address).length;
+    found += Math.min(here, count);
+    if (here < count) missing.push(`${count - here} dialog or menu on ${address}`);
+  }
+  const extra = Array.from(pages).filter((page) => !truth.pages.includes(page));
+  return { found, total: truth.pages.length + Array.from(truth.overlays.values()).reduce((a, b) => a + b, 0), missing, extra };
+}
+
+/** The screens of a crawl as kind and address, sorted: what two crawls are compared by. */
+function screenList(crawl: SavedCrawl): string[] {
+  return Object.values(crawl.screens)
+    .filter((screen) => screen.kind !== 'shell')
+    .map((screen) => `${screen.kind} ${screen.route}`)
+    .sort();
+}
+
+/** The screens the full crawl of check V found, for check X to compare with. */
+let fullCrawlScreens: string[] | undefined;
+
+function seedFileOf(workspace: string): string {
+  return path.join(workspace, 'explore.seed.yaml');
+}
+
+function changeSeed(workspace: string, from: RegExp, to: string): void {
+  const file = seedFileOf(workspace);
+  const text = readFileSync(file, 'utf8');
+  const changed = text.replace(from, to);
+  if (changed === text) throw new Error(`Could not change ${String(from)} in the copy of the seed.`);
+  writeFileSync(file, changed, 'utf8');
+}
+
+/** A crawl report must never hold the sample bank's password. */
+function expectNoPassword(workspace: string): void {
+  for (const name of ['coverage.md', 'testid-worklist.md']) {
+    const text = readFileSync(path.join(workspace, 'reports', name), 'utf8');
+    expect(!text.includes(DEMO_PASSWORD), `reports/${name} must not hold the password`);
+  }
+  expect(!readFileSync(path.join(workspace, '.autoexplore', 'explore', 'crawl.json'), 'utf8').includes(DEMO_PASSWORD), 'the saved crawl must not hold the password');
 }
 
 // ---------------------------------------------------------------- the checks
@@ -864,7 +972,7 @@ const checks: Check[] = [
       const list = await cli(scratch, ['commands']);
       expectEqual(list.code, 0, 'commands must answer 0');
       expectIncludes(list.out, 'pick date', 'commands lists the commands');
-      const later = await cli(scratch, ['explore']);
+      const later = await cli(scratch, ['guide']);
       expectEqual(later.code, 2, 'a command that is not built yet answers 2');
       expectIncludes(later.out, 'is not built yet', 'and says so');
 
@@ -935,21 +1043,29 @@ const checks: Check[] = [
       const notes: string[] = [];
       const made: Record<string, Step[]> = {};
       const played = ['own-transfer', 'other-transfer', 'notifications', 'card-apply', 'upload', 'payees', 'keyboard', 'keyboard-choices'];
+      const told: Record<string, string> = {};
       for (const driver of played) {
         const { code, out } = await record(workspace, driver, ['--name', `kinds/${driver}`]);
         expectEqual(code, 0, `record of ${driver} must answer 0:\n${out}`);
+        told[driver] = out;
         made[driver] = expectSoundRecording(journeyText(workspace, `manual/kinds/${driver}`), 'journey', driver);
       }
       const lines = (driver: string, command: string): string[] => (made[driver] ?? []).filter((step) => step.command === command).map(stepLine);
 
       // A day clicked in the calendar is written relative to today, and only the last pick counts.
       expectEqual(lines('own-transfer', 'pick date'), ['pick date When @ form > date[1] [date=tomorrow]'], 'the calendar');
+      // The open calendar is part of the date field, not a dialog screen; its month dropdown is not a step (B-35).
+      expectEqual(lines('own-transfer', 'on screen').filter((line) => line.includes('@ dialog')), [], 'no dialog screen for the open calendar');
+      expectEqual(lines('own-transfer', 'click').filter((line) => /DsDatePicker|month|option/i.test(line)), [], 'no click inside the calendar is written');
       expectEqual(lines('own-transfer', 'select').map((line) => line.replace(/^select \S+ /, '')), ['@ testid=own-from [option=value=acc-1]', '@ form > select[2] [option=value=acc-2]'], 'the two dropdowns of the own transfer');
       // A field with suggestions: picked with the mouse it is a select by position, typed it is fill and keys.
       expectEqual(lines('other-transfer', 'select')[0], 'select Bank or institution @ testid=other-bank [option=2]', 'the suggestion picked with the mouse');
       expectEqual(lines('keyboard', 'press'), ['press ArrowDown @ form > autocomplete[1]', 'press Enter @ form > autocomplete[1]', 'press Enter @ name=accountNumber', 'press Escape'], 'the keys');
       expect(!lines('keyboard', 'click').some((line) => line.includes('payee-save')), 'Enter in the form sends it: the click the browser makes on the Save button is not a step');
       // Radio buttons are a select on the group, by the value of the choice.
+      // A link that opens a new tab is not a step: a replay stays in the app's own tab (B-34).
+      expectIncludes(told['notifications'] ?? '', '(left out: a click on a link that opens a new tab; a replay stays in the app)', 'record says the footer link was left out');
+      expectEqual(lines('notifications', 'click').filter((line) => line.includes('Terms') || line.includes('footer')), [], 'no click on the footer link is written');
       expectEqual(lines('notifications', 'select'), ['select Send alerts by @ main > radio[1] [option=value=EMAIL]', 'select Notify me for amounts above @ main > select[2] [option=value=1000]'], 'the radio group and the stock dropdown');
       expectEqual(lines('card-apply', 'select')[0], 'select Choose a card @ main > radio[1] [option=value=GOLD]', 'the radio group of the card application');
       expectEqual(lines('card-apply', 'check'), ['check I accept the terms and conditions. @ testid=card-terms'], 'the checkbox');
@@ -1123,7 +1239,9 @@ const checks: Check[] = [
       expectIncludes(report, 'date x1: calendar button: found (1), typing allowed: no (1)', 'the verdict on the date picker');
       expectIncludes(report, 'tool found 2 options, 2 with a value', 'what the tool found in a dropdown');
       expectIncludes(report, 'tool found 31 days', 'what the tool found in the calendar');
-      expectIncludes(report, 'data-timestamp:digits(13)', 'the days of the calendar carry a time in milliseconds, shown as a shape');
+      // Like the bank's, the days are options of a list with no date attribute (B-35).
+      expect(/most repeated inside, x\d+: div role=option/.test(report), `the days of the calendar are options of a list:\n${report}`);
+      expect(!report.includes('data-timestamp'), 'no day carries a data-timestamp');
       expectEqual(report.split('closed with Escape: yes').length - 1, 3, 'popups closed again with Escape');
       expect(!/Ds[A-Z]\w+/.test(report), "the app's own class names are left out unless asked for");
 
@@ -1238,6 +1356,185 @@ const checks: Check[] = [
       return [`${steps.length} steps, ${named} named in the second language, same targets as the English recording; replays`];
     },
   },
+  {
+    id: 'V',
+    title: 'a full crawl with no window finds at least 95% of the screens reachable without a form and all 12 white pages, logs in again after each, never ends the session, and finishes',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('explore');
+      const started = Date.now();
+      const { code, out } = await cli(workspace, ['explore', '--headless']);
+      expectEqual(code, 0, `explore must answer 0:\n${out}`);
+      expectIncludes(out, 'Nothing is left to click.', 'the crawl must say it finished');
+      const crawl = crawlOf(workspace);
+      expectEqual(crawl.status, 'finished', 'the saved crawl must be finished');
+      const score = crawlScore(crawl);
+      expect(score.found / score.total >= 0.95, `at least 95% of ${score.total} screens must be found, ${score.found} were. Missing: ${score.missing.join(', ')}`);
+
+      const truth = groundTruth();
+      expectEqual(crawl.whitePages.map((page) => page.route).sort(), [...truth.white].sort(), 'every white page must be listed with its address');
+      expect(crawl.whitePages.every((page) => page.path.length > 0), 'every white page must carry the clicks that led to it');
+      const coverage = readFileSync(path.join(workspace, 'reports', 'coverage.md'), 'utf8');
+      for (const page of crawl.whitePages) expectIncludes(coverage, `| ${page.route} | ${page.path.map((step) => step.label).join(' > ')} |`, 'the coverage report must list each white page with its path');
+
+      const log = actionLogOf(workspace);
+      const whiteClicks = log.filter((line) => line.outcome === 'white page').length;
+      expect(whiteClicks >= 12, `at least 12 clicks must lead to a white page, ${whiteClicks} did`);
+      expect(crawl.counters.freshLogins >= whiteClicks + 1, `a fresh login must follow every white page: ${crawl.counters.freshLogins} logins for ${whiteClicks} white pages`);
+      const ended = log.filter((line) => line.outcome === 'ended session' || line.outcome === 'left the app');
+      expectEqual(ended, [], 'no click may end the session or leave the app');
+      expectNoPassword(workspace);
+      fullCrawlScreens = screenList(crawl);
+      const failed = log.filter((line) => line.outcome === 'failed').length;
+      return [
+        `${score.found} of ${score.total} screens reachable without a form${score.missing.length > 0 ? ` (missing: ${score.missing.join(', ')})` : ''}${score.extra.length > 0 ? `; also found ${score.extra.join(', ')}` : ''}`,
+        `12 of 12 white pages with their paths; ${crawl.counters.freshLogins} fresh logins; ${log.length} clicks, ${failed} failed; ${Math.round((Date.now() - started) / 1000)} s`,
+      ];
+    },
+  },
+  {
+    id: 'W',
+    title: 'nothing on the do-not-click list is clicked, new-tab links are listed as skipped, and no other tab is opened',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('do-not-click');
+      // A label added for the check: the link to the page that saves a new payee.
+      changeSeed(workspace, /^(\s*- Log out\s*)$/m, '$1\n  - Save new payee');
+      const { code, out } = await cli(workspace, ['explore', '--headless', '--area', 'Pay & transfer']);
+      expectEqual(code, 0, `explore must answer 0:\n${out}`);
+      const crawl = crawlOf(workspace);
+      const skipped = crawl.skipped.map((entry) => entry.label);
+      expect(skipped.includes('Log out'), `Log out must be listed as not clicked: ${skipped.join(', ')}`);
+      expect(skipped.includes('Save new payee'), `Save new payee must be listed as not clicked: ${skipped.join(', ')}`);
+      const screens = Object.values(crawl.screens);
+      expect(!screens.some((screen) => screen.route === '/payeeAdd'), 'the page behind Save new payee must not be found');
+      expect(!screens.some((screen) => screen.route.startsWith('/auth')), 'no login or logged-out page may be found');
+      const clicked = screens.flatMap((screen) => Object.values(screen.actions)).filter((action) => action.status !== 'untried' && action.status !== 'outside area');
+      expect(!clicked.some((action) => ['log out', 'save new payee'].includes(action.label.toLowerCase())), 'nothing on the list may be clicked');
+      const coverage = readFileSync(path.join(workspace, 'reports', 'coverage.md'), 'utf8');
+      expectIncludes(coverage, '| Top menu | Log out | on the do-not-click list (line 5) |', 'the coverage report must list Log out as not clicked');
+      expectIncludes(coverage, '| Pay & transfer | Save new payee | on the do-not-click list (line 6); leads to /payeeAdd |', 'the coverage report must list the added label as not clicked');
+      const newTab = crawl.newTabLinks.map((entry) => entry.label).sort();
+      expectEqual(newTab, ['Privacy notice', 'Security advisory', 'Terms & conditions'], 'the footer links that open a new tab must be listed as skipped');
+      expect(!clicked.some((action) => (action.note ?? '').includes('opened another tab')), 'no click may open another tab');
+      return [`not clicked: ${skipped.join(', ')}; new-tab links listed: ${newTab.length}; ${clicked.length} clicks, none opened a tab`];
+    },
+  },
+  {
+    id: 'X',
+    title: 'a crawl paused with Ctrl+C and one killed outright both resume and finish with the same screens, and no finished click is done twice',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('explore-resume');
+      // Pause after the twelfth click.
+      let paused = false;
+      const first = await cli(workspace, ['explore', '--headless'], {
+        watch: (out, child) => {
+          if (!paused && /^\s+12 {2}/m.test(out)) {
+            paused = true;
+            child.kill('SIGINT');
+          }
+        },
+      });
+      expectEqual(first.code, 130, `Ctrl+C must answer 130:\n${first.out}`);
+      expectIncludes(first.out, '"autoexplore explore --resume" continues where it stopped.', 'the paused crawl must say how to go on');
+      expectEqual(crawlOf(workspace).status, 'paused', 'the saved crawl must be paused');
+      const refused = await cli(workspace, ['explore', '--headless']);
+      expectEqual(refused.code, 2, `plain explore must be refused while a crawl is unfinished:\n${refused.out}`);
+
+      // Kill the resumed crawl outright after its thirtieth click.
+      let killed = false;
+      const second = await cli(workspace, ['explore', '--headless', '--resume'], {
+        watch: (out, child) => {
+          if (!killed && /^\s+30 {2}/m.test(out)) {
+            killed = true;
+            child.kill('SIGKILL');
+          }
+        },
+      });
+      expectEqual(second.code, 137, `the killed crawl must end with the kill:\n${second.out}`);
+      expectIncludes(second.out, 'Resuming the crawl of the whole app', 'the resumed crawl must say so');
+      const interrupted = crawlOf(workspace);
+      expectEqual(interrupted.status, 'running', 'the saved state of a killed crawl must show it was interrupted');
+
+      const third = await cli(workspace, ['explore', '--headless', '--resume']);
+      expectEqual(third.code, 0, `the second resume must finish:\n${third.out}`);
+      expectIncludes(third.out, 'Nothing is left to click.', 'the crawl must finish');
+      const crawl = crawlOf(workspace);
+      expectEqual(crawl.status, 'finished', 'the saved crawl must be finished');
+
+      if (fullCrawlScreens) {
+        expectEqual(screenList(crawl), fullCrawlScreens, 'the screens must equal those of the crawl of check V');
+      } else {
+        const score = crawlScore(crawl);
+        expect(score.found / score.total >= 0.95, `check V did not run, so at least 95% of the screens must be found; ${score.found} of ${score.total} were`);
+        expectEqual(crawl.whitePages.length, 12, 'all 12 white pages must be found');
+      }
+      const log = actionLogOf(workspace);
+      const seen = new Map<string, number>();
+      for (const line of log) seen.set(`${line.screen} | ${line.action}`, (seen.get(`${line.screen} | ${line.action}`) ?? 0) + 1);
+      const twice = Array.from(seen).filter(([, count]) => count > 1).map(([key]) => key);
+      expectEqual(twice, [], 'the action log must show no finished click done twice');
+      expectEqual(log.length, crawl.counters.actions, 'the action log must have one line per click');
+      return [
+        `paused after 12 clicks (exit 130), killed after 30 (exit 137), finished on the second resume`,
+        `${log.length} clicks over three sessions, none done twice; ${fullCrawlScreens ? 'same screens as check V' : 'screens checked against GROUND_TRUTH.md'}`,
+      ];
+    },
+  },
+  {
+    id: 'Y',
+    title: '--area, --budget and the total screens limit narrow or stop the crawl and say so; four wrong uses answer 2',
+    language: 'en',
+    run: async () => {
+      const notes: string[] = [];
+      const truth = groundTruth();
+      const payAndTransfer = new Set(truth.rows.filter((row) => row.section === 'Pay & transfer').map((row) => row.address));
+
+      const workspace = newWorkspace('explore-area');
+      const area = await cli(workspace, ['explore', '--headless', '--area', 'pay & TRANSFER']);
+      expectEqual(area.code, 0, `explore --area must answer 0:\n${area.out}`);
+      expectIncludes(area.out, 'Crawling the area "Pay & transfer"', 'the crawl must name its area as the seed writes it');
+      const crawl = crawlOf(workspace);
+      expectEqual(crawl.area, 'Pay & transfer', 'the saved crawl must keep its area');
+      const outside = Object.values(crawl.screens).filter((screen) => screen.kind !== 'shell' && screen.route !== '/accountsDashboard' && !payAndTransfer.has(screen.route));
+      expectEqual(outside.map((screen) => screen.route), [], 'no screen outside Pay & transfer may be found');
+      const whites = crawl.whitePages.map((page) => page.route).sort();
+      expectEqual(whites, ['/billerManage', '/transferLimits'], 'the white pages of Pay & transfer reached from its own menu item must be found');
+      notes.push(`--area: ${Object.values(crawl.screens).filter((screen) => screen.kind !== 'shell').length} screens, all in Pay & transfer or home; white pages ${whites.join(', ')}`);
+
+      const budget = await cli(workspace, ['explore', '--headless', '--budget', '15s']);
+      expectEqual(budget.code, 0, `explore --budget must answer 0:\n${budget.out}`);
+      expectIncludes(budget.out, 'Stopped at the time budget given with --budget.', 'the crawl must say it stopped at its budget');
+      expectIncludes(budget.out, '"autoexplore explore --resume" continues it.', 'the crawl must say how to go on');
+      expectEqual(crawlOf(workspace).status, 'stopped', 'the saved crawl must be stopped');
+      expect(existsSync(path.join(workspace, '.autoexplore', 'explore-previous', 'crawl.json')), 'the finished crawl must be kept in explore-previous');
+      notes.push(`--budget 15s: stopped after ${crawlOf(workspace).counters.actions} clicks, the finished crawl before it kept`);
+
+      const limited = newWorkspace('explore-limit');
+      changeSeed(limited, /^(\s*total screens:\s*)\d+/m, '$16');
+      const limit = await cli(limited, ['explore', '--headless']);
+      expectEqual(limit.code, 0, `explore with a screen limit must answer 0:\n${limit.out}`);
+      expectIncludes(limit.out, 'Stopped at the limit of 6 screens ("total screens" in the seed).', 'the crawl must say it stopped at the limit');
+      const screens = Object.values(crawlOf(limited).screens).filter((screen) => screen.kind !== 'shell').length;
+      expect(screens >= 6 && screens <= 7, `the crawl must stop at about 6 screens, it found ${screens}`);
+      notes.push(`total screens 6: stopped with ${screens} screens`);
+
+      const wrong: Array<[string[], string, string]> = [
+        [['explore', '--headless'], workspace, 'add --resume to continue it'],
+        [['explore', '--headless', '--area', 'Loans'], limited, 'is not one of the entry points'],
+        [['explore', '--headless', '--budget', 'soon'], limited, 'is not a length of time'],
+        [['explore', '--headless', '--resume'], newWorkspace('explore-nothing'), 'There is no saved crawl to resume.'],
+      ];
+      for (const [args, folder, words] of wrong) {
+        const { code, out } = await cli(folder, args);
+        expectEqual(code, 2, `"${args.join(' ')}" must answer 2:\n${out}`);
+        expectIncludes(out.toLowerCase(), words.toLowerCase(), `"${args.join(' ')}" must say what is wrong`);
+      }
+      notes.push('4 wrong uses answer 2: unfinished crawl without --resume, unknown area, bad budget, nothing to resume');
+      return notes;
+    },
+  },
 ];
 
 // ---------------------------------------------------------------- running them
@@ -1248,7 +1545,7 @@ async function main(): Promise<number> {
     console.log(`No check has the letter ${Array.from(only).join(', ')}. The letters are ${checks.map((check) => check.id).join(', ')}.`);
     return 2;
   }
-  console.log(`Exit checks of Phases 2 and 3. Sample bank on ${BASE}. Scratch folder: ${scratch}`);
+  console.log(`Exit checks of Phases 2 to 4. Sample bank on ${BASE}. Scratch folder: ${scratch}`);
   const failed: string[] = [];
   let language: 'en' | 'zh' | undefined;
   for (const check of chosen) {
