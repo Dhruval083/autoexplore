@@ -8,7 +8,7 @@ do not click:
   - links that open a new tab
 dropdowns:
   pick one at random: [From, To, Payee, Pay from]
-  try every option: []
+  try every option: [Choose a card]
 limits:
   steps per journey: 25
   options to try: 10

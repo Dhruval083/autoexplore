@@ -6,10 +6,17 @@ First target: a retail internet-banking app on `http://localhost:3000` backed by
 
 **Status: BUILDING. Phases 1 (project skeleton and sample bank), 2 (core and runner) and 3
 (recorder and probe) are done. Phase 4 (the explorer, step 1: moving between screens) is
-written and its exit checks V to Y pass. Checkpoint A, the owner's first trial on the bank
+done and its exit checks V to Y pass. Checkpoint A, the owner's first trial on the bank
 machine, has reported (D-44); its gaps are fixed and tested (B-34, B-35,
 `docs/SITE_NOTES.md` section 6), including the bank's date picker, whose days carry no date
-attribute. Copy nothing to the laptop and push nothing until the owner agrees.** The owner approved the plan on 7 Dec
+attribute. The owner's retest on the bank machine passed on 8 Dec 2026, which closes
+Checkpoint A. The bank app runs on a mock server that keeps no change, so its do-not-click
+list is the default one (D-47, `docs/SITE_NOTES.md` section 7). Phase 4 is done: its last
+full run, on Node 24, passed every check on 8 Dec 2026. Phase 5 (forms, journeys and help
+from a person; `docs/ARCHITECTURE.md` 7.14, B-36 to B-40) is done: all 29 exit checks, A to
+AC, passed on 8 Dec 2026. Checkpoint B is next and is the owner's: a crawl of one area of
+the bank app (`docs/HUMAN_EFFORT.md`, section 8.2). Push nothing to GitHub until the owner
+asks.** The owner approved the plan on 7 Dec
 2026 after reviewing every document.
 `docs/PLAN.md` shows the current phase. Do not start a phase before the one before it meets
 its exit checks.
@@ -17,12 +24,12 @@ The owner's review answers of 7 Dec 2026 are recorded in `docs/DECISIONS.md` as 
 Choices made while building are recorded there as B-01 onward.
 
 What exists today: the sample bank ("Demo Bank") with its answer key; the engine's `core`,
-`runner`, `recorder`, `explorer` (step 1: it maps the app by clicking, fills no form and
-writes no journey yet), `report`, `visual` (local screenshots) and `cli` modules; the
+`runner`, `recorder`, `explorer` (it maps the app by clicking, fills forms by the data rules,
+writes the positive journeys it found to `journeys/generated/`, and asks a person about a
+form the rules cannot pass), `report`, `visual` (local screenshots) and `cli` modules; the
 commands `autoexplore init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report`,
-`record`, `probe` and `explore`; and the sample workspace with five hand-written journeys.
-Journeys are recorded or written by hand until Phase 5 makes the explorer write them. The
-modules `guide` and `server` are still empty.
+`record`, `probe` and `explore` (with `--when-stuck ask` and `--resolve`); and the sample
+workspace with five hand-written journeys. The modules `guide` and `server` are still empty.
 
 ## Read these before doing anything
 
@@ -141,11 +148,12 @@ Run from the `AutoExplore` folder. Node 24 LTS is the target; Node 22.12 or newe
 npm install            once, and again after package.json changes
 npm run mock           start the sample bank on http://localhost:3000 (login: demo.user / Demo@1234)
 npm run check          type check + lint + unit tests
-npm run e2e            the exit checks of Phases 2 to 4 in a real Chrome, about twenty-five
-                       minutes. Starts its own sample bank on port 3210, in English and then Chinese.
+npm run e2e            the exit checks of Phases 2 to 5 in a real Chrome, about an hour and a
+                       half. Starts its own sample bank on port 3210, in English and then Chinese.
                        `npm run e2e -- K L` runs only the checks with those letters (A to N the
-                       runner, O to U the recorder and probe, V to Y the crawl; S replays what O
-                       and P recorded). Stop any `vite preview` of the sample bank first: Vite
+                       runner, O to U the recorder and probe, V to Y the crawl, Z to AC forms,
+                       journeys and help from a person; S replays what O and P recorded; Z to AB
+                       read the crawl of V when they run in the same command). Stop any `vite preview` of the sample bank first: Vite
                        allows one preview per project. `npm run mock` (the dev server) is fine
 npm run mock:e2e       browser check of the sample bank, in English and Chinese (uses installed Chrome)
 npm run ground-truth   rebuild apps/mock-bank/GROUND_TRUTH.md after changing a screen, flow or rule

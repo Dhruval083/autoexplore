@@ -34,7 +34,12 @@ export function loadCrawl(files: CrawlFiles): CrawlState | null {
   } catch {
     throw new SetupError(`The saved crawl state ${files.state} cannot be read. Start over with --fresh.`);
   }
-  if (crawl.version !== 1) throw new SetupError(`The saved crawl state was written by another version of the tool. Start over with --fresh.`);
+  // Version 1 (Phase 4) held clicks only and no stuck queue: it reads as version 2 as it is.
+  if ((crawl.version as number) === 1) {
+    crawl.version = 2;
+    crawl.stuck = [];
+  }
+  if (crawl.version !== 2) throw new SetupError(`The saved crawl state was written by another version of the tool. Start over with --fresh.`);
   return crawl;
 }
 

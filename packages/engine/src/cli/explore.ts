@@ -1,9 +1,12 @@
 // autoexplore explore: the automatic crawl (docs/CLI_COMMANDS.md, section 3.4).
-// Phase 4 maps the app by clicking and writes the coverage report and the test-id worklist.
+// It maps the app by clicking, fills and passes forms by the data rules (Phase 5.1), writes the
+// journeys it found to journeys/generated/ (Phase 5.2), and writes the coverage report and the
+// test-id worklist.
 import { rmSync } from 'node:fs';
 import path from 'node:path';
-import { formatDuration, loadSeed, parseDuration, SetupError, type Seed } from '../core/index.js';
-import { crawlApp, crawlFiles, emptyCrawl, LoginFailed, loadCrawl, saveCrawl, setAside, writeCoverage, type CrawlState } from '../explorer/index.js';
+import { formatDuration, loadDataRules, loadSeed, parseDuration, SetupError, type Seed } from '../core/index.js';
+import { crawlApp, crawlFiles, emptyCrawl, LoginFailed, loadCrawl, makeVerifier, numbersLine, planJourneys, saveCrawl, setAside, writeCoverage, writeJourneys, type CrawlState, type JourneyOutcome } from '../explorer/index.js';
+import { personHelper } from './ask.js';
 import { JourneyRunner, launchBrowser, Session } from '../runner/index.js';
 import { LocalScreenshots } from '../visual/index.js';
 import { headlessChoice, openWorkspace, say, shortPath, type CommonOptions } from './shared.js';
@@ -15,6 +18,7 @@ export interface ExploreCliOptions extends CommonOptions {
   budget?: string;
   maxJourneys?: string;
   whenStuck?: string;
+  resolve?: boolean;
 }
 
 const plain = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -35,18 +39,38 @@ function budgetFrom(given: string): number {
   return ms;
 }
 
+function maxJourneysFrom(given: string): number {
+  const value = Number(given.trim());
+  if (!Number.isInteger(value) || value < 1) throw new SetupError(`"--max-journeys ${given}" must be a whole number of 1 or more.`);
+  return value;
+}
+
 const screensOf = (crawl: CrawlState): number => Object.values(crawl.screens).filter((screen) => screen.kind !== 'shell').length;
+
+/** "3 new, 1 unverified": what the journey writing did, for the closing lines. */
+function journeyWords(outcomes: readonly JourneyOutcome[]): string {
+  const order: JourneyOutcome['status'][] = ['new', 'changed', 'unchanged', 'unverified', 'kept in manual', 'retired'];
+  const parts = order.map((status) => [status, outcomes.filter((outcome) => outcome.status === status).length] as const).filter(([, count]) => count > 0);
+  return parts.length === 0 ? 'none' : parts.map(([status, count]) => `${count} ${status}`).join(', ');
+}
 
 export async function exploreCommand(options: ExploreCliOptions): Promise<number> {
   const workspace = openWorkspace(options);
   const { paths, config } = workspace;
 
-  // Form filling arrives with Phase 5, and with it the options about journeys and forms.
-  if (options.maxJourneys !== undefined) throw new SetupError('"--max-journeys" comes with form filling in Phase 5. The crawl writes no journeys yet.');
-  if (options.whenStuck !== undefined) throw new SetupError('"--when-stuck" comes with form filling in Phase 5. The crawl does not fill forms yet.');
+  if (options.resolve) {
+    if (options.resume || options.fresh || options.area !== undefined || options.budget !== undefined || options.maxJourneys !== undefined || options.whenStuck !== undefined) {
+      throw new SetupError('"--resolve" goes through the stuck queue of the saved crawl. Give it without other crawl options.');
+    }
+    if (options.headless) throw new SetupError('"--resolve" needs a visible window, where you fill the forms. Leave out --headless.');
+  }
+  const maxJourneys = options.maxJourneys !== undefined ? maxJourneysFrom(options.maxJourneys) : null;
+  if (options.whenStuck !== undefined && options.whenStuck !== 'ask' && options.whenStuck !== 'park') throw new SetupError(`"--when-stuck ${options.whenStuck}" must be ask or park.`);
   if (options.resume && options.fresh) throw new SetupError('Give --resume or --fresh, not both.');
-  const headless = headlessChoice(options) ?? !config.browser.showWindow;
+  const headless = options.resolve ? false : (headlessChoice(options) ?? !config.browser.showWindow);
   const seed = loadSeed(paths.seedFile);
+  const rules = loadDataRules(paths.dataRulesFile);
+  const whenStuck = headless ? 'park' : (options.whenStuck ?? seed.whenStuck);
   const budgetMs = options.budget !== undefined ? budgetFrom(options.budget) : null;
   const area = options.area !== undefined ? areaFrom(options.area, seed) : null;
 
@@ -56,7 +80,17 @@ export async function exploreCommand(options: ExploreCliOptions): Promise<number
   const unfinished = saved !== null && saved.status !== 'finished';
   let crawl: CrawlState;
   let isNew = true;
-  if (options.resume) {
+  if (options.resolve) {
+    if (!saved) throw new SetupError('There is no saved crawl, so there is no stuck queue. Run "autoexplore explore" first.');
+    const open = saved.stuck.filter((entry) => !entry.resolved).length;
+    if (open === 0) {
+      say('The stuck queue is empty: there is no form to fill.');
+      return 0;
+    }
+    say(`${open} ${open === 1 ? 'form is' : 'forms are'} in the stuck queue. For each one the browser goes to the form and fills what the rules give; you fix the rest and press its main button.`);
+    crawl = saved;
+    isNew = false;
+  } else if (options.resume) {
     if (!saved || !unfinished) throw new SetupError(saved ? 'The last crawl finished, so there is nothing to resume. Run "autoexplore explore" to start a new one.' : 'There is no saved crawl to resume. Run "autoexplore explore" to start one.');
     if (area !== null && area !== saved.area) {
       throw new SetupError(`The saved crawl covers ${saved.area === null ? 'the whole app' : `the area "${saved.area}"`}, so it cannot be resumed with "--area ${options.area}". Leave --area out, or start over with --fresh.`);
@@ -101,34 +135,64 @@ export async function exploreCommand(options: ExploreCliOptions): Promise<number
   process.on('SIGTERM', onSignal);
 
   const where = area === null && crawl.area === null ? 'the whole app' : `the area "${crawl.area ?? area}"`;
-  if (isNew) say(`Crawling ${where} of ${config.app.baseUrl}, by clicking only.`);
-  else say(`Resuming the crawl of ${where}: ${crawl.counters.actions} clicks and ${screensOf(crawl)} screens so far, ${formatDuration(crawl.elapsedMs)} spent.`);
-  say(`The crawl is saved after every click in ${shortPath(process.cwd(), files.folder)}. Ctrl+C pauses it.`);
+  const helper = whenStuck === 'ask' || options.resolve ? personHelper({ workspace, session, say }) : null;
+  if (!options.resolve) {
+    if (isNew) say(`Crawling ${where} of ${config.app.baseUrl}, by clicking only. Forms are filled by the data rules (${rules.length} in ${shortPath(paths.root, paths.dataRulesFile)}, then the built-in ones).`);
+    else say(`Resuming the crawl of ${where}: ${crawl.counters.actions} clicks and ${screensOf(crawl)} screens so far, ${formatDuration(crawl.elapsedMs)} spent.`);
+    if (whenStuck === 'ask') say(`A form the rules cannot pass is shown to you: the terminal rings, and the crawl waits up to ${formatDuration(seed.askTimeoutMs)} for you to fill it in the browser window.`);
+    say(`The crawl is saved after every click in ${shortPath(process.cwd(), files.folder)}. Ctrl+C pauses it.`);
+  }
   say();
 
   let exitCode = 0;
   try {
-    await crawlApp({ workspace, seed, session, runner, files, crawl, budgetMs, log: (line) => say(line), stopRequested: () => stopRequested });
-  } catch (error) {
-    if (error instanceof LoginFailed) {
-      say(error.message);
-      for (const line of error.failure.detail.slice(0, 4)) say(`  ${line}`);
-      say('Nothing more was crawled. "autoexplore doctor" checks the login step by step.');
-      if (isNew && crawl.counters.actions === 0) {
-        rmSync(files.folder, { recursive: true, force: true });
-        return 1;
+    try {
+      await crawlApp({ workspace, seed, rules, session, runner, files, crawl, budgetMs, maxJourneys, whenStuck, helper, resolve: options.resolve === true, log: (line) => say(line), stopRequested: () => stopRequested });
+    } catch (error) {
+      if (error instanceof LoginFailed) {
+        say(error.message);
+        for (const line of error.failure.detail.slice(0, 4)) say(`  ${line}`);
+        say('Nothing more was crawled. "autoexplore doctor" checks the login step by step.');
+        if (isNew && crawl.counters.actions === 0) {
+          rmSync(files.folder, { recursive: true, force: true });
+          return 1;
+        }
+        crawl.status = 'stopped';
+        crawl.reason = 'Stopped because the login failed.';
+        saveCrawl(files, crawl);
+        exitCode = 1;
+      } else if (stopRequested && options.resolve) {
+        say('\nStopped. The forms answered so far are saved; "autoexplore explore --resolve" goes on with the rest.');
+      } else if (stopRequested) {
+        // Ctrl+C can take the page away under the click in progress. That click is done again on --resume.
+        crawl.status = 'paused';
+        crawl.reason = 'Paused with Ctrl+C.';
+        saveCrawl(files, crawl);
+      } else {
+        throw error;
       }
-      crawl.status = 'stopped';
-      crawl.reason = 'Stopped because the login failed.';
-      saveCrawl(files, crawl);
-      exitCode = 1;
-    } else if (stopRequested) {
-      // Ctrl+C can take the page away under the click in progress. That click is done again on --resume.
-      crawl.status = 'paused';
-      crawl.reason = 'Paused with Ctrl+C.';
-      saveCrawl(files, crawl);
-    } else {
-      throw error;
+    }
+
+    // Journeys, while the browser is still open for their replays. A paused crawl writes none yet.
+    if (!options.resolve && exitCode === 0 && !stopRequested && (crawl.status === 'finished' || crawl.status === 'stopped')) {
+      const planned = planJourneys(crawl);
+      say();
+      say(`Writing ${planned.length} ${planned.length === 1 ? 'journey' : 'journeys'} to ${shortPath(process.cwd(), paths.generated)}${seed.verifyNewJourneys ? '. Each new or changed one is replayed once from a fresh login first' : ''}.`);
+      try {
+        crawl.journeys = await writeJourneys({
+          workspace,
+          crawl,
+          journeys: planned,
+          verify: seed.verifyNewJourneys ? makeVerifier({ workspace, session, runner, crawl }) : null,
+          retire: crawl.status === 'finished' && crawl.area === null,
+          log: (line) => say(line),
+        });
+        saveCrawl(files, crawl);
+        say(`Journeys: ${journeyWords(crawl.journeys)}.`);
+      } catch (error) {
+        if (!stopRequested) throw error;
+        say('Writing journeys was stopped with Ctrl+C. The files written so far are kept; the next crawl writes the rest.');
+      }
     }
   } finally {
     process.off('SIGINT', onSignal);
@@ -140,6 +204,16 @@ export async function exploreCommand(options: ExploreCliOptions): Promise<number
   say();
   say(`Coverage report: ${shortPath(process.cwd(), written.coverage)}`);
   say(`Elements that need a test id: ${shortPath(process.cwd(), written.worklist)}`);
+  say(`In numbers, with no text of the app: ${numbersLine(crawl)}.`);
+  if (options.resolve) {
+    saveCrawl(files, crawl);
+    const left = crawl.stuck.filter((entry) => !entry.resolved).length;
+    say(left === 0 ? 'Every form in the stuck queue was filled once.' : `${left} ${left === 1 ? 'form is' : 'forms are'} still in the stuck queue.`);
+    say('Your values are saved as rules in data-rules.yaml. Run "autoexplore explore" again: it passes these forms by the rules and writes their journeys.');
+    return exitCode;
+  }
+  const stuck = crawl.stuck.filter((entry) => !entry.resolved).length;
+  if (stuck > 0) say(`${stuck} ${stuck === 1 ? 'form is' : 'forms are'} in the stuck queue: the rules could not pass ${stuck === 1 ? 'it' : 'them'}. See ${shortPath(process.cwd(), written.stuck)}; "autoexplore explore --resolve" lets you fill each one once.`);
   if (crawl.status === 'paused') {
     say('Paused. "autoexplore explore --resume" continues where it stopped.');
     return 130;

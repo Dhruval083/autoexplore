@@ -136,6 +136,8 @@ export interface InPageTools {
   kindOf(element: Element): Kind | null;
   isVisible(element: Element): boolean;
   isEnabled(element: Element): boolean;
+  /** True when the app marks the field, or the form control around it, as invalid. */
+  isInvalid(element: Element): boolean;
   isChecked(element: Element): boolean;
   shownText(element: Element): string;
   stableClasses(element: Element | null | undefined): string;

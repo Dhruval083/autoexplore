@@ -40,6 +40,7 @@ export const pageComponents: Record<string, PageComponent> = {
   documentUpload: lazyPage('services', () => import('../pages/services/DocumentUploadPage')),
   cardApply: lazyPage('services', () => import('../pages/services/CardApplyPage')),
   cardApplyResult: lazyPage('services', () => import('../pages/services/CardApplyResultPage')),
+  promoRedeem: lazyPage('services', () => import('../pages/services/PromoCodePage')),
 
   yourDetails: lazyPage('profile', () => import('../pages/profile/YourDetailsPage')),
 };

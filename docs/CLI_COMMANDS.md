@@ -266,12 +266,21 @@ the data rules, and writes one journey file for every path it completes.
 **When you use it.** The first time, to generate the journeys. Later, after the app has
 changed, to pick up new screens and update existing journeys.
 
-**Built so far (Phase 4).** The crawl moves between screens by clicking and maps the app:
-every screen and dialog it can reach without filling a form, the white pages, and the forms
-it reaches (left for Phase 5). It writes the coverage report and the test-id worklist, and
-no journeys yet. The options built now are `--headless`, `--headed`, `--resume`, `--fresh`,
-`--area` and `--budget`. `--max-journeys` and `--when-stuck` come with form filling in
-Phase 5 and are refused until then.
+**Built so far (Phases 4 and 5).** The crawl moves between screens by clicking, maps the
+app (screens, dialogs, white pages), and fills and passes forms by the data rules. When it
+finishes, or stops at a limit or its budget, it writes the journeys it found to
+`journeys/generated/`, replaying each new or changed one once from a fresh login first
+(`verify new journeys` in the seed). It writes the coverage report, the test-id worklist and
+`reports/stuck.md`. Every option below works.
+
+**When a form cannot be passed.** With `--when-stuck ask` the terminal rings and says which
+form needs you. The browser logs in again, goes back to the form and fills what the rules
+give. You fix what is wrong in the browser window and press the form's main button. Once the
+page moves on, the crawl goes on by itself, and each value you typed or picked is saved as a
+rule for that screen in `data-rules.yaml`, so the next crawl passes the form alone. A
+password is saved only as its `${...}` name, and only if it is in a secrets file. If you do
+not answer within `ask timeout` (5 minutes by default), the form is parked in the stuck
+queue. `--resolve` later goes through the stuck queue the same way, one form after another.
 
 ```
 autoexplore explore
@@ -279,17 +288,19 @@ autoexplore explore --headless
 autoexplore explore --area "Pay & transfer" --budget 2h
 autoexplore explore --resume
 autoexplore explore --when-stuck ask
+autoexplore explore --resolve
 ```
 
 | Option | Meaning |
 |---|---|
 | `--area <name>` | Crawl only one top-level area, such as `Pay & transfer` |
 | `--budget <time>` | Stop by itself after this long, for example `2h` or `45m`. It can be resumed |
-| `--max-journeys <n>` | Stop after writing this many journeys |
+| `--max-journeys <n>` | Stop the crawl once this many journeys can be written, then write them |
 | `--resume` | Continue a crawl that was paused, stopped or interrupted |
 | `--fresh` | Forget the saved crawl state and start over. Never touches `journeys/manual/` |
 | `--when-stuck ask` | When a form cannot be passed, stop there, alert you, and wait for you to fill it once. If you do not answer in time (5 minutes by default), the form is parked and the crawl goes on |
 | `--when-stuck park` | Put such forms straight into the stuck queue and continue. Always used with `--headless` |
+| `--resolve` | Go through the stuck queue in a visible window: for each parked form, click to it and wait for you to fill it once. What you type is saved as a rule, so the next crawl passes it alone. Give it alone, without `--headless` or other crawl options; it writes no journeys |
 
 **It reads:** config, seed, data rules, `journeys/common/login.yaml`,
 `journeys/common/go-home.yaml`, and the saved crawl state if there is one.
@@ -325,13 +336,20 @@ and where it led. Those lines show the app's text, like the output of `record`.
 - Press Ctrl+C once to pause after the click in progress; the crawl state is saved after
   every click. A second Ctrl+C ends at once, and `--resume` then does that click again.
 - It never clicks Log out, external links, or links that open a new tab.
-- Until form filling arrives in Phase 5, it fills nothing but clicks every enabled button it
-  meets as the screen stands, Save and Delete in a dialog included. Put anything that must
-  never be clicked on the app you test into the do-not-click list of `explore.seed.yaml`.
+- It fills forms and presses their main button, and clicks every other enabled button it
+  meets, Save and Delete in a dialog included. Put anything that must never be clicked on
+  the app you test into the do-not-click list of `explore.seed.yaml`.
+- A journey file is written only when its text changed, so a second crawl of an unchanged
+  app changes no file. A journey that is gone moves to `journeys/generated/_retired/` after
+  a finished crawl of the whole app. One whose replay failed goes to
+  `journeys/generated/_unverified/`, with the reason in the coverage report. `autoexplore
+  run` skips both folders.
 - It moves only by clicking. It never uses the browser's back button, never reloads and
   never types an address after login, because that logs the session out.
 - On a white page it records the page, logs in again and continues. It does not go back.
-- It never overwrites anything in `journeys/manual/`.
+- It never writes anything in `journeys/manual/`. To take a journey over, move its file from
+  `journeys/generated/` to the same place under `journeys/manual/`: the crawl then leaves it
+  alone and writes no new copy.
 
 ### 3.5 `autoexplore run`
 

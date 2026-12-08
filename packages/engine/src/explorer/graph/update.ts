@@ -1,5 +1,6 @@
 // Adds what the crawl saw to the crawl state (docs/ARCHITECTURE.md, 7.13). Plain logic, no
 // browser, so unit tests cover it.
+import { createHash } from 'node:crypto';
 import type { DoNotClick } from '../../core/index.js';
 import { verdictFor } from '../actions/rules.js';
 import type { Observation } from './fingerprint.js';
@@ -66,6 +67,26 @@ function noteSkipped(crawl: CrawlState, list: 'skipped' | 'new tab', screen: Scr
   into.push({ screen: screen.id, label, why, ...(address !== undefined ? { address } : {}) });
 }
 
+type Item = Observation['items'][number];
+
+/** A field of the form, not a button inside a field (a calendar, a show-password eye, a file picker). */
+const isFormField = (item: Item): boolean => item.field && item.region !== 'shell' && item.kind !== 'button' && item.kind !== 'icon button';
+
+/**
+ * The form the state shows, if any (7.14): fields and a main button in the same region. The main
+ * button is the last `contained` or submit button of the region.
+ */
+export function formOf(observation: Observation): { main: Item; fields: Item[]; key: string } | null {
+  const region = observation.overlay ? 'overlay' : 'main';
+  const fields = observation.items.filter((item) => isFormField(item) && item.region === region);
+  const primary = observation.items.filter((item) => item.region === region && item.primary && !item.field);
+  const main = primary[primary.length - 1];
+  if (!main || fields.length === 0) return null;
+  const keys = Array.from(new Set(fields.map((item) => `${item.kind}:${item.textFreeKey}`))).sort();
+  const shape = createHash('sha1').update(keys.join('\n')).digest('hex').slice(0, 8);
+  return { main, fields, key: `form: ${main.key} [${shape}]` };
+}
+
 /**
  * Records a state the page showed, reached by `path`. Its screen and actions are added when
  * they are new; actions already known on the screen are only noted as shown here too.
@@ -107,8 +128,16 @@ export function recordState(crawl: CrawlState, observation: Observation, title: 
   const shell = crawl.screens[SHELL_SCREEN]!;
   const fieldCounts = new Map<string, number>();
   // A button inside a field (a calendar, a show-password eye, a file picker) is part of that field, not one of its own.
-  const counted = (item: Observation['items'][number]): boolean => item.field && item.region !== 'shell' && item.kind !== 'button' && item.kind !== 'icon button';
+  const counted = isFormField;
   for (const item of observation.items) if (counted(item)) fieldCounts.set(item.kind, (fieldCounts.get(item.kind) ?? 0) + 1);
+  const form = formOf(observation);
+
+  const statusFor = (item: Item): Action['status'] => {
+    if (item.region === 'shell') return options.area !== null && plain(item.label) !== plain(options.area) ? 'outside area' : 'untried';
+    if (deep) return 'too deep';
+    if (options.area !== null && isHome) return 'outside area';
+    return 'untried';
+  };
 
   for (const item of observation.items) {
     const owner = item.region === 'shell' ? shell : screen;
@@ -120,6 +149,19 @@ export function recordState(crawl: CrawlState, observation: Observation, title: 
     if (item.field) {
       screen.form ??= { fields: {}, disabled: [] };
       if (counted(item)) screen.form.fields[item.kind] = Math.max(screen.form.fields[item.kind] ?? 0, fieldCounts.get(item.kind) ?? 0);
+      continue;
+    }
+    // A form's main button is pressed by the form action, after the fields are filled (7.14).
+    if (form && item === form.main) {
+      const verdict = verdictFor(item, options.rules);
+      if (!verdict.click) {
+        noteSkipped(crawl, verdict.list, owner, item.label, verdict.why, item.link?.address);
+        continue;
+      }
+      screen.form ??= { fields: {}, disabled: [] };
+      const action = addAction(crawl, owner, { key: form.key, label: item.label, kind: 'form', targets: item.targets }, statusFor(item), state.id);
+      action.form ??= { fields: Array.from(new Set(form.fields.map((field) => field.key))) };
+      if (action.status === 'too deep' && !deep) action.status = 'untried';
       continue;
     }
     if (!item.enabled) {
@@ -135,15 +177,8 @@ export function recordState(crawl: CrawlState, observation: Observation, title: 
       continue;
     }
 
-    let status: Action['status'] = 'untried';
-    if (item.region === 'shell') {
-      if (options.area !== null && plain(item.label) !== plain(options.area)) status = 'outside area';
-    } else if (deep) {
-      status = 'too deep';
-    } else if (options.area !== null && isHome) {
-      status = 'outside area';
-    }
-    const action = addAction(crawl, owner, { key: item.key, label: item.label, kind: item.kind, targets: item.targets }, status, state.id);
+    const action = addAction(crawl, owner, { key: item.key, label: item.label, kind: item.kind, targets: item.targets }, statusFor(item), state.id);
+    if (item.primary && item.region !== 'shell') action.primary = true;
     // Met again closer to home: what was too deep is worth trying now.
     if (action.status === 'too deep' && !deep) action.status = 'untried';
   }

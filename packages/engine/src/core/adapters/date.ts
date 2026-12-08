@@ -72,10 +72,21 @@ export async function pickDate(context: ActionContext, found: FoundElement, date
       const day = calendar.days.find((entry) => sameDay(entry.time, date));
       if (day) {
         if (!day.enabled) throw new StepFailure('action failed', `${iso} cannot be chosen: the calendar shows that day as disabled.`);
+        const valueBefore = (await context.inpage.call('info', found.ref))?.value ?? null;
         const cell = await context.inpage.handle(day.ref);
         await cell.click({ timeout: context.timeoutMs });
         await cell.dispose();
-        await poll(async () => ((await context.inpage.call('calendar')) === null ? true : null), 1500);
+        const closed = await poll(async () => ((await context.inpage.call('calendar')) === null ? true : null), 1500);
+        if (!closed) {
+          // A calendar that stays open may simply wait for more (a range, an OK button). If the
+          // field did not change either, the day did not take: the bank greys out days it
+          // refuses by colour only, without marking them disabled (SITE_NOTES 6a).
+          const valueAfter = (await context.inpage.call('info', found.ref))?.value ?? null;
+          if (valueAfter === valueBefore) {
+            await context.page.keyboard.press('Escape');
+            throw new StepFailure('action failed', `${iso} could not be picked: the calendar stayed open and the field did not change. That day may be greyed out.`);
+          }
+        }
         return;
       }
       const times = calendar.days.map((entry) => entry.time);

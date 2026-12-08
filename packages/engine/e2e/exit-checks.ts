@@ -1,6 +1,7 @@
-// The exit checks of Phases 2 to 4 (docs/PLAN.md), run against the sample bank in a real browser.
+// The exit checks of Phases 2 to 5 (docs/PLAN.md), run against the sample bank in a real browser.
 // Checks A to N are Phase 2 (the runner). Checks O to U are Phase 3 (the recorder and probe).
-// Checks V to Y are Phase 4 (the crawl).
+// Checks V to Y are Phase 4 (the crawl). Check Z is Phase 5.1 (forms), AA and AB are 5.2
+// (journeys), AC is 5.3 (help from a person).
 //
 // Run with: npm run e2e                 every check, about twenty-five minutes
 //           npm run e2e -- B D          only the checks with these letters
@@ -19,7 +20,7 @@
 //   way it hears a person (DECISIONS B-27).
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -436,11 +437,30 @@ function sampleBankContent(): { testIds: string[]; texts: string[]; data: string
 // ---------------------------------------------------------------- the crawl (Phase 4)
 
 /** The parts of the saved crawl state that the checks read (src/explorer/graph/model.ts). */
+interface SavedAction {
+  label: string;
+  kind?: string;
+  status: string;
+  note?: string;
+  form?: { fields: string[]; variant?: { field: string; label: string; option: string; shown: string }; steps?: Array<{ command?: string; label: string; details?: Record<string, string> }> };
+}
+
+interface SavedDecision {
+  label: string;
+  kind: string;
+  options: number;
+  treatment: string;
+  groups: number[][];
+  variants: number[];
+}
+
 interface SavedCrawl {
   status: string;
   reason: string;
   area: string | null;
-  screens: Record<string, { id: string; kind: string; route: string; name: string; actions: Record<string, { label: string; status: string; note?: string }> }>;
+  screens: Record<string, { id: string; kind: string; route: string; name: string; actions: Record<string, SavedAction>; form?: { choices?: SavedDecision[] } }>;
+  stuck: Array<{ screen: string; action: string; why: string; fields: Array<{ label: string; kind: string; tried: string[] }>; picture?: string }>;
+  journeys?: Array<{ signature: string; title: string; file: string; status: string; reason?: string; ends?: string; screens?: string[] }>;
   whitePages: Array<{ route: string; path: Array<{ label: string }> }>;
   skipped: Array<{ screen: string; label: string; why: string }>;
   newTabLinks: Array<{ screen: string; label: string }>;
@@ -460,6 +480,7 @@ function actionLogOf(workspace: string): Array<{ number: number; screen: string;
 }
 
 interface TruthRow {
+  name: string;
   section: string;
   address: string;
   kind: string;
@@ -476,7 +497,7 @@ function groundTruth(): { pages: string[]; overlays: Map<string, number>; white:
     if (line.startsWith('### ')) section = line.slice(4).trim();
     const cells = line.split('|').map((cell) => cell.trim());
     if (cells.length < 6 || cells[1] === 'Screen' || cells[1]?.startsWith('---')) continue;
-    rows.push({ section, address: (cells[2] ?? '').replace(/`/g, ''), kind: cells[3] ?? '', behindForm: cells[5] === 'yes' });
+    rows.push({ name: cells[1] ?? '', section, address: (cells[2] ?? '').replace(/`/g, ''), kind: cells[3] ?? '', behindForm: cells[5] === 'yes' });
   }
   // The login page and the logged-out page are not part of the crawl: it starts after login and never logs out.
   const reachable = rows.filter((row) => !row.behindForm && row.section !== 'Login');
@@ -484,7 +505,7 @@ function groundTruth(): { pages: string[]; overlays: Map<string, number>; white:
   const overlays = new Map<string, number>();
   for (const row of reachable.filter((entry) => entry.kind === 'dialog')) overlays.set(row.address, (overlays.get(row.address) ?? 0) + 1);
   const white = reachable.filter((row) => row.kind.startsWith('white')).map((row) => row.address);
-  expectEqual([pages.length, Array.from(overlays.values()).reduce((a, b) => a + b, 0), white.length], [17, 4, 12], 'GROUND_TRUTH.md must list 17 pages, 4 dialogs and menus and 12 white pages reachable without a form');
+  expectEqual([pages.length, Array.from(overlays.values()).reduce((a, b) => a + b, 0), white.length], [18, 4, 12], 'GROUND_TRUTH.md must list 18 pages, 4 dialogs and menus and 12 white pages reachable without a form');
   return { pages, overlays, white, rows };
 }
 
@@ -508,6 +529,35 @@ function crawlScore(crawl: SavedCrawl): { found: number; total: number; missing:
   return { found, total: truth.pages.length + Array.from(truth.overlays.values()).reduce((a, b) => a + b, 0), missing, extra };
 }
 
+/** The positive journeys of GROUND_TRUTH.md, section 3: name, screens in order, how many journeys with variants. */
+function truthJourneys(): Array<{ name: string; screens: string[]; count: number }> {
+  const text = readFileSync(path.join(bankDir, 'GROUND_TRUTH.md'), 'utf8');
+  const part = text.slice(text.indexOf('## 3. Positive journeys'), text.indexOf('## 4.'));
+  const found: Array<{ name: string; screens: string[]; count: number }> = [];
+  for (const line of part.split('\n')) {
+    const cells = line.split('|').map((cell) => cell.trim());
+    if (cells.length < 8 || cells[1] === 'Journey' || cells[1]?.startsWith('---')) continue;
+    found.push({ name: cells[1] ?? '', screens: (cells[3] ?? '').split('→').map((name) => name.trim()), count: Number(cells[5]) });
+  }
+  expectEqual(found.reduce((sum, journey) => sum + journey.count, 0), 26, 'GROUND_TRUTH.md must list 26 positive journeys, variants counted');
+  return found;
+}
+
+/**
+ * Where a positive journey of GROUND_TRUTH.md shows itself in a written journey: the last screen
+ * of its path that it did not pass before (a result page, or the form that brings it back to a
+ * list), as kind and address. A screen that is not behind a form counts only for a journey that
+ * ends with a commit, so a visit without filling the form does not count.
+ */
+function anchorOf(journey: { screens: string[] }, rows: TruthRow[]): { key: string; commit: boolean } {
+  let index = journey.screens.length - 1;
+  while (index > 0 && journey.screens.slice(0, index).includes(journey.screens[index] as string)) index -= 1;
+  const name = journey.screens[index] as string;
+  const row = rows.find((entry) => entry.name === name);
+  expect(row, `GROUND_TRUTH.md names the screen "${name}" in a journey but not in its list of screens`);
+  return { key: `${row.kind === 'dialog' ? 'dialog' : 'page'} ${row.address}`, commit: !row.behindForm };
+}
+
 /** The screens of a crawl as kind and address, sorted: what two crawls are compared by. */
 function screenList(crawl: SavedCrawl): string[] {
   return Object.values(crawl.screens)
@@ -518,6 +568,20 @@ function screenList(crawl: SavedCrawl): string[] {
 
 /** The screens the full crawl of check V found, for check X to compare with. */
 let fullCrawlScreens: string[] | undefined;
+/** The workspace of check V's full crawl, which fills every form: checks Z to AB read it instead of crawling again. */
+let fullCrawlWorkspace: string | undefined;
+
+/** Check V's crawled workspace, or a new full crawl when V did not run in this process. */
+async function crawledWorkspace(notes: string[]): Promise<string> {
+  if (fullCrawlWorkspace) return fullCrawlWorkspace;
+  const workspace = newWorkspace('forms');
+  const { code, out } = await cli(workspace, ['explore', '--headless']);
+  expectEqual(code, 0, `explore must answer 0:\n${out}`);
+  expectIncludes(out, 'Nothing is left to click.', 'the crawl must say it finished');
+  notes.push('check V did not run, so the sample bank was crawled for this check');
+  fullCrawlWorkspace = workspace;
+  return workspace;
+}
 
 function seedFileOf(workspace: string): string {
   return path.join(workspace, 'explore.seed.yaml');
@@ -1385,6 +1449,7 @@ const checks: Check[] = [
       expectEqual(ended, [], 'no click may end the session or leave the app');
       expectNoPassword(workspace);
       fullCrawlScreens = screenList(crawl);
+      fullCrawlWorkspace = workspace;
       const failed = log.filter((line) => line.outcome === 'failed').length;
       return [
         `${score.found} of ${score.total} screens reachable without a form${score.missing.length > 0 ? ` (missing: ${score.missing.join(', ')})` : ''}${score.extra.length > 0 ? `; also found ${score.extra.join(', ')}` : ''}`,
@@ -1535,6 +1600,207 @@ const checks: Check[] = [
       return notes;
     },
   },
+  {
+    id: 'Z',
+    title: 'the crawl fills and passes every form of the sample bank except the promo code, which is stuck; Purpose and Bank country give 2 variants each, the card type 3; no password is saved',
+    language: 'en',
+    run: async () => {
+      const notes: string[] = [];
+      const workspace = await crawledWorkspace(notes);
+      const crawl = crawlOf(workspace);
+      expectEqual(crawl.status, 'finished', 'the saved crawl must be finished');
+      const screens = Object.values(crawl.screens);
+
+      // Every screen that only a passed form leads to was found.
+      const truth = groundTruth();
+      const behind = truth.rows.filter((row) => row.behindForm && row.kind === 'page').map((row) => row.address);
+      const pages = new Set(screens.filter((screen) => screen.kind === 'page').map((screen) => screen.route));
+      const missing = behind.filter((address) => !pages.has(address));
+      expectEqual(missing, [], 'every page behind a form in GROUND_TRUTH.md must be found');
+      expect(screens.some((screen) => screen.kind === 'dialog' && screen.route.startsWith('/reviewAndConfirm/')), 'the one-time password dialog must be found');
+
+      // Every form passed, except the promo code, which is the one entry of the stuck queue.
+      const forms = screens.flatMap((screen) => Object.values(screen.actions).filter((action) => action.kind === 'form').map((action) => ({ screen, action })));
+      const promo = forms.filter((entry) => entry.screen.route === '/promoRedeem');
+      const others = forms.filter((entry) => entry.screen.route !== '/promoRedeem');
+      const notPassed = others.filter((entry) => entry.action.status !== 'done').map((entry) => `${entry.screen.route} ${entry.action.label}: ${entry.action.status} ${entry.action.note ?? ''}`.trim());
+      expectEqual(notPassed, [], 'every form other than the promo code must pass');
+      expectEqual(promo.map((entry) => entry.action.status), ['stuck'], 'the promo code form must be stuck');
+      expectEqual(crawl.stuck.map((entry) => crawl.screens[entry.screen]?.route), ['/promoRedeem'], 'the stuck queue must hold the promo code form only');
+      const stuck = crawl.stuck[0]!;
+      expect(stuck.fields.some((field) => field.tried.length >= 2), `the stuck form must list the values tried: ${JSON.stringify(stuck.fields)}`);
+      expect(stuck.why.startsWith('The app showed an error message'), `the stuck form must say the app showed an error message: ${stuck.why}`);
+      expect(stuck.picture !== undefined && existsSync(path.join(workspace, stuck.picture)), 'the stuck form must have its picture');
+      notes.push(`${others.length} forms passed (variants included); the promo code is stuck: ${stuck.why}`);
+
+      // Variants.
+      const decisionOn = (route: string, kind: string): SavedDecision | undefined => screens.find((screen) => screen.route === route)?.form?.choices?.find((decision) => decision.kind === kind && decision.variants.length > 1);
+      const purpose = decisionOn('/transferToOtherAccount', 'select');
+      const country = decisionOn('/transferOverseas', 'select');
+      const card = decisionOn('/cardApply', 'radio');
+      expect(purpose?.variants.length === 2, `Purpose must give 2 variants: ${JSON.stringify(purpose)}`);
+      expect(country?.variants.length === 2, `Bank country must give 2 variants: ${JSON.stringify(country)}`);
+      expect(card?.variants.length === 3 && card.treatment === 'every option', `the card type must give 3 variants, from "try every option": ${JSON.stringify(card)}`);
+      const variants = others.filter((entry) => entry.action.form?.variant);
+      expect(variants.length >= 4, `at least 4 variant form actions must be added (1 + 1 + 2), ${variants.length} were`);
+      notes.push(`variants: Purpose ${purpose.groups.map((group) => group.join(',')).join(' | ')}; Bank country ${country.groups.map((group) => group.join(',')).join(' | ')}; card type ${card.variants.join(', ')}`);
+
+      // The password: only ever ${login.password} in the saved steps, never the value.
+      expectNoPassword(workspace);
+      const typed = forms.flatMap((entry) => entry.action.form?.steps ?? []).map((step) => step.details?.['with'] ?? '');
+      expect(typed.includes('${login.password}'), 'the change password form must type ${login.password}, not the password');
+      const coverage = readFileSync(path.join(workspace, 'reports', 'coverage.md'), 'utf8');
+      expectIncludes(coverage, '## Forms', 'the coverage report must list the forms');
+      expectIncludes(coverage, '## Stuck queue', 'the coverage report must have the stuck queue');
+      expectIncludes(coverage, '| Redeem a promo code |', 'the stuck queue must name the promo code screen');
+      return notes;
+    },
+  },
+  {
+    id: 'AA',
+    title: 'the crawl writes journeys for at least 90% of the positive journeys in GROUND_TRUTH.md, each replayed once and lint-clean; "run" on generated/ passes them all; reference numbers and times are under ignore',
+    language: 'en',
+    run: async () => {
+      const notes: string[] = [];
+      const workspace = await crawledWorkspace(notes);
+      const crawl = crawlOf(workspace);
+      const outcomes = crawl.journeys ?? [];
+      const written = outcomes.filter((outcome) => ['new', 'changed', 'unchanged'].includes(outcome.status));
+      const unverified = outcomes.filter((outcome) => outcome.status === 'unverified').map((outcome) => `${outcome.file}: ${outcome.reason ?? ''}`);
+      expectEqual(unverified, [], 'every journey must pass its own replay');
+      expect(written.length > 0, 'the crawl must write journeys');
+
+      // The positive journeys of the answer key, found by the screen each one leads to.
+      const rows = groundTruth().rows;
+      const wanted = new Map<string, { commit: boolean; count: number; names: string[] }>();
+      for (const journey of truthJourneys()) {
+        const anchor = anchorOf(journey, rows);
+        const entry = wanted.get(anchor.key) ?? { commit: anchor.commit, count: 0, names: [] };
+        entry.count += journey.count;
+        entry.names.push(journey.name);
+        wanted.set(anchor.key, entry);
+      }
+      let found = 0;
+      const short: string[] = [];
+      for (const [key, entry] of wanted) {
+        const matching = written.filter((outcome) => (outcome.screens ?? []).includes(key) && (!entry.commit || outcome.ends === 'commit')).length;
+        found += Math.min(matching, entry.count);
+        if (matching < entry.count) short.push(`${entry.names.join(' / ')}: ${matching} of ${entry.count}`);
+      }
+      expect(found / 26 >= 0.9, `journeys must be written for at least 90% of the 26 positive journeys; ${found} were. Short: ${short.join('; ')}`);
+      notes.push(`${found} of 26 positive journeys written${short.length > 0 ? ` (short: ${short.join('; ')})` : ''}; ${written.length} journeys in all, none unverified`);
+
+      const lint = await cli(workspace, ['lint', 'journeys/generated']);
+      expectEqual(lint.code, 0, `lint must find nothing wrong in the written journeys:\n${lint.out}`);
+      const files = filesUnder(path.join(workspace, 'journeys', 'generated')).filter((file) => file.endsWith('.yaml') && !/[\\/]_(retired|unverified)[\\/]/.test(file));
+      expectEqual(files.length, written.length, 'one file per written journey');
+      for (const file of files.filter((entry) => readFileSync(entry, 'utf8').includes('route: /transferResult/'))) {
+        const text = readFileSync(file, 'utf8');
+        expect(text.includes('testid=transfer-reference') && text.includes('testid=transfer-time'), `${path.relative(workspace, file)} must leave the reference number and the time out of its snapshot`);
+      }
+
+      const run = await cli(workspace, ['run', 'journeys/generated', '--headless']);
+      expectEqual(run.code, 0, `the run of the written journeys must answer 0:\n${run.out}`);
+      expectAllPassed(recordOf(workspace, run.out), files.length, 'run of journeys/generated');
+      notes.push(`lint finds nothing; "run journeys/generated" passes all ${files.length}`);
+      return notes;
+    },
+  },
+  {
+    id: 'AB',
+    title: 'a second crawl with no change to the app changes no journey file, and a journey a person moved to manual/ is never touched',
+    language: 'en',
+    run: async () => {
+      const notes: string[] = [];
+      const workspace = await crawledWorkspace(notes);
+      const journeysFolder = path.join(workspace, 'journeys');
+      const generated = path.join(journeysFolder, 'generated');
+      const first = filesUnder(generated).filter((file) => file.endsWith('.yaml') && !/[\\/]_(retired|unverified)[\\/]/.test(file));
+      expect(first.length > 0, 'the first crawl must have written journeys');
+      // A person takes one journey over.
+      const moved = first[0] as string;
+      const relative = path.relative(generated, moved);
+      const manual = path.join(journeysFolder, 'manual', relative);
+      mkdirSync(path.dirname(manual), { recursive: true });
+      renameSync(moved, manual);
+      const before = new Map(filesUnder(journeysFolder).map((file) => [file, checksum(file)]));
+
+      const { code, out } = await cli(workspace, ['explore', '--headless']);
+      expectEqual(code, 0, `the second crawl must answer 0:\n${out}`);
+      expectIncludes(out, 'Nothing is left to click.', 'the second crawl must finish');
+      const after = new Map(filesUnder(journeysFolder).map((file) => [file, checksum(file)]));
+      const changed = Array.from(new Set([...before.keys(), ...after.keys()]))
+        .filter((file) => before.get(file) !== after.get(file))
+        .map((file) => path.relative(workspace, file));
+      expectEqual(changed, [], 'the second crawl must change no file under journeys/');
+      const outcomes = crawlOf(workspace).journeys ?? [];
+      const statuses = Array.from(new Set(outcomes.map((outcome) => outcome.status))).sort();
+      expectEqual(statuses, ['kept in manual', 'unchanged'], 'every journey must be unchanged, and the moved one kept in manual/');
+      expect(!existsSync(moved), 'the journey moved to manual/ must not be written to generated/ again');
+      notes.push(`${outcomes.length} journeys unchanged after a second crawl, ${path.relative(journeysFolder, manual)} kept as the person left it`);
+      return notes;
+    },
+  },
+  {
+    id: 'AC',
+    title: 'a form only a person can pass: an unanswered question parks it, --resolve lets a person fill it once and saves the value as a rule, the next crawl passes it alone, and ask mode asks during the crawl',
+    language: 'en',
+    run: async () => {
+      const notes: string[] = [];
+      const promoRule = (workspace: string): string => readFileSync(path.join(workspace, 'data-rules.yaml'), 'utf8');
+      const promoAction = (crawl: SavedCrawl): SavedAction | undefined =>
+        Object.values(crawl.screens)
+          .filter((screen) => screen.route === '/promoRedeem')
+          .flatMap((screen) => Object.values(screen.actions))
+          .find((action) => action.kind === 'form');
+
+      // Nobody answers: the form is parked once the ask timeout is over.
+      const workspace = newWorkspace('ask');
+      changeSeed(workspace, /^ask timeout:.*$/m, 'ask timeout: 5 seconds');
+      const quiet = await cli(workspace, ['explore', '--headed', '--area', 'Services', '--when-stuck', 'ask'], { screen: true, env: { AUTOEXPLORE_ASK_DRIVER: path.join(drivers, 'nothing.ts') } });
+      expectEqual(quiet.code, 0, `explore in ask mode must answer 0:\n${quiet.out}`);
+      expectIncludes(quiet.out, 'A person is needed on "Redeem a promo code".', 'the crawl must ask for the promo code form');
+      expectIncludes(quiet.out, 'Nobody passed the form in time, so it is parked.', 'an unanswered question must park the form');
+      const parked = crawlOf(workspace);
+      expectEqual(parked.stuck.map((entry) => parked.screens[entry.screen]?.route), ['/promoRedeem'], 'the promo code form must be parked');
+      expectIncludes(readFileSync(path.join(workspace, 'reports', 'stuck.md'), 'utf8'), 'autoexplore explore --resolve', 'reports/stuck.md must say how to pass it');
+      notes.push('ask mode with nobody answering: parked after 5 seconds, listed in reports/stuck.md');
+
+      // --resolve: the person fills it once; the value becomes a rule for that screen.
+      const resolve = await cli(workspace, ['explore', '--resolve'], { screen: true, env: { AUTOEXPLORE_ASK_DRIVER: path.join(drivers, 'promo.ts') } });
+      expectEqual(resolve.code, 0, `explore --resolve must answer 0:\n${resolve.out}`);
+      expectIncludes(resolve.out, 'Every form in the stuck queue was filled once.', '--resolve must pass the parked form');
+      const resolved = crawlOf(workspace);
+      expect(resolved.stuck.every((entry) => (entry as { resolved?: boolean }).resolved === true), 'the stuck entry must be marked resolved');
+      const rules = promoRule(workspace);
+      for (const line of ['on screen: Redeem a promo code', 'field: Promo code', 'use: DEMO-2026']) expectIncludes(rules, line, 'the value must be saved as a rule for that field of that screen');
+      expect(!rules.includes(DEMO_PASSWORD), 'data-rules.yaml must not hold the password');
+      notes.push('--resolve: the person typed the code once; data-rules.yaml gained the rule for "Promo code" on "Redeem a promo code"');
+
+      // The next crawl passes it alone and writes its journey.
+      const again = await cli(workspace, ['explore', '--headless', '--area', 'Services']);
+      expectEqual(again.code, 0, `the next crawl must answer 0:\n${again.out}`);
+      const next = crawlOf(workspace);
+      expectEqual(next.stuck.length, 0, 'the next crawl must leave nothing in the stuck queue');
+      expectEqual(promoAction(next)?.status, 'done', 'the next crawl must pass the promo code form by the rule');
+      const promoJourney = (next.journeys ?? []).find((journey) => (journey.screens ?? []).includes('page /promoRedeem') && journey.ends === 'commit');
+      expect(promoJourney && ['new', 'changed', 'unchanged'].includes(promoJourney.status), `the next crawl must write the promo code journey: ${JSON.stringify(next.journeys?.map((journey) => [journey.file, journey.status]))}`);
+      expectIncludes(readFileSync(path.join(workspace, promoJourney.file), 'utf8'), 'with: DEMO-2026', 'the journey must type the code');
+      notes.push(`the next crawl passed it alone and wrote ${promoJourney.file}`);
+
+      // Ask mode with someone there: answered during the crawl.
+      const asked = newWorkspace('ask-answered');
+      const answered = await cli(asked, ['explore', '--headed', '--area', 'Services', '--when-stuck', 'ask'], { screen: true, env: { AUTOEXPLORE_ASK_DRIVER: path.join(drivers, 'promo.ts') } });
+      expectEqual(answered.code, 0, `explore in ask mode must answer 0:\n${answered.out}`);
+      expectIncludes(answered.out, 'Thank you: the form passed.', 'the person must pass the form during the crawl');
+      const crawl = crawlOf(asked);
+      expectEqual(crawl.stuck.length, 0, 'a form a person passed must not be parked');
+      expectEqual(promoAction(crawl)?.status, 'done', 'the promo code form must count as passed');
+      expectIncludes(promoRule(asked), 'use: DEMO-2026', 'the answer must be saved as a rule');
+      notes.push('ask mode answered during the crawl: passed, rule saved, nothing parked');
+      return notes;
+    },
+  },
 ];
 
 // ---------------------------------------------------------------- running them
@@ -1545,7 +1811,7 @@ async function main(): Promise<number> {
     console.log(`No check has the letter ${Array.from(only).join(', ')}. The letters are ${checks.map((check) => check.id).join(', ')}.`);
     return 2;
   }
-  console.log(`Exit checks of Phases 2 to 4. Sample bank on ${BASE}. Scratch folder: ${scratch}`);
+  console.log(`Exit checks of Phases 2 to 5. Sample bank on ${BASE}. Scratch folder: ${scratch}`);
   const failed: string[] = [];
   let language: 'en' | 'zh' | undefined;
   for (const check of chosen) {

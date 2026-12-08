@@ -1,10 +1,9 @@
 # Build plan
 
-Status: approved by the owner on 7 Dec 2026. **Phases 1 (project skeleton and sample bank),
-2 (core and runner) and 3 (recorder and probe) are done. Phase 4 (the explorer, step 1) is
-written and its four exit checks pass. Checkpoint A has reported and its fixes are in
-(B-34).** Phase 4's code stays in the project files only until the owner agrees to copy it
-to the laptop.
+Status: approved by the owner on 7 Dec 2026. **Phases 1 to 5 are done, and Checkpoint A
+has passed (8 Dec 2026). The explorer maps the app, fills forms, writes journeys and asks a
+person about a form it cannot pass. Checkpoint B, a crawl of one area of the bank app, is
+next and is the owner's (`docs/HUMAN_EFFORT.md`, section 8.2).**
 Each later phase starts only when the one before it meets its exit criteria.
 
 Sizes are relative (S, M, L, XL), not dates.
@@ -285,7 +284,14 @@ an open calendar is no longer a dialog screen, clicks inside it are never steps,
 React makes up are never targets. The sample bank's calendar was rebuilt like the bank's.
 On Node 22, by Sonnet helpers (D-45): 198 unit tests and all 25 exit checks pass.
 
-### Phase 4: explorer, step 1 of 2: moving between screens (L) — written, on hold until Checkpoint A
+The owner's retest on the bank machine, 8 Dec 2026, passed: `lint` warned about the old
+React-made ids, a Pay to cards journey re-recorded with a date gave one `pick date` line and
+replayed, `init` added the sample PDF without overwriting anything, and `probe --manual
+--popups` on Pay to cards found the date field, opened the calendar (31 days, both month
+arrows) and closed it with Escape. What it showed is in `docs/SITE_NOTES.md` section 6a.
+Checkpoint A is closed.
+
+### Phase 4: explorer, step 1 of 2: moving between screens (L) — done, 8 Dec 2026
 
 How it is built: `docs/ARCHITECTURE.md`, section 7.13. Its exit is checked by four new exit
 checks on the sample bank, V to Y:
@@ -326,9 +332,12 @@ Result so far, 7 Dec 2026:
   `npm run check` passes (193 tests) and 24 of the 25 exit checks passed. Check N failed on
   a stale line of Phase 2 that expected `explore` to answer "not built yet"; it now asks
   that of `guide`, and N passes again. So all 25 pass.
-- Still to do before Phase 4 is done: the fixes from Checkpoint A are in (B-34, B-35).
-  Next, the owner tries them on the bank machine (record a journey with a date, probe Pay
-  to cards with `--popups`), then the full run again, on Node 24.
+- The fixes from Checkpoint A are in (B-34, B-35), and the owner's retest on the bank
+  machine passed on 8 Dec 2026 (see Checkpoint A above).
+- **Phase 4 is done (8 Dec 2026).** The last full run, in a separate thread on a clean copy
+  with Node 24.23 and Chrome 158 under xvfb: `npm ci` clean, `npm run check` passes (198
+  tests), and all 25 exit checks pass (the crawl of check V: 12 of 12 white pages, 73
+  clicks, none failed, 122 s). No code was changed.
 
 Phases 4 and 5 are two build steps of one explorer, not two releases. In a form-heavy app
 most screens sit behind a form, so the explorer is only useful once both steps are done.
@@ -352,26 +361,47 @@ app, until Phase 5 is complete (Checkpoint B).
   carries on after each one without using back or reload; nothing on the do-not-click list is
   clicked; a stopped crawl resumes without redoing work.
 
-### Phase 5: explorer, step 2 of 2: forms and journeys (XL)
+### Phase 5: explorer, step 2 of 2: forms and journeys (XL) — done, 8 Dec 2026
 
-- Field detection, data rules, value ladder, validity check, OTP, dates, uploads.
-- Dropdown, radio and tab branching by the rules in ARCHITECTURE 7.6: a real variant gets its
-  own journey, a mere value does not, options with the same shape are grouped, and every
-  decision is listed in the coverage report.
-- Journey writing with names, folders and a target on every step; path signatures; re-explore
-  that updates in place. Only forward paths; no cancel or go-back journeys (D-34).
-- Help from a person when a form cannot be passed (D-39): `ask` mode stops and alerts the
-  person, `park` mode queues the form. Both save the answer into `data-rules.yaml` through
-  the recorder.
-- Verification pass and detection of regions that change every run. A date the explorer wrote
-  as `today`, `tomorrow` or `in 7 days` is added to the snapshot's `ignore:` list by rule,
-  because two visits on the same day cannot reveal it (B-12).
-- Exit, on the mock: at least 90% of the positive journeys in GROUND_TRUTH are generated with
-  no human help, and the rest appear in the stuck queue; every saved journey passes its own
-  replay from a fresh login; in `ask` mode the crawl waits at a stuck form, continues once a
-  person has filled it, and parks it when nobody answers in time; resolving a stuck form once
-  lets the next crawl pass it alone; a second crawl with no app change produces no file
-  changes.
+How it is built: `docs/ARCHITECTURE.md`, section 7.14, and decision B-36. It is built in three
+steps, each closed by its own exit checks on the sample bank before the next starts. The test
+runs are done by Sonnet helpers at medium effort (D-45).
+
+**5.1 Forms.** Data rules, the form page script, the value ladder, the filler, form actions in
+the crawl, dropdown and radio variants, the coverage report's form lines.
+
+- After picking a day, check that the calendar closed or the field changed, and fail with
+  "that day may be greyed out" otherwise: the bank greys out past days by colour only and
+  marks none of them disabled (`docs/SITE_NOTES.md` section 6a).
+- The sample bank gains one form that no rule can pass: "Redeem a promo code" in Services,
+  which takes only one code and says nothing about it. It stands for a form that needs a
+  person (5.3), and makes 26 positive journeys in `GROUND_TRUTH.md`.
+- The sample workspace's seed lists the card type under `try every option`: its three
+  options show the same fields but have different income rules (7.6).
+
+**5.2 Journeys.** Planning journeys from the crawl, names and folders, the signature index,
+update in place and `_retired/`, the verification replay, regions that change, and
+`--max-journeys`. Only forward paths; no cancel or go-back journeys (D-34).
+
+**5.3 Help from a person** (D-39). The stuck queue (`park`), `ask` mode with the recorder's
+listener, `--resolve`, and the person's values saved as rules in `data-rules.yaml`.
+
+| Check | Step | What it proves |
+|---|---|---|
+| Z | 5.1 | A crawl of the sample bank with no window and `when stuck: park` passes every form `GROUND_TRUTH.md` lists, so it reaches every screen behind a form, except the promo code form, which is in the stuck queue. Purpose and bank country give two variants each, the card type three. No password is in the crawl state or the stuck queue |
+| AA | 5.2 | That crawl writes journeys for at least 90% of the positive journeys in `GROUND_TRUTH.md`, a target on every step; each passed its own replay from a fresh login, and `autoexplore run` on `generated/` passes all of them. Reference numbers and times are under `ignore:` |
+| AB | 5.2 | A second crawl with no change to the app changes no file. A journey a person moved to `manual/` is never touched |
+| AC | 5.3 | In `ask` mode the crawl stops at the promo code form; a person (a script standing in) fills it, the crawl goes on and the rule is in `data-rules.yaml`. With nobody there and a short `ask timeout` the form is parked; `--resolve` with a person resolves it; the next crawl passes it alone |
+
+Exit, on the mock: checks Z to AC pass, with checks A to Y still passing; `npm run check`
+passes.
+
+- **Phase 5 is done (8 Dec 2026).** `npm run check` passes (231 tests) and all 29 exit
+  checks pass, A to AC, on Node 22 with Chrome 158 under xvfb. The full crawl of the sample
+  bank passes 30 forms (variants included) and parks the promo code form after three
+  values; it writes 27 journeys, 25 of the 26 in `GROUND_TRUTH.md` (the promo code needs a
+  person), each replayed once, and `run` passes all 27. A second crawl changes no file.
+  The exit checks found five gaps, fixed before this result (B-39, B-40).
 
 ### Checkpoint B: explore one area of the bank app
 
@@ -379,6 +409,9 @@ The owner runs the explorer on one area (suggested: Pay & transfer), reviews the
 stuck queue and the worklist. Human effort is measured here against the 5% goal. The number
 of screens found in that area is compared with the owner's estimate of 300 to 400 screens for
 the whole app (D-37) to set the limits for the full crawl.
+
+The bank's do-not-click list was agreed on 8 Dec 2026 (D-47): the default one, because the
+bank app runs on a mock server that keeps no change. It is in `docs/SITE_NOTES.md` section 7.
 
 ### Phase 6: negative journeys (M)
 

@@ -68,7 +68,7 @@ pass by its own rules, for example a field that accepts only one special value.
 | Mode | When to use it | What the person does |
 |---|---|---|
 | `ask` | Someone is at the laptop | The explorer stops at the form and alerts the person. The person fills the form once in the browser window and presses its main button. If nobody answers within 5 minutes, the form is parked |
-| `park` | Overnight or headless crawls | Nothing during the crawl. Afterwards the person opens the stuck queue in the control center, presses Resolve on each form, and fills it once |
+| `park` | Overnight or headless crawls | Nothing during the crawl. Afterwards the person runs `autoexplore explore --resolve` (until the control center of Phase 8 gives it a page): the window goes to each parked form in turn, and the person fills it once |
 
 What the person fills in is saved as a rule, so the same form is never asked about again, in
 this crawl or any later one.
@@ -122,7 +122,7 @@ control center. The work for a person is in reading the result.
 | Phases 1 to 3 (done) | Nothing is required. The tool is built and tested against the sample bank. Optional: try it on the laptop, as described in the `README.md` of the `AutoExplore` folder. Start the sample bank (`npm install` once, then `npm run mock`), replay the five sample journeys (`npx autoexplore run --all` in `workspaces/mock-bank`), record one of your own (`npx autoexplore record --name trial/my-first-journey`) and look at a `probe` report (`npx autoexplore probe --manual --popups`) | Only if something looks wrong or unlike the real app: a note of what |
 | Checkpoint A, first trial on the bank machine. **This is the next step, and it is the owner's** | The eight steps of section 8.1: installs the tool; runs `doctor`; records the login, the way home and one journey and replays it; runs `probe --manual --popups` on a form page, a card page and a page with a date picker. About one to two hours | A photo or screenshot of the `doctor` output and of each `probe` report; whether the replay passed; a note of anything that failed or looked wrong |
 | Phases 4 and 5 | Nothing | |
-| Checkpoint B, one area of the bank app | Runs the explorer on one area; helps with stuck forms; reviews the reports as in section 5 | How many forms needed help, how long it took, and anything that looked wrong |
+| Checkpoint B, one area of the bank app | The seven steps of section 8.2: runs the explorer on one area, helps with the forms it cannot pass, replays the journeys it wrote, and reviews the reports as in section 5. About two to three hours, most of it waiting | The numbers line the crawl prints at the end, the replay totals, and anything that looked wrong, in words |
 | Before Phase 9 | Provides the Applitools details listed in 3.1 | Server address, proxy, quota, and whether the existing tests use the Ultrafast Grid |
 | Checkpoint C, whole app | Runs the full crawl and a full regression run, which can be left unattended | Run time, number of journeys, and the reports |
 | When the initial code is done | Says where the code should be pushed on GitHub | Repository name |
@@ -165,6 +165,45 @@ What is safe to send and what is not:
 
 If a step does not work, stop there and send what you have. One failing step is a result,
 not a problem with the trial.
+
+### 8.2 Checkpoint B, step by step
+
+Why it comes now: the explorer now fills forms, writes journeys and asks for help on the
+sample bank. Whether its form rules hold on the bank's own forms, and how much a person has
+to help, can only be seen on the real app. What this trial finds is corrected before the
+whole app is crawled at Checkpoint C.
+
+Where: as in 8.1, on the machine where the bank app runs on `localhost:3000`, in the
+workspace made at Checkpoint A (`workspaces/my-bank`). The new copy of the code leaves that
+workspace as it is: your login, way home, secrets and recorded journeys stay. The bank app
+runs on a mock server that keeps no change, so the explorer may press every button that
+saves, confirms or deletes (D-47).
+
+Stay near the machine for the first half hour, then look in from time to time: the terminal
+rings when a form needs you.
+
+| # | What you do | Command | What to expect | What to send back |
+|---|---|---|---|---|
+| 1 | Update the packages, once | `npm install` in the `AutoExplore` folder | A minute or two | If it fails: a photo of the error |
+| 2 | Check the seed | Open `workspaces/my-bank/explore.seed.yaml`. `entry points` lists the top menu items, written as the menu shows them. Under `pick one at random`, add the dropdowns that only list your data, such as From, To and Payee. `otp` can stay as it is: localhost accepts any digits (`docs/SITE_NOTES.md`) | Section 3.1 lists each value. Lines you leave out get the defaults | Nothing |
+| 3 | Check the setup | `cd workspaces/my-bank`, then `npx autoexplore doctor` | The same ticks as at the end of Checkpoint A | A photo only if something now has a cross |
+| 4 | Crawl one area | `npx autoexplore explore --area "Pay & transfer" --budget 2h`, with the area written as it is in `entry points` | A Chrome window logs in and works through the area by itself, filling forms with made-up values. When a form needs you, the terminal rings and names it: the window logs in again, goes back to the form and fills what it can. Fix what is wrong and press the form's main button; the crawl goes on by itself, and what you typed is saved as a rule. Nobody there for 5 minutes: the form is parked and the crawl goes on. At the end it replays each new journey once and writes them to `journeys/generated/`. Ctrl+C pauses; `--resume` continues; a crawl that reached its budget also continues with `--resume` | The line that starts "In numbers": it holds only counts. How many times the terminal rang, and how long the whole step took |
+| 5 | Fill the parked forms | Only if the last lines say forms are in the stuck queue: `npx autoexplore explore --resolve`, then step 4's command again with `--fresh` added | The window goes to each parked form in turn and waits for you, as in step 4. The new crawl then passes those forms by your rules and writes their journeys | The new "In numbers" line |
+| 6 | Replay what it wrote | `npx autoexplore run journeys/generated --headless` | Each journey runs alone, from a login | The totals line: passed, failed, healed |
+| 7 | Review | Read `reports/coverage.md`, `reports/stuck.md`, `reports/testid-worklist.md` and a few files in `journeys/generated/`, as in section 5 | | In words: anything that looked wrong, any screen you know is in the area but is not in the coverage report, and any file that reads badly |
+
+What is safe to send and what is not:
+
+- The "In numbers" line and the totals line of `run` hold counts only. They are made to be
+  sent.
+- The coverage report, the stuck queue, the worklist, the journey files and the terminal
+  output of `explore` show the app's own text: screen names, labels and the values typed.
+  They are for you. Do not photograph them; say in words what you saw.
+- `data-rules.yaml` now holds what you typed for parked forms. A password is written there
+  only as its `${...}` name. Keep the file in the workspace; do not send it.
+
+If a step does not work, stop there and send what you have. A crawl that ends early or a
+form that nobody can pass is a result, not a problem with the trial.
 
 ## 9. How the "about 5% human help" goal is measured
 

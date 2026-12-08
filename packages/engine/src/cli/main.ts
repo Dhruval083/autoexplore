@@ -96,13 +96,14 @@ export async function main(argv: string[]): Promise<number> {
     .option('--title <text>', 'the title to write on the first line of the file')
     .action(action((options: RecordCliOptions) => recordCommand(options), 0));
 
-  withCommonOptions(program.command('explore').description('crawl the app by itself, by clicking (Phase 4: maps screens; journeys come in Phase 5)'), true)
+  withCommonOptions(program.command('explore').description('crawl the app by itself: click, fill forms by the data rules, and write the journeys it found'), true)
     .option('--resume', 'continue a crawl that was paused, stopped or interrupted')
     .option('--fresh', 'forget the saved crawl and start over; the old one is kept in .autoexplore/explore-previous/')
     .option('--area <name>', 'crawl only one top menu item, one of the entry points in explore.seed.yaml')
     .option('--budget <time>', 'stop by itself after this long, such as 2h or 45m; it can be resumed')
-    .option('--max-journeys <n>', 'stop after writing this many journeys (comes with Phase 5)')
-    .option('--when-stuck <what>', 'ask or park, for forms it cannot pass (comes with Phase 5)')
+    .option('--max-journeys <n>', 'stop the crawl once this many journeys can be written')
+    .option('--when-stuck <what>', 'ask or park, for forms it cannot pass: ask shows them to you during the crawl')
+    .option('--resolve', 'go through the stuck queue in a visible window: you fill each parked form once')
     .action(action((options: ExploreCliOptions) => exploreCommand(options), 0));
 
   for (const [name, description, phase] of LATER) {

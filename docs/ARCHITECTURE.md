@@ -547,7 +547,8 @@ another value for the same journey? The explorer answers it by comparing the sha
 screen, with no AI.
 
 - Each option is selected once and the fine fingerprint (which fields and buttons are present,
-  ignoring text and typed values) is compared.
+  and which fields are required, ignoring text and typed values) is compared. A field that
+  only becomes required (Payee city, for one bank country) makes another shape.
 - Same shape as before: the option is only a value. No extra journey is written.
 - Different shape: the option is a real variant and gets its own branch, and so its own
   journeys.
@@ -675,7 +676,11 @@ made here are listed in `docs/DECISIONS.md` as B-33.
   counts once (7.7). Values, enabled or disabled, checked or not, and all text are left out.
 - A *screen* groups states. A page is one screen per route pattern, so the four tabs of
   PayNow are four states of one screen. A dialog or menu is one screen per route pattern
-  and the shape of the dialog itself. A white page is one screen per route pattern.
+  and the shape of the dialog itself. In a dialog, what each text field allows (its type,
+  keyboard, maximum and minimum length, one line or several) is part of that shape, still
+  with no text: one edit dialog opened by several buttons (mobile number, email address,
+  mailing address) is then one screen per field it edits (B-40). A white page is one screen
+  per route pattern.
 - An *action* is one thing that can be clicked, named by its key: the first text-free target
   the ladder finds for it (`testid=paynow-tab-uen`, `main > card[3]`), or its kind and place
   when it has none. Actions belong to the screen, not to the state: an action tried from one
@@ -759,6 +764,193 @@ skipped; elements not clicked and why; actions that failed or ended the session;
 hit. `reports/testid-worklist.md`: every element the crawl met with no test id, by screen,
 with a suggested id, those found only by visible text first. Both files show the app's
 text and are for the person at the machine, like the run report.
+
+### 7.14 How form filling and journeys are built (Phase 5)
+
+Phase 5 builds on the crawl of 7.13 in three steps, each with its own exit checks
+(`docs/PLAN.md`): **5.1** fills and passes forms, **5.2** writes journeys, **5.3** brings a
+person in when a form cannot be passed. Choices made here are listed in `docs/DECISIONS.md`
+as B-36.
+
+**Files.**
+
+| File | What it does |
+|---|---|
+| `core/config/data-rules.ts` | Reads and checks `data-rules.yaml` strictly, like the seed |
+| `explorer/forms/inpage.ts` | Page script, self-contained: the fields of the form on screen with their limits, hints, value and whether the app flags them; the main button; alerts |
+| `explorer/forms/values.ts` | The value for a field (rules, built-in rules, a value by kind) and the ladder of other values. Plain logic |
+| `explorer/forms/shapes.ts` | Groups the options of a dropdown or radio group by the fields each one shows (7.6). Plain logic |
+| `explorer/forms/fill.ts` | Fills one form through the runner's own steps, checks it, steps down the ladder and presses the main button |
+| `explorer/forms/stuck.ts` | The stuck queue, ask mode, and a person's answer saved as rules |
+| `explorer/journeys/plan.ts` | The journeys the crawl state holds: paths, steps, names, signatures. Plain logic |
+| `explorer/journeys/write.ts` | Writes, updates and retires journey files; keeps the signature index |
+| `explorer/journeys/verify.ts` | Replays each new or changed journey once from a fresh login and finds the regions that change |
+
+**What a form is.** A state holds a form when its region (the open dialog, otherwise the
+page content outside the shell) has at least one field and a main button. The main button is
+the last button of the region that Material UI draws as `contained` or that has
+`type=submit`; the bank's buttons are drawn that way too (`docs/SITE_NOTES.md` 6a). A dialog
+with no field, such as "Delete payee?", is not a form: its buttons stay plain clicks. Fields
+with no main button, such as a search box above a table, are left alone. The main button of
+a form is no longer a plain action; the form action presses it. The other buttons of the
+region (Go back, Cancel) stay plain actions.
+
+**Form actions.** Like any action, a form action belongs to its screen. Its key is the main
+button's key and the sorted keys of the form's fields. So the four tabs of PayNow, each with
+other fields, give four form actions, and a form that only gained a success message keeps
+the one it had. A variant (below) is another form action: the same key with the option it
+picks.
+
+**Filling, in order.** A form is filled only where its state's own way leads (the path the
+state was first reached by), because its journey is written along that way. Dialogs that look
+alike are one state, yet can hold different fields: the edit dialog of the mobile number and
+that of the email address. When the crawl is at the state but came another way, it goes
+there again by the state's own way first (B-39).
+
+1. Read the fields in page order: kind, label, targets, value, flagged or not, required,
+   enabled, read-only, limits (`type`, `inputmode`, `maxlength`, `minlength`, `pattern`,
+   `min`, `max`), the radio group it belongs to, and its hints (helper text, error text,
+   placeholder). Hints are page text: they are used in memory and never saved.
+2. For each field not handled yet, decide whether to touch it and with what (table below).
+3. Do it as a runner step (`fill`, `select`, `pick date`, `check`, `upload`), so it is
+   exactly the step a journey replays. Wait for the page to settle and read the fields
+   again: a field can appear (Purpose "Other" adds "Please specify") or go away.
+4. Repeat until every field was handled, at most three rounds of new fields.
+5. If the main button is still disabled and no field is flagged: tick unticked checkboxes
+   one at a time; then, for a form that saves only a change, pick another option of the
+   first dropdown or radio group, or type into the first text field with no rule.
+6. Flagged fields go down the ladder (below).
+7. Press the main button. **Passed**: the page shows another state, or the same state with a
+   new success alert, and no field is flagged. Otherwise the flagged fields go down the
+   ladder and the button is pressed again, at most three times. When the app shows a new
+   error message but flags no field, the text boxes whose value the tool chose by itself
+   (built in, by kind, or from the ladder; not from a rule or a person) go down the ladder
+   instead. After three presses the form is **stuck** (5.3).
+
+| Kind | Touched when | Value |
+|---|---|---|
+| text, number, email, phone | empty, flagged, or a rule names it | the rule, else by type |
+| password | always | the rule, else built in: a label with current, existing or old takes `${login.password}`; with new, confirm or re-enter, the built-in new password |
+| one-time password | always | the seed's `otp` |
+| dropdown, radio group | nothing chosen, or flagged | the first enabled option, after the shapes are probed; a data list: a seeded random option |
+| autocomplete | empty | option 1, or a seeded random option for a data list |
+| date | always | the rule, else `tomorrow` (ladder: `today`, `in 7 days`) |
+| checkbox, switch | required and unticked; otherwise only in step 5 | ticked |
+| upload | no file chosen | the seed's `upload file` |
+
+**Data rules.** `data-rules.yaml` (section 15). The first rule that matches wins: rules
+for one field of one screen first, then `field looks like` rules in file order, then the
+built-in rules, then a value by kind. `field looks like` matches a word in the field's test
+id, name, id or English label (D-29). `use:` is written as the step's own line: `with:` for
+a text field, `option:` for a dropdown or radio group (`2`, `last`, `value=OTH`, `random`),
+`date:` for a date (`tomorrow`), `yes` or `no` for a checkbox, a file for an upload. A
+`${...}` value stays as written, so a secret never lands in a journey. The built-in rules are
+few and generic: an amount `25.00`, an email `test.user@example.com`, the passwords above
+(`Newpass2026` for a new one), a number `100`, a text `Test`. They come after the
+workspace's own rules.
+
+**The ladder.** For a flagged field: a fixed list of other values, tried one at a time until
+the flag goes. First an example the app gives itself (the words after "for example", "e.g."
+or "such as" in its helper or error text, or a placeholder that looks like a value); then
+values of the lengths that its limits and hints name (digits, upper-case letters with
+digits, letters with digits); for a number, 1, 100 and on up to 1,000,000; for a dropdown or
+radio group, the next options; for a date, `today` and `in 7 days`. At most 8 values per
+field. A value that came from a rule for that screen, or from a person, is never replaced.
+
+**Dropdowns, radio groups and variants (7.6).** The first time a form is filled, every
+dropdown and radio group that is not a data list is probed: each option (at most `options
+to try`, spread evenly) is picked and the fields are read again. Options that show the same
+fields make one group. The first group is the main one, and every other group adds a variant
+form action that picks the group's first option. A field under `try every option` gets a
+variant for every option up to the limit, whatever the fields. A field under `pick one at
+random`, and every autocomplete, is a data list: one option is chosen with the seeded
+generator (the seed's `random seed` and the field's key, so every crawl picks the same one)
+and it is not probed. Each decision is kept on the screen and listed in the coverage report
+("Purpose: 6 options, 2 shapes, 2 variants").
+
+**Journeys (5.2).** When a crawl finishes or stops at a limit or its budget (not when it is
+paused), the journeys are planned from the crawl state.
+
+- Each state keeps the steps from home that first reached it: clicks, and the steps of form
+  actions. The states form a tree.
+- A journey ends at a **leaf**: a state that first reached no other state, whose actions are
+  all done, that holds no form left unpassed, and that is not home. A journey also ends
+  with each **commit** that led back to a state already known: a form action, or a click on
+  the main button of a dialog (Edit payee, Save, back to Pay & transfer). Cancel and Go back
+  are not main buttons, so their paths are not journeys (D-34). A journey whose last move
+  is a commit counts as ending with a commit, also when that move led to a leaf (`ends` in
+  the index and the outcome).
+- A commit that led back to a state on its own way (a list, a hub) ends the journey there. A
+  commit that led to a known state off its own way goes on down the tree to the end of that
+  flow: a PayNow tab or a Purpose option reaches the same review screen as the first one,
+  and its journey goes on through Confirm and the one-time password to the result. Down the
+  tree, the child reached by a form or a main button is taken first (B-37).
+- The steps: `use: common/login`, then each step of the path with its targets. After a
+  step that led to another screen: `on screen:` with its route (parts the crawl replaced,
+  such as `{digits(6)}`, become `*`), or with `target: dialog`, and `snapshot`. A menu gets
+  neither. A success alert that appeared after a commit becomes `expect visible` on the
+  alert's target. A journey always ends with a `snapshot`.
+- The name: `generated/<area>/<flow>/<variant>-happy.yaml`. Area: the screen's area. Flow:
+  the last breadcrumb item of the first form's screen, else the label of the click that led
+  there, else the name of the leaf's screen. Variant: the tabs and variant options chosen on
+  the way, else `main`. Lower case, words joined with `-`, other characters dropped. Two
+  journeys with the same name get `-2`, `-3`, in signature order.
+- The signature is a hash of the text-free path (screen ids and action keys).
+  `.autoexplore/journeys.json`, beside the crawl folder so that a new crawl keeps it, maps
+  each signature to its file. On a later crawl the same signature keeps the same file, a new
+  one makes a new file, and the file of a signature that is gone moves to
+  `generated/_retired/`. Files are retired only after a finished crawl of the whole app,
+  never after `--area` or a stop at a limit. A file is written only when its text changed.
+- `manual/` is never written. When a file with the journey's own path is under `manual/`
+  (a person took the journey over), the journey is not written to `generated/` at all.
+  `autoexplore run` skips `_retired/` and `_unverified/`.
+- **Verification (7.11).** With `verify new journeys: yes`, a journey whose text differs from
+  its file on disk is replayed once from a fresh login, through the runner's own steps, in
+  the crawl's browser before it closes. Passed: it is written to `generated/`. Failed: to
+  `generated/_unverified/`, with the reason in the coverage report; it is not replayed
+  again until its text changes. A journey whose text did not change is not replayed again.
+- **Regions that change.** On the first visit of each state the crawl notes the small
+  elements of the screen (80 characters or less) that a test id or an id finds alone: a
+  hash of each one's text, never the text (`explorer/journeys/inpage.ts`, kept in the state
+  as `texts`). The replay notes them again at each snapshot. Those that differ get an
+  `ignore:` line under that `snapshot` (a reference number, a time to the second). An
+  element whose text looks like a date or a time is always ignored (B-12), because a crawl
+  and its replay on the same day cannot tell it changes. An ignore line found once is kept
+  on later crawls, so files settle instead of flapping.
+- `--max-journeys <n>` stops the crawl once n journeys can be planned.
+
+**Help from a person (5.3).** The two modes of 7.10.
+
+- **park**: the form action is marked stuck and the form goes into the stuck queue. The
+  queue is kept in `crawl.json` (`stuck`) and listed in `reports/stuck.md`: the screen, the
+  clicks that reach it, the fields (labels and kinds), the values tried (masked) and a
+  picture in `.autoexplore/explore/stuck/`. A form parked again replaces its old entry.
+- **ask** (only with a visible window): the terminal rings and names the screen and the
+  reason. The crawl logs in afresh, which gives a new browser context with the recorder's
+  listener in it, travels back to the form by clicking, and fills it with the tool's
+  values. The person corrects what is wrong and presses the main button (a click on it, or
+  Enter). The form counts as passed once, after that press, the page shows another state
+  or a new success alert, and no menu is open. Then the person's steps replace the tool's
+  for the fields they touched, the form action is done, and each value the person typed or
+  picked is saved as a rule for that field of that screen in `data-rules.yaml`
+  (`saveScreenRules`: a rule with the same screen and field is replaced, others are added,
+  comments are kept). A value that equals a secret is saved as its `${...}`. A typed
+  password that is in no secrets file is not saved; the terminal says how to add it. If the
+  form cannot be reached again, or nobody passes it within `ask timeout`, it is parked.
+- `autoexplore explore --resolve` goes through the unresolved entries of the stuck queue in a
+  visible window, in order: it travels to each one and asks as above. It takes no other
+  crawl option, refuses `--headless`, needs a saved crawl, and writes no journeys. An entry
+  a person passed is marked resolved; Ctrl+C keeps the answers so far. The next crawl
+  passes a resolved form by its rule and writes its journeys.
+- The person in the exit checks is a script (`AUTOEXPLORE_ASK_DRIVER`, test use only) that
+  types into the page in place of a person.
+
+**Saved state.** `crawl.json` becomes version 2: path steps carry their command and their
+lines (`with`, `option`, `date`); an action can be a form action with its steps, variant (or,
+for the main one, the option it chose) and alert, and marks a main button; a screen keeps the
+choices made for its form and its breadcrumb; a state keeps the hashes of its small texts;
+the stuck queue and the outcome of the last journey writing are added. A version 1 state is
+read with every step as a click.
 
 ## 8. Runner
 
@@ -1241,17 +1433,26 @@ random seed: 20261206
 ```yaml
 # data-rules.yaml
 rules:
-  - field looks like: [amount, amt]
+  - field looks like: [amount, amt]      # a word in the test id, name, id or English label
     use: "25.00"
-    invalid: ["0", "-5", "abc", "999999999999"]
+    invalid: ["0", "-5", "abc", "999999999999"]   # for negative journeys (Phase 6)
   - field looks like: [mobile, phone]
     use: "+6581234567"
   - field looks like: [email]
     use: test.user@example.com
-  - on screen: Enter payee's details     # learned from the stuck queue
+  - field looks like: [purpose]
+    use: value=OTH                       # a dropdown or radio group: as the "option:" line
+  - field looks like: [when, date]
+    use: in 7 days                       # a date: as the "date:" line
+  - on screen: Enter payee's details     # one field of one screen; learned from a person
     field: Payee city
     use: Singapore
 ```
+
+The first rule that matches a field wins: rules for one field of one screen, then the
+`field looks like` rules in file order, then the tool's few built-in rules (7.14). `use:` is
+written as the step writes it, and a `${...}` value stays as written, so a rule can point at a
+secret without the secret landing in a journey: `use: ${login.password}`.
 
 ## 16. Road to CI
 

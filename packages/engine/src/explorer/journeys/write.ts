@@ -1,0 +1,185 @@
+// Writes the planned journeys to journeys/generated/ (docs/ARCHITECTURE.md, 7.14): one file per
+// signature, kept under the same name from crawl to crawl, rewritten only when its text
+// changes, replayed once before it is trusted, retired when the app no longer has it. Nothing
+// under journeys/manual/ is ever written, moved or read for writing.
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { formatJourney, LOGIN_FLOW, readJourneyFile, toWrittenSteps, type Workspace, type WrittenStep } from '../../core/index.js';
+import type { CrawlState, JourneyOutcome } from '../graph/model.js';
+import type { PlannedJourney } from './plan.js';
+import type { Verifier } from './verify.js';
+
+/** Which file each journey signature is written to, relative to journeys/generated/, with `/`. */
+export interface JourneyIndex {
+  version: 1;
+  journeys: Record<string, string>;
+}
+
+export const RETIRED = '_retired';
+export const UNVERIFIED = '_unverified';
+
+/** The index lives beside the crawl state, not inside it, so a new crawl keeps it. */
+export function journeyIndexFile(stateFolder: string): string {
+  return path.join(stateFolder, 'journeys.json');
+}
+
+export function loadJourneyIndex(file: string): JourneyIndex {
+  if (!existsSync(file)) return { version: 1, journeys: {} };
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8')) as Partial<JourneyIndex>;
+    if (data.version === 1 && data.journeys && typeof data.journeys === 'object') return { version: 1, journeys: { ...data.journeys } };
+  } catch {
+    // A damaged index is rebuilt: names are planned again, in the same stable order.
+  }
+  return { version: 1, journeys: {} };
+}
+
+const ABOUT = 'Written by autoexplore from its crawl. To change it, copy it to the same place under journeys/manual/: that copy is run instead, and is never touched.';
+
+/** The ignore lines of each snapshot of a journey file that was written before, in order. */
+function keptIgnores(file: string | null): string[][] {
+  if (file === null || !existsSync(file)) return [];
+  const parsed = readJourneyFile(file).journey;
+  if (!parsed) return [];
+  return toWrittenSteps(parsed)
+    .filter((step) => step.command === 'snapshot')
+    .map((step) => step.ignore ?? []);
+}
+
+/** The journey's steps with extra ignore lines on its snapshots (the n-th snapshot gets `extra[n]`, step `byStep`). */
+function withIgnores(steps: readonly WrittenStep[], extra: readonly string[][], byStep: ReadonlyMap<number, string[]> = new Map()): WrittenStep[] {
+  let snapshot = 0;
+  return steps.map((step, index) => {
+    if (step.command !== 'snapshot') return step;
+    const all = new Set([...(step.ignore ?? []), ...(extra[snapshot] ?? []), ...(byStep.get(index) ?? [])]);
+    snapshot += 1;
+    const ignore = Array.from(all).sort();
+    const rest: WrittenStep = { ...step };
+    delete rest.ignore;
+    return ignore.length > 0 ? { ...rest, ignore } : rest;
+  });
+}
+
+function textOf(journey: PlannedJourney, steps: WrittenStep[]): string {
+  return formatJourney({ kind: 'journey', title: journey.title, about: ABOUT, tags: journey.tags, use: [LOGIN_FLOW], steps });
+}
+
+const read = (file: string): string | null => (existsSync(file) ? readFileSync(file, 'utf8') : null);
+
+function put(file: string, text: string): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text, 'utf8');
+}
+
+export interface WriteJourneysOptions {
+  workspace: Workspace;
+  crawl: CrawlState;
+  journeys: readonly PlannedJourney[];
+  /** Replays a new or changed journey. Null when `verify new journeys` is no. */
+  verify: Verifier | null;
+  /** Retire the files of journeys that are gone: only after a finished crawl of the whole app. */
+  retire: boolean;
+  log: (line: string) => void;
+}
+
+/** Writes the journeys and keeps the index. Answers what happened to each, for the coverage report. */
+export async function writeJourneys(options: WriteJourneysOptions): Promise<JourneyOutcome[]> {
+  const { workspace, journeys, verify, log } = options;
+  const { paths } = workspace;
+  const indexFile = journeyIndexFile(paths.state);
+  const index = loadJourneyIndex(indexFile);
+  const before = JSON.stringify(index);
+  const inGenerated = (relative: string, folder = ''): string => path.join(paths.generated, folder, ...relative.split('/'));
+  const shown = (file: string): string => path.relative(paths.root, file).split(path.sep).join('/');
+
+  // Names: a journey keeps the file its signature had; a new one gets the first free name.
+  const names = new Map<string, string>();
+  const taken = new Set(Object.values(index.journeys));
+  for (const journey of journeys) {
+    const known = index.journeys[journey.signature];
+    if (known !== undefined) names.set(journey.signature, known);
+  }
+  for (const journey of [...journeys].filter((entry) => !names.has(entry.signature)).sort((a, b) => a.signature.localeCompare(b.signature))) {
+    const base = `${journey.area}/${journey.flow}/${journey.variant}-happy`;
+    let relative = `${base}.yaml`;
+    for (let count = 2; taken.has(relative); count += 1) relative = `${base}-${count}.yaml`;
+    taken.add(relative);
+    names.set(journey.signature, relative);
+  }
+
+  const outcomes: JourneyOutcome[] = [];
+  let replayed = 0;
+  for (const journey of journeys) {
+    const relative = names.get(journey.signature) as string;
+    index.journeys[journey.signature] = relative;
+    const file = inGenerated(relative);
+    const parked = inGenerated(relative, UNVERIFIED);
+    const screens: string[] = [];
+    for (const checkpoint of journey.checkpoints) {
+      const screen = options.crawl.screens[options.crawl.states[checkpoint.state]?.screen ?? ''];
+      const words = screen ? `${screen.kind} ${screen.route}` : '';
+      if (words !== '' && screens[screens.length - 1] !== words) screens.push(words);
+    }
+    const outcome = (status: JourneyOutcome['status'], where: string, reason?: string): void => {
+      outcomes.push({ signature: journey.signature, title: journey.title, file: shown(where), status, ...(reason !== undefined ? { reason } : {}), ends: journey.ends, screens });
+    };
+    const manual = path.join(paths.manual, ...relative.split('/'));
+    if (existsSync(manual)) {
+      outcome('kept in manual', manual);
+      continue;
+    }
+
+    const old = read(file);
+    const oldParked = read(parked);
+    const kept = keptIgnores(old !== null ? file : oldParked !== null ? parked : null);
+    const steps = withIgnores(journey.steps, kept);
+    const text = textOf(journey, steps);
+    if (text === old) {
+      outcome('unchanged', file);
+      continue;
+    }
+    if (text === oldParked) {
+      outcome('unverified', parked, 'Its replay failed on an earlier crawl, and nothing changed since.');
+      continue;
+    }
+    if (verify) {
+      replayed += 1;
+      log(`  Replaying ${relative} from a fresh login`);
+      const result = await verify({ ...journey, steps });
+      if (!result.ok) {
+        put(parked, text);
+        outcome('unverified', parked, result.reason);
+        log(`    did not pass: ${result.reason}`);
+        continue;
+      }
+      put(file, textOf(journey, withIgnores(steps, [], result.ignores)));
+    } else {
+      put(file, text);
+    }
+    if (oldParked !== null) rmSync(parked, { force: true });
+    outcome(old === null ? 'new' : 'changed', file);
+  }
+
+  if (options.retire) {
+    const planned = new Set(journeys.map((journey) => journey.signature));
+    for (const [signature, relative] of Object.entries(index.journeys).sort(([a], [b]) => a.localeCompare(b))) {
+      if (planned.has(signature)) continue;
+      delete index.journeys[signature];
+      for (const folder of ['', UNVERIFIED]) {
+        const from = inGenerated(relative, folder);
+        if (!existsSync(from)) continue;
+        const to = inGenerated(relative, RETIRED);
+        mkdirSync(path.dirname(to), { recursive: true });
+        renameSync(from, to);
+        outcomes.push({ signature, title: relative, file: shown(to), status: 'retired' });
+      }
+    }
+  }
+
+  if (JSON.stringify(index) !== before) {
+    mkdirSync(path.dirname(indexFile), { recursive: true });
+    writeFileSync(indexFile, `${JSON.stringify(index, null, 2)}\n`, 'utf8');
+  }
+  if (replayed > 0) log(`  ${replayed} ${replayed === 1 ? 'journey was' : 'journeys were'} replayed.`);
+  return outcomes;
+}

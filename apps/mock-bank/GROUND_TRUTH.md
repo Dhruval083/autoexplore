@@ -11,14 +11,14 @@ is compared with the lists below.
 
 | What | Count |
 | --- | --- |
-| Screens with content (pages) | 32 |
+| Screens with content (pages) | 33 |
 | White pages (no mock data) | 12 |
 | Dialogs and menus | 5 |
-| Positive journeys (every variant counted) | 25 |
+| Positive journeys (every variant counted) | 26 |
 | White-page journeys (reach the page and record it) | 12 |
 | Negative cases on single fields (bad value × screen) | 62 |
-| Rules across fields | 16 |
-| Different test ids in the source | 75 |
+| Rules across fields | 17 |
+| Different test ids in the source | 79 |
 
 Login: username `demo.user`, password `Demo@1234`. These are sample values, not secrets.
 
@@ -94,6 +94,7 @@ has to be filled in and submitted on the way there.
 | Upload a document | `/documentUpload` | page | Upload a document card on Services | no |
 | Apply for a card (three steps on one address) | `/cardApply` | page | Apply for a card on Services | no |
 | Application received | `/cardApplyResult` | page | Submit on step 3 of Apply for a card | yes |
+| Redeem a promo code | `/promoRedeem` | page | Redeem a promo code card on Services | no |
 | Manage devices | `/deviceManage` | white (empty) | Manage devices card on Services | no |
 | Activate card | `/cardActivate` | white (empty) | Activate card on Services | no |
 | eStatements | `/eStatements` | white (empty) | eStatements card on Services | no |
@@ -126,6 +127,7 @@ Every journey starts after login, on the accounts dashboard.
 | Upload a document | Services | Accounts dashboard → Services → Upload a document | none | 1 | no | The file input is hidden inside the "Choose file" button. A success message with a reference number appears. |
 | Apply for a card | Services | Accounts dashboard → Services → Apply for a card (three steps on one address) → Application received | Classic Card; Gold Card; Platinum Card | 3 | no | Three steps on one address. The last step has the terms checkbox. |
 | Edit your details | Profile | Accounts dashboard → Your details → Edit a detail → Your details | Mobile number; Email address; Mailing address | 3 | no | Opened with a pencil button that has no text, no label and no test id. |
+| Redeem a promo code | Services | Accounts dashboard → Services → Redeem a promo code | none | 1 | no | Takes only the code DEMO-2026 and gives no hint about it: no rule can pass it, so a person must (the stuck queue). |
 
 ## 4. White pages
 
@@ -189,6 +191,7 @@ button stays disabled. An empty value in a required field shows
 | Manage notifications | Save is disabled until a setting was changed. | no message |
 | Verify yourself (one-time password) | Submit is disabled until all six boxes hold a digit. Any six digits are accepted. | no message |
 | Edit payee | Save is disabled while the name is empty. | no message |
+| Redeem a promo code | Only the code DEMO-2026 is accepted; any other code shows an error after Apply. | "This promo code is not valid." |
 
 On every form the main button (Next, Save, Submit, Upload) is disabled until the form is valid.
 
@@ -293,10 +296,14 @@ times: a duplicate test id, on purpose. The empty test id is on a layout box of 
 | `paynow-nric` | 1 | pages/pay/PayNowPage.tsx |
 | `paynow-tab-{…}` | 1 | pages/pay/PayNowPage.tsx |
 | `paynow-vpa` | 1 | pages/pay/PayNowPage.tsx |
+| `promo-applied` | 1 | pages/services/PromoCodePage.tsx |
+| `promo-apply` | 1 | pages/services/PromoCodePage.tsx |
+| `promo-code` | 1 | pages/services/PromoCodePage.tsx |
 | `result-home` | 1 | components/flow/ResultScreen.tsx |
 | `review-confirm` | 1 | components/flow/ReviewScreen.tsx |
 | `services-card-apply` | 1 | pages/services/ServicesHomePage.tsx |
 | `services-change-password` | 1 | pages/services/ServicesHomePage.tsx |
+| `services-promo` | 1 | pages/services/ServicesHomePage.tsx |
 | `services-statements` | 1 | pages/services/ServicesHomePage.tsx |
 | `services-upload` | 1 | pages/services/ServicesHomePage.tsx |
 | `srs-from` | 1 | pages/wealth/SrsFormPage.tsx |

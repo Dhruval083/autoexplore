@@ -1061,6 +1061,7 @@ export function inpageMain(options: InPageOptions): void {
     isVisible,
     isEnabled,
     isChecked,
+    isInvalid,
     shownText,
     stableClasses,
     testIdOf,

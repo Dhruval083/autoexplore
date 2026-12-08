@@ -179,6 +179,12 @@ export const strings = {
   'services.details': ['Your details', '您的资料'],
   'services.upload': ['Upload a document', '上传文件'],
   'services.standing': ['Standing instructions', '常行指示'],
+  'services.promo': ['Redeem a promo code', '兑换优惠码'],
+
+  // Redeem a promo code
+  'promo.code': ['Promo code', '优惠码'],
+  'promo.apply': ['Apply', '使用'],
+  'promo.applied': ['Your promo code has been applied.', '您的优惠码已使用。'],
 
   // Manage notifications
   'notify.section.bills': ['Bill payments', '账单缴付'],
@@ -276,6 +282,7 @@ export const strings = {
   'err.passwordSame': ['The new password must be different from the current password.', '新密码不得与当前密码相同。'],
   'err.passwordMismatch': ['The two passwords do not match.', '两次输入的密码不一致。'],
   'err.passwordCurrent': ['The current password is incorrect.', '当前密码不正确。'],
+  'err.promo': ['This promo code is not valid.', '此优惠码无效。'],
   'err.wholeNumber': ['Enter whole dollars only, for example 60000.', '请输入整数金额，例如 60000。'],
   'err.incomeTooLow': ['Your yearly income is below the minimum for this card.', '您的年收入低于此卡的最低要求。'],
   'err.fileType': ['Choose a PDF, PNG or JPG file.', '请选择 PDF、PNG 或 JPG 文件。'],

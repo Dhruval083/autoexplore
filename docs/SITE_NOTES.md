@@ -178,3 +178,53 @@ showed, and what was done about it (B-34):
 | `use: chromium` could not start; the installed Chrome was used | Playwright's own browser may not be allowed on the bank machine. `use: chrome` is the safe setting there |
 | `fixtures/sample-upload.pdf` missing | `init` now writes a small sample PDF |
 | The first `doctor` failed on the login page's first step with "Blank page", and pointed to the secrets file | The base url or login page was wrong. Doctor now points to those two settings when the login page shows nothing |
+
+## 6a. The retest on the bank machine (8 Dec 2026)
+
+The owner tried the Checkpoint A fixes on the bank machine. `lint` warned about the old ids
+React makes up; a Pay to cards journey re-recorded with a date gave one `pick date` line, no
+calendar screen and no month or year clicks, and replayed; `init` added the sample PDF and
+overwrote nothing. The probe of Pay to cards (`probe --manual --popups`, shared as two
+photos) showed:
+
+| Seen on the real app | What it means for the tool |
+|---|---|
+| 18 elements a person can use, 5 with a test id (28%); one empty test id | As before: the worklist matters, and empty test ids count as missing |
+| The date field is recognised: calendar button found (the `MuiInputAdornment` at its end), typing not allowed | The B-34 rule works on the bank |
+| The calendar opened from the probe: 31 days found, all 31 react to clicks, next and previous month buttons found; it is a `role=dialog` with `aria-modal=true` holding a `role=listbox` of `role=option` days; Escape closes it | The B-35 reading of each day's date works on the bank |
+| All 31 days of December counted as pickable, and the first day shows `aria-disabled=false`, although the owner's earlier photo showed the days before today greyed out | The bank seems to grey out past days by colour only. Phase 5 to-do: after a pick, check that the calendar closed or the field changed, and fail with "that day may be greyed out" if not, instead of going on silently |
+| The dropdown opened and the tool found its 10 options (5 with a value), but "nothing new appeared on the page" | Its list is already in the page before it opens (kept mounted), so the probe sees no new part. The dropdown adapter does not depend on that, and recording and replay already work. Nothing to change |
+| The autocomplete opened a `MuiAutocomplete-popper` with a `role=listbox`; 2 options, none with a value | Options are picked by position or text, as designed |
+
+Checkpoint A is closed.
+
+## 7. Do-not-click list for the bank (agreed 8 Dec 2026, D-47)
+
+The bank app on localhost runs on a mock server. Nothing leaves the laptop, and changes are
+not saved: a deleted payee, a transfer, an edited detail or a new password is not kept. So
+the list is the default one that `init` writes, and the owner's `explore.seed.yaml` should
+read like this (that workspace holds private journeys and secrets, so no helper reads or
+writes it; the owner checks it):
+
+```yaml
+do not click:
+  - Log out
+  - route: /auth/logout
+  - external links             # always applied; written only as a reminder
+  - links that open a new tab  # always applied; written only as a reminder
+```
+
+A label entry matches a whole label, ignoring case and spacing. A `route:` entry also makes
+landing on that address count as the end of the session, so the crawl logs in again.
+
+| Stays clickable, on purpose | Why |
+|---|---|
+| Delete payee and other deletes, Confirm, Submit | Nothing is kept, and these flows are journeys worth having |
+| Change password (profile menu and a Services card) | The mock keeps the old password, so a later login still works. Its form has Existing password, New password ("8-24 characters, letters and numbers only, case sensitive") and Confirm new password, each with a show-password eye. Phase 5 fills Existing password from `${login.password}`, never writing a password into a journey |
+| Your details: the pencil icons of Personal details, Contact details (email, mobile, home and office numbers), Employment details and Mailing address | Each opens an edit form whose changes are not kept. The pencils have no text, so their names come from the section heading and they head the test-id worklist |
+
+Not needed on the list: back, reload and typed addresses (the tool never uses them after
+login), fields and the buttons inside them (never clicked in Phase 4), disabled buttons, the
+language switch (only on the page after logging out), and the round icon at the right of the
+header (probe does not count it as clickable). Print, Download or Share buttons go on the
+list only if the crawl meets one and it causes trouble.

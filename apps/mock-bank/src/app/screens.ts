@@ -118,6 +118,7 @@ export const screens: ScreenDef[] = [
   page('documentUpload', '/documentUpload', 'services', 'Upload a document', 'Upload a document card on Services'),
   page('cardApply', '/cardApply', 'services', 'Apply for a card (three steps on one address)', 'Apply for a card on Services'),
   page('cardApplyResult', '/cardApplyResult', 'services', 'Application received', 'Submit on step 3 of Apply for a card', true),
+  page('promoRedeem', '/promoRedeem', 'services', 'Redeem a promo code', 'Redeem a promo code card on Services'),
   white('deviceManage', '/deviceManage', 'services', 'Manage devices', 'Manage devices card on Services'),
   white('cardActivate', '/cardActivate', 'services', 'Activate card', 'Activate card on Services'),
   white('eStatements', '/eStatements', 'services', 'eStatements', 'eStatements card on Services'),

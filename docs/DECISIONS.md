@@ -56,6 +56,7 @@ with the date. Never change a Decided item without asking the owner.
 | D-44 | Phase 4 was written before the owner's Checkpoint A trial, and is held until the trial's results are in | The owner's "okay please continue" after Phase 3 was read as a go-ahead for Phase 4. On 7 Dec 2026 the owner said they expected the build to wait for their Checkpoint A results. Phase 4's code stays in the project files only: not on the laptop, not on GitHub. No new phase work starts until the results are in. Then what the trial finds is fixed first, Phase 4 is adjusted to it, and only then is Phase 4 finished and copied. Lesson: when an answer could mean "go on" or "wait", ask |
 | D-45 | Opus 5.5 does the architecture, the design, the code and the debugging. Sonnet 5.5, at medium effort, runs every test: `npm run check` (type check, lint, unit tests), the exit checks, and crawls of the sample bank that confirm a result. Haiku 5.5, at medium effort, does file writing and copying (to the project files or the laptop), pushes to GitHub, and other small chores. Opus runs no tests, type checks or lint itself | Standing rule from the owner, 7 Dec 2026, to save tokens, made more precise the same day and restated firmly that evening: keep it for the whole project, without reminders. A thread runs on Opus and hands work out through helpers (the Agent tool with `model: sonnet` or `model: haiku` and `effort: medium`), or asks the coordinator for a Sonnet test thread. How to hand work over is in `CLAUDE.md` |
 | D-46 | The code is on GitHub at `github.com/Dhruval083/autoexplore`, branch `main`. Phase 3 was pushed there on 7 Dec 2026, before Phase 4 was copied to the laptop. Later pushes happen when the owner asks | The owner created the repository and asked for the push, 7 Dec 2026; it was done by a Haiku thread at medium effort (D-45). This settles the question D-26 left open. The laptop folder is now a git clone, so copies to it leave `.git/` alone |
+| D-47 | The bank app on localhost runs on a mock server: nothing leaves the laptop, and changes are not saved (deletes, transfers, profile edits, a new password). Its do-not-click list is the default one: Log out, `route: /auth/logout`, external links and links that open a new tab. Delete, Confirm, Submit, the Your details edits and Change password stay clickable | The owner's answers to Q-16 and Q-17, 8 Dec 2026: "everything it does stay local, no issue on executing delete steps", and a changed password or detail is not kept because the server runs on mock data. So these flows are journeys worth having, and journeys cannot change the data other journeys see (R-05). The list and what it leaves out are in `docs/SITE_NOTES.md` section 7 |
 
 ## Proposed by the planner, accepted with the plan
 
@@ -693,6 +694,125 @@ closes it. No day carries `data-timestamp`, so the tool found no days. What chan
 - **The three small buttons, one disabled and marked current**, are on the page after
   logging out (`/auth/logout`), not in the logged-in header: almost surely the language
   switch (D-29). The explorer never logs out on purpose, so it never meets them.
+
+### B-36 How form filling and journeys are built (Phase 5, design of 8 Dec 2026)
+
+The detail is in `docs/ARCHITECTURE.md`, section 7.14. The choices worth knowing:
+
+- **The main button is the last `contained` or `type=submit` button** of the dialog, or of
+  the page content outside the shell. No text is read, so it works in every language. The
+  bank's main buttons are `contained` (`docs/SITE_NOTES.md` 6a). Outlined and text buttons
+  (Go back, Cancel) stay plain clicks, which is also what keeps their paths out of the
+  journeys (D-34).
+- **A form action is keyed by its main button and the keys of its fields**, not by the
+  state. So PayNow's four tabs give four forms, and a success message that appears after
+  Save does not make a second form.
+- **Fields that already hold a value are left alone** unless a rule names them or the app
+  flags them. Edit dialogs then save what they showed, and a value the app filled in itself
+  is not broken. Dates, passwords, one-time passwords and uploads are always filled.
+- **The workspace's rules come first, then a few built-in ones.** The built-in rules are
+  generic (amount, email, passwords, number, text), so a new app needs few rules. The
+  current password is `${login.password}`, written as such: the password never lands in a
+  journey or in `data-rules.yaml`.
+- **The ladder tries an example the app gives itself first.** Many apps say "for example
+  S1234567A" in a hint or an error message. Reading it is plain text matching, no AI, and it
+  passes fields whose format no generic value fits. The page text stays in memory.
+- **Variants come from what the form shows, not from option names.** Options that show the
+  same fields are one group; a field under `try every option` is the way to split options
+  that look alike but follow different rules (the card type on the sample bank).
+- **A journey is a path to a leaf of the tree of first visits, or a path that ends with a
+  commit back to a known screen.** Screens in the middle are covered by the longer
+  journeys. Navigation-only leaves, such as a filter chip on the dashboard, are journeys
+  too: they are cheap and they check that the screen still opens.
+- **Names are made from the app's English labels, and stay stable**: the same crawl of the
+  same app writes the same files, byte for byte. The random picks use the seed's `random
+  seed` and the field's key, never the order of the crawl.
+- **Only new or changed journeys are replayed for verification**, so a second crawl of an
+  unchanged app is quick and writes nothing. Ignore lines are only ever added, so a
+  greeting that changes with the time of day is ignored from then on instead of flapping.
+- **The stuck queue is resolved with `explore --resolve`** until the control center
+  (Phase 8) gives it a page.
+- **The sample bank gains a promo code form that only a person can pass**, so the stuck
+  queue, ask mode and `--resolve` are tested against a real form.
+
+### B-37 Journeys from the crawl, as built (Phase 5.2, 8 Dec 2026)
+
+Choices made while building step 5.2, on top of B-36. The detail is in
+`docs/ARCHITECTURE.md`, section 7.14.
+
+- **A commit to a known screen off its own way goes on to the end of the flow.** The second
+  PayNow tab reaches the same review screen as the first, so without this its journey would
+  stop at the review. It now goes on through Confirm and the one-time password to the
+  result, as the answer key counts it. A commit back to a screen on its own way (Save on a
+  payee dialog, back to Pay & transfer) still ends there.
+- **The signature index lives at `.autoexplore/journeys.json`**, not in the crawl folder: a
+  new crawl sets the crawl folder aside, and the index must survive it for names to stay and
+  for gone journeys to be retired.
+- **A journey a person moved to `manual/` is not written to `generated/` again**, rather
+  than written and then overruled at run time: a second crawl then changes no file.
+- **Changing regions are found by hashes of small texts**, read by the crawl on each state's
+  first visit and again by the replay. A text that looks like a date or a time is always
+  ignored. The texts never leave the page; only an 8-character hash is kept.
+- **The replay runs the journey's steps through the runner, in the crawl's own browser**,
+  and checks the screen at each snapshot, instead of a separate `autoexplore run`. It is the
+  same steps, logged in afresh, and it lets the crawl compare texts at each snapshot. Exit
+  check AA also runs `autoexplore run` on the written journeys.
+- **`--max-journeys` counts journeys that can be planned now**, checked before each action,
+  and stops the crawl as at any other limit. Journeys are then written.
+
+### B-38 Help from a person, as built (Phase 5.3, 8 Dec 2026)
+
+Choices made while building step 5.3, on top of B-36 and D-39. The detail is in
+`docs/ARCHITECTURE.md`, section 7.14.
+
+- **Each question starts from a fresh login.** The recorder's listener can only be put into
+  a new browser context, so the crawl logs in again, clicks back to the form and fills it
+  with its own values before the person is asked. The person then only fixes what is wrong.
+- **The form counts as passed only after its main button was pressed** (a click on it, or
+  Enter) and the page then shows another state or a new success message, with no menu open.
+  Typing alone, or a page that changes while the person is still typing, is not a pass.
+- **The stuck queue stays in `crawl.json`** with the rest of the crawl, not in a file of its
+  own, and is listed for people in `reports/stuck.md`. One file to resume from, one to read.
+- **`--resolve` takes no other crawl option, refuses `--headless`, and writes no journeys.**
+  It only answers the queue; the next crawl passes those forms by the saved rules and
+  writes their journeys, so every written journey still comes from a crawl.
+- **A form a person passed is counted.** The coverage report shows how many passed forms
+  needed a person, and every crawl ends with a line of counts only (screens, forms, forms
+  passed by a person, stuck forms, clicks, logins, time). That line holds no text of the
+  app, so it can leave the bank machine; it gives the first number of the 5% goal
+  (`docs/HUMAN_EFFORT.md`, section 9) at Checkpoint B.
+
+### B-39 Two fixes found by the exit checks of Phase 5 (8 Dec 2026)
+
+- **A form is filled only where its state's own way leads.** The three edit buttons of Your
+  details open dialogs that look alike, so they are one state, reached first by the first
+  button (mobile number). The crawl had filled that state's form after arriving by the
+  second button (email address), so the journey opened the mobile number dialog and typed
+  an email address, and its replay failed. Now, when the crawl is at a state by another way,
+  it goes there again by the state's own way before it fills the form. It costs one trip
+  home and back for such a form. Telling such dialogs apart by their words would break the
+  rule that states are recognised without the app's text (P-19), so it was not chosen.
+- **An error message that flags no field still moves the ladder.** The promo code form only
+  shows a message under the form. Before, the form was parked after the first value; now the
+  text boxes whose value the tool chose by itself go down the ladder, three presses in all,
+  and the stuck queue shows the values tried. A value from a rule or from a person is never
+  changed.
+
+### B-40 Three more fixes found by the exit checks of Phase 5 (8 Dec 2026)
+
+- **In a dialog, what a text field allows is part of its identity.** The three edit buttons
+  of Your details open one dialog component whose only differences, without text, are the
+  field's limits (maximum length 11, 60 and 120). It was one state, so one journey was
+  written where the answer key has three. Now a dialog's state and screen include each text
+  field's type, keyboard, lengths and lines; pages do not, because their route already tells
+  them apart and their fields change while they are filled.
+- **A field that becomes required makes another shape.** Bank country China makes Payee
+  city required and shows no new field, so all five countries were one shape. The shape of
+  an option now also notes which fields are required, which gives the two journeys the
+  answer key lists.
+- **A journey whose last move commits ends with a commit.** The Save of Edit payee leads to a
+  state of Pay & transfer seen first right then, so its journey ended at a leaf and was not
+  counted as a commit, although it saves the payee. The ending now follows the last move.
 
 ## Alternatives looked at and not chosen
 

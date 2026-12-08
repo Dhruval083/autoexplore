@@ -3,6 +3,8 @@
 // the machine, like the run report, and are not passed on.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { formatDuration } from '../core/index.js';
+import type { ChoiceDecision } from './forms/shapes.js';
 import { pathText, SHELL_SCREEN, type Action, type CrawlState, type PathStep, type Screen } from './graph/model.js';
 
 const cell = (text: string): string => text.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim() || ' ';
@@ -45,7 +47,29 @@ export interface Totals {
   white: number;
   states: number;
   forms: number;
+  /** Form actions (variants included) that passed, those of them a person passed, and those in the stuck queue. */
+  formsPassed: number;
+  formsByPerson: number;
+  formsStuck: number;
   open: number;
+}
+
+/** Every form action of the crawl, with its screen. */
+function formActions(crawl: CrawlState): Array<[Screen, Action]> {
+  const found: Array<[Screen, Action]> = [];
+  for (const screen of Object.values(crawl.screens).sort((a, b) => a.order - b.order)) {
+    for (const action of Object.values(screen.actions).sort((a, b) => a.order - b.order)) if (action.form) found.push([screen, action]);
+  }
+  return found;
+}
+
+/** How a dropdown or radio group was treated, in words: "6 options, 2 shapes, 2 variants". */
+export function decisionWords(decision: ChoiceDecision): string {
+  if (decision.treatment === 'data list') return `${decision.options} options, a data list: option ${decision.groups[0]?.[0] ?? 1} picked with the random seed`;
+  const variants = decision.variants.length;
+  const shapes = decision.groups.length;
+  if (decision.treatment === 'every option') return `${decision.options} options, every option tried ("try every option"): ${variants} variants`;
+  return `${decision.options} options, ${shapes} ${shapes === 1 ? 'shape' : 'shapes'}: ${variants === 1 ? 'only values, no variant' : `${variants} variants`}`;
 }
 
 export function totalsOf(crawl: CrawlState): Totals {
@@ -58,8 +82,25 @@ export function totalsOf(crawl: CrawlState): Totals {
     white: screens.filter((screen) => screen.kind === 'white').length,
     states: Object.keys(crawl.states).length,
     forms: screens.filter((screen) => screen.form && Object.keys(screen.form.fields).length > 0).length,
+    formsPassed: formActions(crawl).filter(([, action]) => action.status === 'done').length,
+    formsByPerson: formActions(crawl).filter(([, action]) => action.status === 'done' && action.byPerson === true).length,
+    formsStuck: formActions(crawl).filter(([, action]) => action.status === 'stuck').length,
     open,
   };
+}
+
+/** The crawl in numbers only: no text of the app, so it can be passed on (Checkpoint B). */
+export function numbersLine(crawl: CrawlState): string {
+  const totals = totalsOf(crawl);
+  const screens = totals.pages + totals.overlays + totals.white;
+  return [
+    `${screens} screens (${totals.pages} pages, ${totals.overlays} dialogs and menus, ${totals.white} white pages)`,
+    `${totals.formsPassed} forms passed, ${totals.formsByPerson} of them by a person`,
+    `${totals.formsStuck} in the stuck queue`,
+    `${crawl.counters.actions} clicks`,
+    `${crawl.counters.freshLogins} fresh logins`,
+    formatDuration(crawl.elapsedMs),
+  ].join('; ');
 }
 
 export function coverageMarkdown(crawl: CrawlState): string {
@@ -80,7 +121,10 @@ export function coverageMarkdown(crawl: CrawlState): string {
         ['Time spent crawling', minutes(crawl.elapsedMs)],
         ['Screens found', `${totals.pages + totals.overlays + totals.white}: ${totals.pages} pages, ${totals.overlays} dialogs and menus, ${totals.white} white pages`],
         ['States of those screens', String(totals.states)],
-        ['Forms reached that need input (filled from Phase 5)', String(totals.forms)],
+        ['Screens with fields', String(totals.forms)],
+        ['Forms passed (variants counted)', String(totals.formsPassed)],
+        ['Of those, passed by a person', String(totals.formsByPerson)],
+        ['Forms in the stuck queue', String(totals.formsStuck)],
         ['Clicks', String(crawl.counters.actions)],
         ['Fresh logins', String(crawl.counters.freshLogins)],
         ['Actions still to try', String(totals.open)],
@@ -111,10 +155,45 @@ export function coverageMarkdown(crawl: CrawlState): string {
   if (crawl.whitePages.length === 0) lines.push('None.');
   else lines.push(...table(['Address', 'Reached by', 'What the app reported'], crawl.whitePages.map((page) => [page.route, pathText(page.path), page.errors.join('; ')])));
 
-  const forms = screens.filter((screen) => screen.form);
-  lines.push('', '## Forms reached that need input', '', 'Form filling comes in Phase 5. Until then the crawl stops at these forms.', '');
+  const forms = formActions(crawl);
+  lines.push('', '## Forms', '', 'Each form is filled by the data rules and passed with its main button. A variant is the same form with another option that shows other fields.', '');
   if (forms.length === 0) lines.push('None.');
-  else lines.push(...table(['Screen', 'Address', 'Fields', 'Buttons that stay disabled'], forms.map((screen) => [screen.name, screen.route, formWords(screen).replace('needs input: ', ''), screen.form?.disabled.join(', ') ?? ''])));
+  else {
+    const result = (action: Action): string => {
+      if (action.status === 'done') return `passed${action.byPerson ? ' by a person' : ''}: ${action.to ? (crawl.screens[crawl.states[action.to]?.screen ?? '']?.name ?? 'another screen') : 'another screen'}${action.alert ? ', with a success message' : ''}`;
+      if (action.status === 'stuck') return `stuck: ${action.note ?? ''}`;
+      if (action.status === 'untried' || action.status === 'doing') return 'not tried yet';
+      return action.note ? `${action.status}: ${action.note}` : action.status;
+    };
+    lines.push(...table(['Screen', 'Address', 'Form', 'Fields', 'Result'], forms.map(([screen, action]) => [screen.name, screen.route, action.form?.variant ? `${action.form.variant.label}: ${action.form.variant.shown}` : action.label, formWords(screen).replace('needs input: ', ''), result(action)])));
+  }
+
+  const decided = screens.filter((screen) => (screen.form?.choices?.length ?? 0) > 0);
+  lines.push('', '## Dropdowns and radio groups', '', 'Options that show the same fields are only values; other fields make a variant with its own journey (7.6). `try every option` and `pick one at random` in the seed overrule this.', '');
+  if (decided.length === 0) lines.push('None.');
+  else lines.push(...table(['Screen', 'Field', 'Decision'], decided.flatMap((screen) => (screen.form?.choices ?? []).map((decision) => [screen.name, decision.label, decisionWords(decision)]))));
+
+  lines.push('', '## Journeys', '', 'Written to journeys/generated/ after the crawl. A new or changed journey is replayed once from a fresh login first; one whose replay failed is in journeys/generated/_unverified/ instead. A journey copied to journeys/manual/ is run in place of its generated file and never touched.', '');
+  const journeys = crawl.journeys ?? [];
+  if (journeys.length === 0) lines.push(crawl.status === 'finished' || crawl.status === 'stopped' ? 'None.' : 'Written when the crawl finishes or stops at a limit.');
+  else lines.push(...table(['Journey', 'File', 'Result'], journeys.map((journey) => [journey.title, journey.file, journey.reason ? `${journey.status}: ${journey.reason}` : journey.status])));
+
+  lines.push('', '## Stuck queue', '', 'Forms the rules could not pass. A person fills each once: in ask mode during the crawl, or with "autoexplore explore --resolve". What they type is saved as a rule.', '');
+  if (crawl.stuck.length === 0) lines.push('None.');
+  else {
+    lines.push(
+      ...table(
+        ['Screen', 'Reached by', 'Why', 'Values tried', 'Picture'],
+        crawl.stuck.map((entry) => [
+          name(entry.screen),
+          pathText(entry.path),
+          entry.resolved ? `${entry.why} (resolved by a person)` : entry.why,
+          entry.fields.map((field) => `${field.label}: ${field.tried.join(', ')}`).join('; '),
+          entry.picture ?? '',
+        ]),
+      ),
+    );
+  }
 
   lines.push('', '## Links that open a new tab (not followed)', '');
   if (crawl.newTabLinks.length === 0) lines.push('None.');
@@ -182,11 +261,47 @@ export function worklistMarkdown(crawl: CrawlState): string {
   ].join('\n');
 }
 
-export function writeCoverage(reportsFolder: string, crawl: CrawlState): { coverage: string; worklist: string } {
+/**
+ * reports/stuck.md: the forms the rules could not pass, each with the clicks that reach it,
+ * its fields, the values tried (masked) and its picture, and how a person passes it (7.14).
+ */
+export function stuckMarkdown(crawl: CrawlState): string {
+  const open = crawl.stuck.filter((entry) => !entry.resolved);
+  const resolved = crawl.stuck.filter((entry) => entry.resolved);
+  const lines = [
+    '# Forms the explorer could not pass',
+    '',
+    'This page shows the app\'s own text. It is for you, not for passing on.',
+    '',
+    open.length === 0
+      ? 'None is waiting.'
+      : 'Run "autoexplore explore --resolve": a browser window goes to each form below and fills what the rules give. You fix the rest and press the main button. What you type is saved in data-rules.yaml as a rule for that field of that screen, so the next crawl passes the form by itself.',
+  ];
+  open.forEach((entry, index) => {
+    const screen = crawl.screens[entry.screen];
+    lines.push('', `## ${index + 1}. ${screen?.name ?? entry.screen}`, '');
+    lines.push(`- Address: ${screen?.route ?? ''}`);
+    lines.push(`- Reached by: ${pathText(entry.path)}`);
+    lines.push(`- Why it is here: ${entry.why}`);
+    if (entry.picture) lines.push(`- Picture: ${entry.picture}`);
+    if (entry.fields.length > 0) {
+      lines.push('', ...table(['Field', 'Kind', 'Values tried'], entry.fields.map((field) => [field.label, field.kind, field.tried.join(', ')])));
+    }
+  });
+  if (resolved.length > 0) {
+    lines.push('', '## Filled by a person', '', 'Passed once by a person; the next crawl passes them by the rules that were saved.', '');
+    for (const entry of resolved) lines.push(`- ${crawl.screens[entry.screen]?.name ?? entry.screen}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+export function writeCoverage(reportsFolder: string, crawl: CrawlState): { coverage: string; worklist: string; stuck: string } {
   mkdirSync(reportsFolder, { recursive: true });
   const coverage = path.join(reportsFolder, 'coverage.md');
   const worklist = path.join(reportsFolder, 'testid-worklist.md');
+  const stuck = path.join(reportsFolder, 'stuck.md');
   writeFileSync(coverage, coverageMarkdown(crawl), 'utf8');
   writeFileSync(worklist, worklistMarkdown(crawl), 'utf8');
-  return { coverage, worklist };
+  writeFileSync(stuck, stuckMarkdown(crawl), 'utf8');
+  return { coverage, worklist, stuck };
 }

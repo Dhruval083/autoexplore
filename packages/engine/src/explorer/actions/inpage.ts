@@ -22,6 +22,10 @@ export interface PageItem {
   link: { newTab: boolean; external: boolean; path: string | null; address: string } | null;
   /** Set for an item of a list (7.7): how many items the list has, and which one this is, from 0. */
   list: { size: number; index: number } | null;
+  /** A button Material UI draws as `contained`, or a submit button: the main button of a form is the last one (7.14). */
+  primary: boolean;
+  /** For a text field: what it allows, with no text (type, keyboard, lengths, lines). Tells look-alike dialogs apart (7.13). */
+  limits?: string;
 }
 
 export interface PageLook {
@@ -41,6 +45,7 @@ export function discoverMain(): void {
     __autoexplore?: InPageApi;
     __autoexploreTools?: InPageTools;
     __autoexploreDiscover?: (rowsPerList?: number) => PageLook | null;
+    __autoexploreRegion?: () => { element: Element; region: 'overlay' | 'main' } | null;
   };
 
   const SHELL = 'header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]';
@@ -157,6 +162,29 @@ export function discoverMain(): void {
     return { newTab: (anchor.getAttribute('target') ?? '').toLowerCase() === '_blank', external, path: nowhere ? null : tools.linkPath(anchor), address: nowhere ? '' : address };
   }
 
+  /** What a text field allows, with no text: its type, keyboard, lengths and lines. Null for other elements. */
+  function limitsOf(element: Element): string | null {
+    const input = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element : element.querySelector('input:not([type="hidden"]), textarea');
+    if (!input) return null;
+    const type = input instanceof HTMLTextAreaElement ? 'lines' : (input.getAttribute('type') ?? 'text').toLowerCase();
+    return [type, input.getAttribute('inputmode') ?? '', input.getAttribute('maxlength') ?? '', input.getAttribute('minlength') ?? ''].join('|');
+  }
+
+  /** A button drawn as the main one: Material UI's `contained` variant, or a submit button. */
+  function isPrimary(element: Element): boolean {
+    if (element.classList.contains('MuiButton-contained')) return true;
+    return element.tagName === 'BUTTON' && (element.getAttribute('type') ?? '').toLowerCase() === 'submit';
+  }
+
+  /** The part of the page a form lives in: the open dialog, otherwise the content of the page. */
+  host.__autoexploreRegion = () => {
+    const tools = host.__autoexploreTools;
+    if (!tools) return null;
+    const overlay = overlayOf(tools);
+    if (overlay) return overlay.kind === 'dialog' ? { element: overlay.element, region: 'overlay' } : null;
+    return { element: tools.contentRoot() ?? document.body, region: 'main' };
+  };
+
   host.__autoexploreDiscover = (rowsPerList = 1) => {
     const tools = host.__autoexploreTools;
     const api = host.__autoexplore;
@@ -222,6 +250,8 @@ export function discoverMain(): void {
           testId: Boolean(tools.testIdOf(element)),
           link: linkOf(tools, element),
           list: listNote,
+          primary: !field && kind === 'button' && isPrimary(element),
+          ...(kind === 'textbox' && limitsOf(element) !== null ? { limits: limitsOf(element) as string } : {}),
         });
       }
     }

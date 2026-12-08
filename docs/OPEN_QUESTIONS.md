@@ -19,6 +19,10 @@ open, and it has a safe default.
 
 Nothing open. Q-05 to Q-08 and Q-15 are answered (see "Answered" below).
 
+### Needed before Checkpoint B (first explore on the bank app)
+
+Nothing open. Q-16 and Q-17 are answered (see "Answered" below).
+
 ### Needed before Phase 9 (Applitools)
 
 | # | Question | Default if unanswered |
@@ -47,6 +51,8 @@ Nothing open. Q-12 to Q-14 are answered (see "Answered" below).
 | Q-13 | Is a login needed for every journey, or may one login be reused across a run? | One login can be reused across a run. A journey run alone logs in first | D-36 |
 | Q-14 | Roughly how many screens does the real app have? | About 300 to 400 | D-37 |
 | Q-15 | Do back and refresh log out only on a white page or anywhere after login, and does a typed address log out too? | All three log out, everywhere in the app | D-42 |
+| Q-16 | Does the bank app on localhost keep everything on the laptop? (asked 8 Dec 2026) | Yes: it runs on a mock server and nothing leaves the laptop. Delete steps are fine to run (8 Dec 2026) | D-47 |
+| Q-17 | Which other items change how you log in or where codes are sent? (asked 8 Dec 2026) | None matter: the server is a mock, so a new password or changed details are not kept (8 Dec 2026) | D-47 |
 
 ## Risks
 
@@ -56,7 +62,7 @@ Nothing open. Q-12 to Q-14 are answered (see "Answered" below).
 | R-02 | The bank's components are not stock Material UI (confirmed by the owner, D-38): select, date picker, autocomplete, OTP | Adapters fail on the real app though they pass on the mock | `doctor` gives a first summary of what the tool recognises; `probe` gives the detail, shared as a photo; Checkpoint A comes before the explorer is built; adapters are small and replaceable |
 | R-03 | Without AI some forms cannot be passed by rules (conditional fields, values only the mock accepts) | Human help above 5% at first | A person is asked at that moment, or the form is parked in the stuck queue, so the crawl never stalls (D-39); every fix becomes a rule; effort measured at Checkpoint B |
 | R-04 | State explosion: tabs, options and lists multiply paths | Crawl takes days or never ends | Shape comparison tells a real variant from a mere value, and options with the same shape are grouped (P-22); repeated-item collapse; option caps; budgets; resumable graph; every decision listed in the coverage report |
-| R-05 | Mock data may change as journeys run (deletes, transfers), and one login is shared across a run (D-36) | Journeys pass alone but fail in sequence, or the reverse | Verification replay of each journey with a fresh login; a fresh login after every failed journey; `--fresh-login` to rule the shared session out; report order-dependent failures. A reset hook can be added if the mock gets one |
+| R-05 | Mock data may change as journeys run (deletes, transfers), and one login is shared across a run (D-36) | Journeys pass alone but fail in sequence, or the reverse | On the bank app the mock server keeps no change (D-47), so this applies to the sample bank more than to the bank. Verification replay of each journey with a fresh login; a fresh login after every failed journey; `--fresh-login` to rule the shared session out; report order-dependent failures. A reset hook can be added if the mock gets one |
 | R-06 | Applitools connection from the bank laptop (proxy, Kerberos). The Ultrafast Grid uploads the page's HTML and resources, which is more traffic than a picture (D-41) | Snapshots cannot upload | Local screenshot always works; provider is optional; settings reuse the existing tests' setup; classic mode stays available as a fallback |
 | R-07 | Applitools volume and false differences from values that change every run | Cost, noise | Ignore regions from the double-visit check, written as `ignore:` lines on `snapshot` steps; optional per-screen de-duplication |
 | R-08 | Lazy micro-frontends make first loads slow, or a failed remote looks like a missing mock | False "blank page" reports | Automatic wait-until-quiet; a longer limit for the first visit to each area; a configurable list of the app's own loading indicators; `wait for:`, `wait until gone:` and `timeout:` in journeys (D-40); never a reload; console and network errors recorded beside each blank page |

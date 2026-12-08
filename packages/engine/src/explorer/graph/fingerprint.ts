@@ -27,6 +27,10 @@ export interface FoundItem {
   textOnly: boolean;
   link: { newTab: boolean; external: boolean; path: string | null; address: string } | null;
   list: { id: string; size: number } | null;
+  /** A `contained` or submit button: the last one of a region is its form's main button (7.14). */
+  primary: boolean;
+  /** For a text field: what it allows, with no text. Part of a dialog's identity. */
+  limits?: string;
 }
 
 export interface Observation {
@@ -95,17 +99,22 @@ export function observe(look: PageLook, writeFallbacks: 'when weak' | 'always'):
       textOnly: item.description.targets.length === 0,
       link: item.link,
       list,
+      primary: item.primary,
+      ...(item.limits !== undefined ? { limits: item.limits } : {}),
     };
   });
 
   const route = routePattern(look.path);
   const content = items.filter((item) => item.region !== 'shell');
-  const entries = Array.from(new Set(content.map((item) => `${item.region}:${item.kind}:${item.textFreeKey}`))).sort();
+  // In a dialog, what a text field allows is part of its identity: one dialog component opened
+  // by several buttons (edit the mobile number, the email address) differs only there (B-40).
+  const keyOf = (item: FoundItem): string => (look.overlay && item.limits !== undefined ? `${item.textFreeKey} {${item.limits}}` : item.textFreeKey);
+  const entries = Array.from(new Set(content.map((item) => `${item.region}:${item.kind}:${keyOf(item)}`))).sort();
   const stateId = `s-${hash(`${route}|${look.overlay ?? 'page'}|${entries.join('\n')}`, 12)}`;
   let screenId: string;
   let screenKind: ScreenKind;
   if (look.overlay) {
-    const inside = Array.from(new Set(content.map((item) => `${item.kind}:${item.textFreeKey}`))).sort();
+    const inside = Array.from(new Set(content.map((item) => `${item.kind}:${keyOf(item)}`))).sort();
     screenId = `${look.overlay}:${route}:${hash(inside.join('\n'), 8)}`;
     screenKind = look.overlay;
   } else {

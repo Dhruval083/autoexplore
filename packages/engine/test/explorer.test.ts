@@ -13,12 +13,12 @@ import { readYaml } from '../src/core/yaml/read.js';
 import { SetupError } from '../src/core/problems.js';
 import type { PageItem, PageLook, Region } from '../src/explorer/actions/inpage.js';
 import { forbiddenRoute, verdictFor } from '../src/explorer/actions/rules.js';
-import { coverageMarkdown, worklistMarkdown } from '../src/explorer/coverage.js';
+import { coverageMarkdown, numbersLine, worklistMarkdown } from '../src/explorer/coverage.js';
 import { observe, routePattern, type FoundItem } from '../src/explorer/graph/fingerprint.js';
 import { openActions, pickNext } from '../src/explorer/graph/frontier.js';
-import { emptyCrawl, pathText, SHELL_SCREEN, type CrawlState, type PathStep } from '../src/explorer/graph/model.js';
+import { emptyCrawl, pathText, samePath, SHELL_SCREEN, type CrawlState, type PathStep } from '../src/explorer/graph/model.js';
 import { appendLog, crawlFiles, loadCrawl, readLog, saveCrawl, setAside } from '../src/explorer/graph/store.js';
-import { areaOf, recordState, type UpdateOptions } from '../src/explorer/graph/update.js';
+import { areaOf, formOf, recordState, type UpdateOptions } from '../src/explorer/graph/update.js';
 
 // ---------------------------------------------------------------- helpers
 
@@ -36,6 +36,8 @@ interface ItemOptions {
   text?: string;
   link?: PageItem['link'];
   list?: PageItem['list'];
+  limits?: string;
+  primary?: boolean;
 }
 
 /** One element as the page script reports it. */
@@ -45,11 +47,13 @@ function item(kind: Kind, label: string, targets: string[], more: ItemOptions = 
     kind,
     region: more.region ?? 'main',
     field: more.field ?? false,
+    primary: more.primary ?? false,
     enabled: more.enabled ?? true,
     description,
     testId: more.testId ?? targets.some((target) => target.startsWith('testid=') && !target.includes('>')),
     link: more.link ?? null,
     list: more.list ?? null,
+    ...(more.limits !== undefined ? { limits: more.limits } : {}),
   };
 }
 
@@ -291,6 +295,35 @@ describe('recording what the crawl saw', () => {
     expect(Object.values(note.screen.actions).map((action) => action.label)).toEqual(['Go back']);
   });
 
+  it('makes the main button of a form one form action, keyed by the button and the shape of the fields', () => {
+    const fields = [
+      item('textbox', 'Amount', ['testid=amount'], { field: true }),
+      item('select', 'Purpose', ['testid=purpose'], { field: true }),
+    ];
+    const buttons = [item('button', 'Go back', ['form > button[1]']), item('button', 'Next', ['testid=next'], { primary: true, enabled: false })];
+    const observation = observe(look('/transferOther', [...MENU, ...fields, ...buttons]), 'when weak');
+    const form = formOf(observation);
+    expect(form?.main.label).toBe('Next');
+    expect(form?.fields.map((field) => field.label)).toEqual(['Amount', 'Purpose']);
+    expect(form?.key).toMatch(/^form: testid=next \[[0-9a-f]{8}\]$/);
+    // Text in the fields changes nothing; another field changes the key.
+    const typed = observe(look('/transferOther', [...MENU, item('textbox', 'Amount', ['testid=amount'], { field: true, text: 'text=25.00' }), fields[1]!, ...buttons]), 'when weak');
+    expect(formOf(typed)?.key).toBe(form?.key);
+    const more = observe(look('/transferOther', [...MENU, ...fields, item('textbox', 'Please specify', ['testid=specify'], { field: true }), ...buttons]), 'when weak');
+    expect(formOf(more)?.key).not.toBe(form?.key);
+
+    const crawl = smallCrawl();
+    const note = recordState(crawl, observation, 'Transfer', [step('Pay & transfer', 'testid=nav-pay')], OPTIONS);
+    const action = note.screen.actions[form!.key];
+    // A main button that waits for the fields is not a disabled button: the form action presses it.
+    expect(action).toMatchObject({ kind: 'form', label: 'Next', status: 'untried' });
+    expect(action?.form?.fields).toHaveLength(2);
+    expect(note.screen.form?.disabled).toEqual([]);
+    // No main button, or no fields: no form action.
+    expect(formOf(observe(look('/x', [...fields, buttons[0]!]), 'when weak'))).toBeNull();
+    expect(formOf(observe(look('/x', [buttons[1]!]), 'when weak'))).toBeNull();
+  });
+
   it('keeps the shortest path to a state, and tries what is too deep once it is met closer to home', () => {
     const crawl = smallCrawl();
     const deep: UpdateOptions = { ...OPTIONS, stepsPerJourney: 2 };
@@ -367,21 +400,56 @@ describe('the saved crawl state', () => {
 
     setAside(files);
     expect(loadCrawl(files)).toBeNull();
-    expect(readFileSync(path.join(files.previous, 'crawl.json'), 'utf8')).toContain('"version": 1');
+    expect(readFileSync(path.join(files.previous, 'crawl.json'), 'utf8')).toContain('"version": 2');
   });
 
   it('refuses a state it cannot read, or one from another version', () => {
     folder = mkdtempSync(path.join(tmpdir(), 'autoexplore-crawl-'));
     const files = crawlFiles(folder);
     saveCrawl(files, smallCrawl());
-    writeFileSync(files.state, '{ "version": 2 }', 'utf8');
+    writeFileSync(files.state, '{ "version": 3 }', 'utf8');
     expect(() => loadCrawl(files)).toThrow(SetupError);
     writeFileSync(files.state, '{ half', 'utf8');
     expect(() => loadCrawl(files)).toThrow(/--fresh/);
   });
+
+  it('reads a state saved before forms were filled, with an empty stuck queue', () => {
+    folder = mkdtempSync(path.join(tmpdir(), 'autoexplore-crawl-'));
+    const files = crawlFiles(folder);
+    saveCrawl(files, smallCrawl());
+    const old: Record<string, unknown> = { ...smallCrawl(), version: 1 };
+    delete old.stuck;
+    writeFileSync(files.state, JSON.stringify(old), 'utf8');
+    const loaded = loadCrawl(files);
+    expect(loaded?.version).toBe(2);
+    expect(loaded?.stuck).toEqual([]);
+  });
 });
 
 // ---------------------------------------------------------------- the reports
+
+describe('dialogs that look alike', () => {
+  it('are told apart by what their text field allows, while pages are not', () => {
+    const dialog = (max: string, overlay: PageLook['overlay'] = 'dialog') =>
+      observe(look('/yourDetails', [item('textbox', 'Mobile number', ['testid=details-edit-value'], { field: true, region: overlay ? 'overlay' : 'main', limits: `text||${max}|` }), item('button', 'Save', ['testid=details-edit-save'], { region: overlay ? 'overlay' : 'main', primary: true })], overlay), 'when weak');
+    expect(dialog('11').screenId).not.toBe(dialog('60').screenId);
+    expect(dialog('11').stateId).not.toBe(dialog('60').stateId);
+    expect(dialog('11').screenId).toBe(dialog('11').screenId);
+    expect(dialog('11', null).stateId).toBe(dialog('60', null).stateId);
+  });
+});
+
+describe('the way a state was reached', () => {
+  it('is the same way when commands, first targets and lines match, whatever the labels', () => {
+    const own = [step('link 5', 'testid=nav-profile'), step('icon button 1', 'main > icon button[1]', 'Your details')];
+    const other = [step('link 5', 'testid=nav-profile'), step('icon button 2', 'main > icon button[2]', 'Your details')];
+    expect(samePath(own, [step('Profile', 'testid=nav-profile'), step('Edit', 'main > icon button[1]', 'Details')])).toBe(true);
+    expect(samePath(own, other)).toBe(false);
+    expect(samePath(own, own.slice(0, 1))).toBe(false);
+    expect(samePath([{ ...own[0]!, command: 'fill', details: { with: 'a' } }], [{ ...own[0]!, command: 'fill', details: { with: 'b' } }])).toBe(false);
+    expect(samePath([], [])).toBe(true);
+  });
+});
 
 describe('the coverage report and the worklist', () => {
   it('counts screens, lists white pages with their path, and says why the crawl ended', () => {
@@ -396,6 +464,23 @@ describe('the coverage report and the worklist', () => {
     expect(text).toContain('| /transferLimits | Pay & transfer > Update transfer limits | The app reported: boom |');
     expect(text).toContain('| Top menu | Log out | on the do-not-click list (line 5) |');
     expect(pathText([])).toBe('(home)');
+  });
+
+  it('counts the forms a person passed, and gives the crawl in numbers with no text of the app', () => {
+    const crawl = smallCrawl();
+    const pay = crawl.screens['page:/paymentTransfer']!;
+    const form = { fields: [] };
+    pay.actions['form: Next [aaaa1111]'] = { key: 'form: Next [aaaa1111]', label: 'Next', kind: 'form', targets: ['testid=next'], status: 'done', seenIn: [], order: 50, form, to: crawl.home!, byPerson: true };
+    pay.actions['form: Apply [bbbb2222]'] = { key: 'form: Apply [bbbb2222]', label: 'Apply', kind: 'form', targets: ['testid=apply'], status: 'stuck', note: 'No value was accepted.', seenIn: [], order: 51, form };
+    crawl.elapsedMs = 125_000;
+    const text = coverageMarkdown(crawl);
+    expect(text).toContain('| Forms passed (variants counted) | 1 |');
+    expect(text).toContain('| Of those, passed by a person | 1 |');
+    expect(text).toContain('| Forms in the stuck queue | 1 |');
+    expect(text).toContain('passed by a person: Home');
+    const numbers = numbersLine(crawl);
+    expect(numbers).toMatch(/^2 screens \(2 pages, 0 dialogs and menus, 0 white pages\); 1 forms passed, 1 of them by a person; 1 in the stuck queue; 0 clicks; 0 fresh logins; /);
+    for (const word of ['Pay', 'Next', 'Apply', 'Home', 'Alex']) expect(numbers).not.toContain(word);
   });
 
   it('lists elements with no test id, those found only by text first, with a suggested id', () => {

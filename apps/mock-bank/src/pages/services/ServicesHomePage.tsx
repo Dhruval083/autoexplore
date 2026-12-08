@@ -46,7 +46,10 @@ const sections: Array<{ heading: StringKey; cards: ServiceCard[] }> = [
   },
   {
     heading: 'services.section.payments',
-    cards: [{ label: 'services.standing', to: '/standingInstruction' }],
+    cards: [
+      { label: 'services.standing', to: '/standingInstruction' },
+      { label: 'services.promo', to: '/promoRedeem', testId: 'services-promo' },
+    ],
   },
 ];
 

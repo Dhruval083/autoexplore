@@ -144,6 +144,14 @@ export const flows: FlowDef[] = [
     otp: false,
     notes: 'Opened with a pencil button that has no text, no label and no test id.',
   },
+  {
+    id: 'promo-redeem',
+    name: 'Redeem a promo code',
+    area: 'services',
+    path: ['dashboard', 'servicesHome', 'promoRedeem'],
+    otp: false,
+    notes: 'Takes only the code DEMO-2026 and gives no hint about it: no rule can pass it, so a person must (the stuck queue).',
+  },
 ];
 
 export interface NegativeCase {
@@ -312,4 +320,5 @@ export const crossRules: CrossRule[] = [
   { screen: 'notifications', rule: 'Save is disabled until a setting was changed.' },
   { screen: 'otpDialog', rule: 'Submit is disabled until all six boxes hold a digit. Any six digits are accepted.' },
   { screen: 'payeeEditDialog', rule: 'Save is disabled while the name is empty.' },
+  { screen: 'promoRedeem', rule: 'Only the code DEMO-2026 is accepted; any other code shows an error after Apply.', message: 'err.promo' },
 ];

@@ -5,8 +5,8 @@ import path from 'node:path';
 import type { WorkspacePaths } from '../config/workspace.js';
 import { parseJourneyText, type ParsedFile } from './parse.js';
 
-/** Folders whose files are never run: journeys the last re-explore could no longer reach. */
-const SKIPPED_FOLDERS = new Set(['_retired', 'node_modules']);
+/** Folders whose files are never run: journeys the last crawl could no longer reach, and journeys whose replay failed. */
+const SKIPPED_FOLDERS = new Set(['_retired', '_unverified', 'node_modules']);
 
 export function isYamlFile(file: string): boolean {
   return /\.ya?ml$/i.test(file);
