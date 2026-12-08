@@ -44,7 +44,7 @@ clicks and not URL structure.
 | Pay & transfer | `/payNow` | Transfer via PayNow | Four tabs with different fields |
 | Pay & transfer | `/reviewAndConfirm/paynow` | Review and confirm | OTP dialog opens on Confirm |
 | Pay & transfer | `/transferResult/paynow` | Successful | End screen |
-| Pay & transfer | `/transferToOwnAccount` | Transfer to my UOB accounts | Two selects, amount, date picker |
+| Pay & transfer | `/transferToOwnAccount` | Transfer to my accounts | Two selects, amount, date picker |
 | Pay & transfer | `/transferToOtherAccount` | Transfer to other account | Autocomplete for bank, purpose select |
 | Pay & transfer | `/transferOverseas` | Enter payee's details | Long form, breadcrumb three levels deep |
 | Wealth | `/wealthHome` | Wealth | Six cards |
@@ -197,6 +197,12 @@ photos) showed:
 | The autocomplete opened a `MuiAutocomplete-popper` with a `role=listbox`; 2 options, none with a value | Options are picked by position or text, as designed |
 
 Checkpoint A is closed.
+
+## 6b. Checkpoint B, first area crawl (8 Dec 2026)
+
+| What was seen | What it means | What the tool does now |
+|---|---|---|
+| The crawl of "Pay & transfer" logged in, saw the home page, found no top menu and stopped after 0 clicks; the home page's cards were all "outside area" | The pages have no `main` part (targets such as `card[3]` carry no `main >`), and the explorer left out the header of such a page | The header, nav and footer are the shell on every page (B-41). An area crawl that cannot enter its area names the top menu items it found |
 
 ## 7. Do-not-click list for the bank (agreed 8 Dec 2026, D-47)
 

@@ -814,6 +814,16 @@ Choices made while building step 5.3, on top of B-36 and D-39. The detail is in
   state of Pay & transfer seen first right then, so its journey ended at a leaf and was not
   counted as a commit, although it saves the payee. The ending now follows the last move.
 
+### B-41 A page with no main part keeps its header as the shell (Checkpoint B, 8 Dec 2026)
+
+The first area crawl on the bank app logged in, found nothing in "Pay & transfer" and
+stopped. Its targets carry no `main >`, so the bank's pages have no `main` part: the whole
+body is the content. On such a page the explorer's page script left out everything inside
+the header and added no shell part for it, so the top menu was never seen and every action
+of the home page was outside the area. Now the outermost header, nav and footer parts are
+the shell whether or not the page has a main part. When an area crawl still cannot enter
+its area, it says so and names the top menu items it found.
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |

@@ -201,8 +201,11 @@ export function discoverMain(): void {
       scopes.push({ element: overlay.element, region: 'overlay' });
     } else {
       scopes.push({ element: root, region: 'main' });
+      // The outermost header, nav and footer parts outside the content. A page with no main
+      // part has the whole body as its content: its header and menu are still the shell.
       for (const shell of Array.from(document.querySelectorAll(SHELL))) {
-        if (!root.contains(shell) && !shell.parentElement?.closest(SHELL)) scopes.push({ element: shell, region: 'shell' });
+        if (shell.parentElement?.closest(SHELL)) continue;
+        if (root === document.body || !root.contains(shell)) scopes.push({ element: shell, region: 'shell' });
       }
     }
     const shell = Array.from(document.querySelectorAll(SHELL)).some((element) => tools.isVisible(element));

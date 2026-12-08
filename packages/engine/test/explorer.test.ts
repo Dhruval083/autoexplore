@@ -13,7 +13,7 @@ import { readYaml } from '../src/core/yaml/read.js';
 import { SetupError } from '../src/core/problems.js';
 import type { PageItem, PageLook, Region } from '../src/explorer/actions/inpage.js';
 import { forbiddenRoute, verdictFor } from '../src/explorer/actions/rules.js';
-import { coverageMarkdown, numbersLine, worklistMarkdown } from '../src/explorer/coverage.js';
+import { areaProblem, coverageMarkdown, numbersLine, worklistMarkdown } from '../src/explorer/coverage.js';
 import { observe, routePattern, type FoundItem } from '../src/explorer/graph/fingerprint.js';
 import { openActions, pickNext } from '../src/explorer/graph/frontier.js';
 import { emptyCrawl, pathText, samePath, SHELL_SCREEN, type CrawlState, type PathStep } from '../src/explorer/graph/model.js';
@@ -481,6 +481,17 @@ describe('the coverage report and the worklist', () => {
     const numbers = numbersLine(crawl);
     expect(numbers).toMatch(/^2 screens \(2 pages, 0 dialogs and menus, 0 white pages\); 1 forms passed, 1 of them by a person; 1 in the stuck queue; 0 clicks; 0 fresh logins; /);
     for (const word of ['Pay', 'Next', 'Apply', 'Home', 'Alex']) expect(numbers).not.toContain(word);
+  });
+
+  it('says why a crawl of one area could not enter it, naming the top menu items found', () => {
+    const crawl = smallCrawl();
+    expect(areaProblem(crawl)).toBeNull();
+    crawl.area = 'Pay & transfer';
+    expect(areaProblem(crawl)).toBeNull();
+    crawl.area = 'Payments';
+    expect(areaProblem(crawl)).toMatch(/^No item of the top menu is called "Payments".*"Pay & transfer"/);
+    crawl.screens[SHELL_SCREEN]!.actions = {};
+    expect(areaProblem(crawl)).toMatch(/^No top menu was found/);
   });
 
   it('lists elements with no test id, those found only by text first, with a suggested id', () => {

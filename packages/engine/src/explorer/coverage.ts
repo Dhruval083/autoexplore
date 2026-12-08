@@ -89,6 +89,22 @@ export function totalsOf(crawl: CrawlState): Totals {
   };
 }
 
+/**
+ * For a crawl of one area: why it could not get into the area, or null when it could. The
+ * area is entered through the top menu item with its name; the words name the items found.
+ */
+export function areaProblem(crawl: CrawlState): string | null {
+  if (crawl.area === null) return null;
+  const plainText = (text: string): string => text.trim().replace(/\s+/g, ' ').toLowerCase();
+  const menu = Object.values(crawl.screens[SHELL_SCREEN]?.actions ?? {});
+  if (menu.some((action) => plainText(action.label) === plainText(crawl.area as string))) return null;
+  if (menu.length === 0) {
+    return `No top menu was found on the home page (a header, nav or navigation part of the page), so the area "${crawl.area}" could not be entered. "autoexplore probe --manual" on the home page shows how the page is built.`;
+  }
+  const names = Array.from(new Set(menu.map((action) => `"${action.label}"`))).join(', ');
+  return `No item of the top menu is called "${crawl.area}", so the area could not be entered. The top menu items found: ${names}. Write the area as one of these, in "entry points" of explore.seed.yaml and after --area.`;
+}
+
 /** The crawl in numbers only: no text of the app, so it can be passed on (Checkpoint B). */
 export function numbersLine(crawl: CrawlState): string {
   const totals = totalsOf(crawl);

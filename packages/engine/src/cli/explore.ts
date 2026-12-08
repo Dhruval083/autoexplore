@@ -5,7 +5,7 @@
 import { rmSync } from 'node:fs';
 import path from 'node:path';
 import { formatDuration, loadDataRules, loadSeed, parseDuration, SetupError, type Seed } from '../core/index.js';
-import { crawlApp, crawlFiles, emptyCrawl, LoginFailed, loadCrawl, makeVerifier, numbersLine, planJourneys, saveCrawl, setAside, writeCoverage, writeJourneys, type CrawlState, type JourneyOutcome } from '../explorer/index.js';
+import { areaProblem, crawlApp, crawlFiles, emptyCrawl, LoginFailed, loadCrawl, makeVerifier, numbersLine, planJourneys, saveCrawl, setAside, writeCoverage, writeJourneys, type CrawlState, type JourneyOutcome } from '../explorer/index.js';
 import { personHelper } from './ask.js';
 import { JourneyRunner, launchBrowser, Session } from '../runner/index.js';
 import { LocalScreenshots } from '../visual/index.js';
@@ -205,6 +205,8 @@ export async function exploreCommand(options: ExploreCliOptions): Promise<number
   say(`Coverage report: ${shortPath(process.cwd(), written.coverage)}`);
   say(`Elements that need a test id: ${shortPath(process.cwd(), written.worklist)}`);
   say(`In numbers, with no text of the app: ${numbersLine(crawl)}.`);
+  const outside = areaProblem(crawl);
+  if (outside) say(outside);
   if (options.resolve) {
     saveCrawl(files, crawl);
     const left = crawl.stuck.filter((entry) => !entry.resolved).length;
