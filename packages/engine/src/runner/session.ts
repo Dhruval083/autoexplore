@@ -3,6 +3,7 @@
 // which is the only way the tool ever leaves a page it cannot click its way out of.
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { InPage, installInPage, NetworkWatch, SetupError, type Config } from '../core/index.js';
+import { siteAllowed } from './sites.js';
 
 export interface BrowserChoice {
   browser: Browser;
@@ -70,6 +71,10 @@ export class Session {
   readonly appErrors: AppError[] = [];
   /** Tabs or windows the app opened by itself. They are closed at once. */
   extraPagesClosed = 0;
+  /** Requests to other sites stopped in the browser (`block other sites`). Only a count is kept. */
+  blockedRequests = 0;
+  /** Set once the app opened another page than home after a login: later logins check briefly (B-42). */
+  loginOpensElsewhere = false;
 
   constructor(config: Config, choice: BrowserChoice) {
     this.config = config;
@@ -99,6 +104,18 @@ export class Session {
     await this.end();
     const { width, height } = this.config.browser.windowSize;
     const context = await this.browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+    if (this.config.browser.blockOtherSites) {
+      // Stopped before they leave the browser: an office proxy never asks for a password (B-42).
+      const appHost = new URL(this.config.app.baseUrl).hostname;
+      const allow = this.config.browser.allowSites;
+      await context.route(
+        (address) => !siteAllowed(address, appHost, allow),
+        (route) => {
+          this.blockedRequests += 1;
+          void route.abort('blockedbyclient').catch(() => undefined);
+        },
+      );
+    }
     const script = await installInPage(context, {
       testIdAttributes: this.config.testIdAttributes,
       busyIndicators: this.config.busyIndicators.map((target) => target.segments),

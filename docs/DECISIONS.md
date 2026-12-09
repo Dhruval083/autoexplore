@@ -824,6 +824,80 @@ of the home page was outside the area. Now the outermost header, nav and footer 
 the shell whether or not the page has a main part. When an area crawl still cannot enter
 its area, it says so and names the top menu items it found.
 
+### B-42 What Checkpoint B changed (8 Dec 2026)
+
+The first crawls of one area of the bank app, on the owner's laptop, found four problems and
+one question. What each was and what changed:
+
+- **A dropdown under `pick one at random` was never picked.** The bank's dropdowns have group
+  headings among their options; a heading has the role of an option but cannot be picked.
+  The seeded pick, the probe and the ladder counted positions over every option, so they
+  could land on a heading, and the step failed. Now the count of a list also names the
+  positions that cannot be picked (disabled, read-only, a Material UI subheader), and every
+  pick is made among the others. Positions still count every option, because a journey's
+  `option:` does. Lists with no heading pick as before.
+- **An amount and a card number got `Test`.** The amount's words did not say "amount": only
+  the currency beside the value did. An amount is now also known by a currency in its label
+  or hints (the text beside the value is read as a hint), a placeholder like `0.00`, or a
+  decimal keyboard, unless its words name a count (income, quantity). A card number gets a
+  made-up number that passes the Luhn check (`4000000000000002`), never a real card. And a
+  main button that stays disabled though no field is flagged now sends the text boxes the
+  tool filled by itself down the ladder, up to three rounds, before the form is parked.
+- **Review screens were always left by Go back.** The crawl took the actions of a screen in
+  page order, and Go back comes before Confirm. Now a screen's form comes first, then its
+  main button, then the rest in page order. A main button that changes nothing at once is
+  looked at again for up to 2 seconds, so the one-time password dialog that opens once the
+  app answers is seen and filled, not closed.
+- **Ask mode and `--resolve` could not get back to the form.** Two habits of the bank app:
+  after login it opens the page that was open when the last session ended, and it remembers
+  the last tab chosen (Transfer or Pay bills) between sessions. So the login flow failed at
+  its last `on screen` check, and replayed paths missed a tab click. Changes:
+  - When the login flow fails only at its last step, an `on screen` check, away from the
+    login page, `common/go-home` brings the page home and the login counts as passed. This
+    is in the runner, so `run` and the replays that verify journeys cope too. The first such
+    login waits the whole step limit; later logins of the same run wait 3 seconds at most
+    before going home, so 40 journey replays do not pay that wait 40 times.
+  - A path is replayed one step at a time. A step that cannot be done is tried again after
+    a side step: when the page shows another state of the screen the path expects, a click
+    the crawl already made there, which led to the expected state, is made again. That click
+    is then written into the state's way, and into the ways of the states found from it
+    (unless another state has the same way, or they start with another tab of their own), so
+    the journeys click the tab they need instead of relying on the app's memory.
+  - A state keeps its known way when a shorter way only leaves clicks out of it: the app
+    remembered those clicks, and a new session would not.
+  - A state off the home screen takes a way that starts at the top menu over one that starts
+    with a click inside the home page, even when that one is shorter, and the states found
+    from it move with it. Journeys run one after another reach home by the go-home flow,
+    and home can still show a filter from the journey before, so "the second button of
+    home" was another button (the sample's "Transfer" became "Pay card bill"). The top menu
+    is the same every time.
+  - When a form cannot be read again in ask mode, the terminal says so before it is parked.
+- **Found while checking the above.** Taking forms first made the crawl fill a form right
+  after another form on the same page was saved (the second accordion of Manage
+  notifications, after the first one's Save). The page then held the saved setting, so the
+  journey, replayed from a fresh login, changed nothing and its Save stayed disabled. The
+  way the crawl came to a state now includes the forms it passed on the way, and a form is
+  filled only where that way is the state's own (B-39), so it goes there again first. And
+  a travel that ends on the state before a dialog that opens late looks again for up to 2
+  seconds, as a click does.
+- **Kept as checks.** `npm run e2e:habits` runs two small apps that behave like the bank app
+  at Checkpoint B: one opens the last page after login and makes requests to other sites;
+  the other also remembers its tab, flips it on every login, has a list with headings, an
+  amount marked only by `S$`, and a review screen whose code dialog opens late. The crawl
+  must confirm the payment and write journeys that all pass their replay.
+- **The question: is parking and starting again from login right?** Parking is right for a
+  crawl nobody watches. Starting again from login was the costly part, because a pop-up of
+  the office proxy (a password prompt of Chrome, outside the page) blocked each new
+  login and came back on every change of page. The pop-up comes from requests the app makes
+  to other sites, which go through that proxy. Now:
+  - The browser stops every request to a host other than the app's own and this computer's,
+    inside the browser, before it leaves the machine (`block other sites: yes`, the
+    default; `allow sites` names exceptions). The proxy is never asked, so it never asks
+    back, and nothing of the app's traffic leaves the machine. The tool never asks for or
+    stores the proxy password. `doctor` prints only the count of stopped requests.
+  - After parking, the crawl goes home by clicking first and logs in afresh only when that
+    fails.
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |

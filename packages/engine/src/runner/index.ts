@@ -7,4 +7,5 @@ export * from './probe.js';
 export * from './probe-report.js';
 export * from './run.js';
 export * from './session.js';
+export * from './sites.js';
 export * from './state.js';

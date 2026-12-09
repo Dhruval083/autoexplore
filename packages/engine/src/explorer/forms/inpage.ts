@@ -31,7 +31,7 @@ export interface FormField {
   enabled: boolean;
   readOnly: boolean;
   limits: FieldLimits;
-  /** Helper text, error text and placeholder. Page text: never saved. */
+  /** Helper text, error text, placeholder and the text beside the value. Page text: never saved. */
   hints: string[];
   /** A radio group: how many options it has, and which one is chosen (from 1), if any. */
   options: number | null;
@@ -106,6 +106,8 @@ export function formMain(): void {
     };
     const control = element.closest('.MuiFormControl-root, .MuiTextField-root');
     if (control) for (const helper of Array.from(control.querySelectorAll('.MuiFormHelperText-root'))) add(helper.textContent);
+    // The text beside the value, like "SGD" or "S$": it tells an amount apart (B-42).
+    if (control) for (const adornment of Array.from(control.querySelectorAll('.MuiInputAdornment-root'))) add(adornment.textContent);
     for (const id of (element.getAttribute('aria-describedby') ?? '').split(/\s+/)) {
       if (id !== '') add(document.getElementById(id)?.textContent);
     }

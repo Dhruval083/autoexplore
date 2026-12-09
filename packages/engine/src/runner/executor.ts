@@ -17,6 +17,7 @@ import {
   lookForElement,
   markPage,
   readJourneyFile,
+  routeMatches,
   settle,
   slug,
   StepFailure,
@@ -41,6 +42,8 @@ import type { Session } from './session.js';
 const FALLBACK_GRACE_MS = 1000;
 /** How long an `optional: yes` step looks for its element before it is skipped. */
 const OPTIONAL_WAIT_MS = 2000;
+/** How long the login's last check waits once the app was seen opening another page after login (B-42). */
+const LOGIN_ELSEWHERE_WAIT_MS = 3000;
 
 /** Ends the journey. Carries the step that failed and where it is written. */
 class StopJourney extends Error {
@@ -204,14 +207,57 @@ class Execution implements StepContext {
     if (!parsed.journey || hasErrors(parsed.problems)) {
       fail(`The shared flow "${name}" has mistakes.`, parsed.problems.filter((problem) => problem.severity === 'error').slice(0, 10).map((problem) => formatProblem(problem, path.relative(paths.root, file))));
     }
-    const flow = parsed.journey as JourneyFile;
+    let flow = parsed.journey as JourneyFile;
+    const last = flow.steps[flow.steps.length - 1];
+    if (name === LOGIN_FLOW && this.options.session.loginOpensElsewhere && last?.command === 'on screen') {
+      // This app opened another page after an earlier login: the last check need not wait long.
+      flow = { ...flow, steps: [...flow.steps.slice(0, -1), { ...last, timeoutMs: Math.min(last.timeoutMs ?? LOGIN_ELSEWHERE_WAIT_MS, LOGIN_ELSEWHERE_WAIT_MS) }] };
+    }
     this.flows.push(name);
+    let failure: unknown;
     try {
       for (const used of flow.use) await this.runFlow(used, step);
       await this.runSteps(flow);
+    } catch (error) {
+      failure = error;
     } finally {
       this.flows.pop();
     }
+    if (failure === undefined) return;
+    if (name === LOGIN_FLOW && (await this.homeAfterLogin(failure, flow, step))) return;
+    throw failure;
+  }
+
+  /**
+   * Some apps open the page that was open when the last session ended, not the home page, after
+   * login (B-42). When the login flow failed only at its last step, an `on screen` check, and
+   * the page is not the login page, the go-home flow brings the page home and the login counts
+   * as passed. True when it did.
+   */
+  private async homeAfterLogin(error: unknown, login: JourneyFile, step?: Step): Promise<boolean> {
+    if (!(error instanceof StopJourney) || error.flow !== LOGIN_FLOW || error.failure.code !== 'wrong screen') return false;
+    const last = login.steps[login.steps.length - 1];
+    if (!last || error.step !== last || last.command !== 'on screen') return false;
+    if (!existsSync(flowFile(this.options.workspace.paths, HOME_FLOW))) return false;
+    let where: string;
+    try {
+      where = new URL(this.page.url()).pathname;
+    } catch {
+      return false;
+    }
+    if (routeMatches(this.options.workspace.config.app.loginPage, where)) return false;
+    const failed = this.steps.filter((result) => result.status === 'failed').pop();
+    try {
+      await this.runFlow(HOME_FLOW, step);
+    } catch {
+      return false;
+    }
+    if (failed) {
+      failed.status = 'passed';
+      failed.remarks.push(`After login the app opened another page. The flow ${HOME_FLOW} brought it to the home page.`);
+    }
+    this.options.session.loginOpensElsewhere = true;
+    return true;
   }
 
   async capture(step: Step, request: { name: string; upload: boolean }): Promise<void> {

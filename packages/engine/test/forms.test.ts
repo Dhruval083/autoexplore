@@ -10,11 +10,11 @@ import { SetupError } from '../src/core/problems.js';
 import type { Kind } from '../src/core/selectors/kinds.js';
 import { readYaml } from '../src/core/yaml/read.js';
 import type { WrittenStep } from '../src/core/yaml/write.js';
-import { FormFiller, identities, type FillDeps, type FillSettings } from '../src/explorer/forms/fill.js';
+import { FormFiller, identities, usablePositions, type FillDeps, type FillSettings } from '../src/explorer/forms/fill.js';
 import type { FormField, FormLook } from '../src/explorer/forms/inpage.js';
 import { formShape, groupByShape, spreadPositions, variantsOf } from '../src/explorer/forms/shapes.js';
 import { mergePersonSteps, rulesFromAnswer } from '../src/explorer/forms/stuck.js';
-import { BUILT_IN_NEW_PASSWORD, examplesIn, firstChoice, ladderFor, lengthsIn, optionLadder, ruleFor, seededPosition, type ChoiceContext } from '../src/explorer/forms/values.js';
+import { BUILT_IN_NEW_PASSWORD, examplesIn, firstChoice, ladderFor, lengthsIn, madeUpCardNumber, optionLadder, ruleFor, seededPosition, type ChoiceContext } from '../src/explorer/forms/values.js';
 
 // ---------------------------------------------------------------- helpers
 
@@ -128,6 +128,36 @@ describe('the value a field gets', () => {
     expect(firstChoice(field('date', 'Transfer date'), CONTEXT)).toEqual({ command: 'pick date', detail: { key: 'date', value: 'tomorrow' }, source: 'kind' });
   });
 
+  it('knows an amount by its currency, its placeholder or its decimal keyboard, and a card number by its words', () => {
+    const value = (subject: FormField) => firstChoice(subject, CONTEXT)?.detail?.value;
+    expect(value(field('textbox', 'Pay', { hints: ['S$'] }))).toBe('25.00');
+    expect(value(field('textbox', 'How much (SGD)'))).toBe('25.00');
+    expect(value(field('textbox', 'How much', { hints: ['0.00'] }))).toBe('25.00');
+    expect(value(field('textbox', 'How much', { inputMode: 'decimal' }))).toBe('25.00');
+    // Words that name a count win over a currency: a yearly income is whole dollars.
+    expect(value(field('textbox', 'Yearly income (SGD)', { inputMode: 'numeric' }))).toBe('100');
+    expect(value(field('textbox', 'Reference', { inputMode: 'numeric' }))).toBe('100');
+    expect(value(field('textbox', 'Card number'))).toBe('4000000000000002');
+    expect(value(field('textbox', 'To', { testId: 'cardNo', maxLength: 15 }))).toHaveLength(15);
+    expect(firstChoice(field('textbox', 'Card number'), CONTEXT)?.source).toBe('built in');
+  });
+
+  it('makes up card numbers that pass the Luhn check', () => {
+    const luhn = (digits: string): boolean => {
+      let sum = 0;
+      for (let index = 0; index < digits.length; index += 1) {
+        let digit = Number(digits[digits.length - 1 - index]);
+        if (index % 2 === 1) digit = digit * 2 > 9 ? digit * 2 - 9 : digit * 2;
+        sum += digit;
+      }
+      return sum % 10 === 0;
+    };
+    for (const length of [12, 13, 15, 16]) {
+      expect(madeUpCardNumber(length)).toHaveLength(length);
+      expect(luhn(madeUpCardNumber(length))).toBe(true);
+    }
+  });
+
   it('leaves alone what is already right, and ticks only a required box', () => {
     expect(firstChoice(field('textbox', 'Name', { filled: true }), CONTEXT)).toBeNull();
     expect(firstChoice(field('select', 'From', { filled: true }), CONTEXT)).toBeNull();
@@ -158,6 +188,8 @@ describe('the ladder of other values', () => {
     expect(values.length).toBeLessThanOrEqual(8);
     expect(values.every((value) => value.length <= 9)).toBe(true);
     expect(optionLadder(4, ['1'])).toEqual(['2', '3', '4']);
+    // Group headings are never tried.
+    expect(optionLadder(6, ['2'], [1, 4])).toEqual(['3', '5', '6']);
   });
 
   it('picks the same seeded position on every crawl, within the list', () => {
@@ -197,6 +229,10 @@ class FakeForm {
   values: Record<string, string> = { amount: '', purpose: '', specify: '', reference: '', terms: '' };
   touched = new Set<string>();
   steps: WrittenStep[] = [];
+  /** Positions of the purpose list that cannot be picked, like group headings. */
+  headings: number[] = [];
+  /** How many purposes the list has, headings included. Position 3, or the last, adds "Please specify". */
+  purposes = 3;
 
   private valid(id: string): boolean {
     const value = this.values[id] ?? '';
@@ -206,7 +242,7 @@ class FakeForm {
   }
 
   private shows(id: string): boolean {
-    return id !== 'specify' || this.values.purpose === '3';
+    return id !== 'specify' || this.values.purpose === String(this.purposes);
   }
 
   look(): FormLook {
@@ -234,6 +270,7 @@ class FakeForm {
         this.steps.push(step);
         const id = (step.targets[0] ?? '').replace('testid=', '');
         if (!(id in this.values) || !this.shows(id)) return { ok: false, message: 'not found' };
+        if (step.command === 'select' && id === 'purpose' && this.headings.includes(Number(step.details.option))) return { ok: false, message: 'disabled' };
         if (step.command === 'fill') this.values[id] = step.details.with ?? '';
         if (step.command === 'select') this.values[id] = step.details.option ?? '';
         if (step.command === 'check') this.values[id] = 'yes';
@@ -241,7 +278,7 @@ class FakeForm {
         return { ok: true };
       },
       readForm: async () => this.look(),
-      countOptions: async (subject) => (subject.ids.testId === 'purpose' ? 3 : null),
+      countOptions: async (subject) => (subject.ids.testId === 'purpose' ? { total: this.purposes, disabled: this.headings } : null),
       targetsOf: (subject) => (subject.ids.testId ? [`testid=${subject.ids.testId}`] : []),
     };
   }
@@ -307,6 +344,28 @@ describe('filling a form', () => {
     const position = seededPosition(SETTINGS.randomSeed, 'page:/transfer|select|purpose|||purpose', 3);
     expect(random.newDecisions[0]).toMatchObject({ treatment: 'data list', groups: [[position]], variants: [] });
     expect(form.steps.filter((step) => step.targets[0] === 'testid=purpose').map((step) => step.details.option)).toEqual([String(position)]);
+  });
+
+  it('never picks a group heading: not at random, not when probing, not on the ladder', async () => {
+    expect(usablePositions({ total: 6, disabled: [1, 4] })).toEqual([2, 3, 5, 6]);
+    const random = new FakeForm();
+    random.purposes = 6;
+    random.headings = [1, 4];
+    const filler = new FormFiller(random.deps(), { ...SETTINGS, pickOneAtRandom: ['Purpose'] });
+    await filler.fill();
+    const usable = [2, 3, 5, 6];
+    const position = usable[seededPosition(SETTINGS.randomSeed, 'page:/transfer|select|purpose|||purpose', 4) - 1];
+    expect(random.steps.filter((step) => step.targets[0] === 'testid=purpose').map((step) => step.details.option)).toEqual([String(position)]);
+    expect(filler.newDecisions[0]).toMatchObject({ treatment: 'data list', options: 6, groups: [[position]] });
+
+    const probed = new FakeForm();
+    probed.purposes = 6;
+    probed.headings = [1, 4];
+    const prober = new FormFiller(probed.deps(), SETTINGS);
+    await prober.fill();
+    const tried = probed.steps.filter((step) => step.targets[0] === 'testid=purpose').map((step) => Number(step.details.option));
+    expect(tried.some((option) => option === 1 || option === 4)).toBe(false);
+    expect(prober.newDecisions[0]).toMatchObject({ treatment: 'shapes', options: 6, groups: [[2, 3, 5], [6]], variants: [2, 6] });
   });
 
   it('after an error message that flags no field, changes only the text boxes it filled by itself', async () => {

@@ -3,7 +3,8 @@
 Status: approved by the owner on 7 Dec 2026. **Phases 1 to 5 are done, and Checkpoint A
 has passed (8 Dec 2026). The explorer maps the app, fills forms, writes journeys and asks a
 person about a form it cannot pass. Checkpoint B, a crawl of one area of the bank app, is
-next and is the owner's (`docs/HUMAN_EFFORT.md`, section 8.2).**
+under way and is the owner's (`docs/HUMAN_EFFORT.md`, section 8.2); what its first round
+found is fixed (B-42).**
 Each later phase starts only when the one before it meets its exit criteria.
 
 Sizes are relative (S, M, L, XL), not dates.
@@ -412,6 +413,9 @@ the whole app (D-37) to set the limits for the full crawl.
 
 The bank's do-not-click list was agreed on 8 Dec 2026 (D-47): the default one, because the
 bank app runs on a mock server that keeps no change. It is in `docs/SITE_NOTES.md` section 7.
+
+First round, 8 Dec 2026: four problems and the office proxy's pop-up, all fixed in B-42
+(`docs/SITE_NOTES.md` section 6b). The owner reruns step 4 of section 8.2 with `--fresh`.
 
 ### Phase 6: negative journeys (M)
 

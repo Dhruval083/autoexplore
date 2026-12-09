@@ -18,7 +18,7 @@ import { observe, routePattern, type FoundItem } from '../src/explorer/graph/fin
 import { openActions, pickNext } from '../src/explorer/graph/frontier.js';
 import { emptyCrawl, pathText, samePath, SHELL_SCREEN, type CrawlState, type PathStep } from '../src/explorer/graph/model.js';
 import { appendLog, crawlFiles, loadCrawl, readLog, saveCrawl, setAside } from '../src/explorer/graph/store.js';
-import { areaOf, formOf, recordState, type UpdateOptions } from '../src/explorer/graph/update.js';
+import { areaOf, formOf, isSubsequence, recordState, type UpdateOptions } from '../src/explorer/graph/update.js';
 
 // ---------------------------------------------------------------- helpers
 
@@ -338,6 +338,50 @@ describe('recording what the crawl saw', () => {
     expect(again.screen.actions['testid=paynow-tab-uen']?.status).toBe('untried');
   });
 
+  it('keeps the known way when the shorter one only leaves a click out: the app remembered that click', () => {
+    const crawl = smallCrawl();
+    const tabs = look('/paymentTransfer', [...MENU, item('tab', 'Transfer', ['testid=tab-transfer']), item('tab', 'Pay bills', ['testid=tab-bills']), item('card', 'Pay to cards', ['testid=card-cards'])]);
+    const own = [step('Pay & transfer', 'testid=nav-pay'), step('Pay bills', 'testid=tab-bills', 'Pay & transfer')];
+    recordState(crawl, observe(tabs, 'when weak'), 'Pay & transfer', own, OPTIONS);
+    const again = recordState(crawl, observe(tabs, 'when weak'), 'Pay & transfer', own.slice(0, 1), OPTIONS);
+    expect(again.newState).toBe(false);
+    expect(samePath(again.state.path, own)).toBe(true);
+    expect(isSubsequence(own.slice(1), own)).toBe(true);
+    expect(isSubsequence([], own)).toBe(true);
+    expect(isSubsequence([step('PayNow', 'testid=card-paynow')], own)).toBe(false);
+    expect(isSubsequence([own[1]!, own[0]!], own)).toBe(false);
+  });
+
+  it('takes a way from the top menu over a shorter one from inside home, and moves the states found from it', () => {
+    const crawl = smallCrawl();
+    const own = look('/transferOwn', [...MENU, item('textbox', 'Amount', ['testid=amount'], { field: true }), item('button', 'Next', ['testid=next'], { primary: true })]);
+    const fromHome = [step('Transfer', 'main > button[1]')];
+    const first = recordState(crawl, observe(own, 'when weak'), 'Transfer to my accounts', fromHome, OPTIONS);
+    expect(first.screen.area).toBe('Home');
+    const next = step('Next', 'testid=next', 'Transfer to my accounts');
+    const review = recordState(crawl, observe(look('/transferReview', [...MENU, item('button', 'Confirm', ['testid=confirm'], { primary: true })]), 'when weak'), 'Review', [...fromHome, next], OPTIONS);
+    crawl.stuck.push({ screen: review.screen.id, action: 'form: testid=confirm', state: review.state.id, path: [...fromHome, next], why: 'x', fields: [] });
+
+    const fromMenu = [step('Pay & transfer', 'testid=nav-pay'), step('To my accounts', 'testid=card-own', 'Pay & transfer')];
+    const again = recordState(crawl, observe(own, 'when weak'), 'Transfer to my accounts', fromMenu, OPTIONS);
+    expect(again.newState).toBe(false);
+    expect(samePath(again.state.path, fromMenu)).toBe(true);
+    expect(samePath(review.state.path, [...fromMenu, next])).toBe(true);
+    expect(samePath(crawl.stuck[0]!.path, [...fromMenu, next])).toBe(true);
+    expect(again.screen.area).toBe('Pay & transfer');
+    expect(review.screen.area).toBe('Pay & transfer');
+
+    // Once it starts at the menu, a shorter way from inside home does not take it back.
+    recordState(crawl, observe(own, 'when weak'), 'Transfer to my accounts', fromHome, OPTIONS);
+    expect(samePath(again.state.path, fromMenu)).toBe(true);
+    // A state of the home screen still takes the shortest way, from the menu or not.
+    const filtered = look('/accountsDashboard', [...MENU, item('chip', 'Loans', ['main > chip[3]'])]);
+    const viaMenu = [step('Pay & transfer', 'testid=nav-pay'), step('Home', 'testid=go-home', 'Pay & transfer'), step('Loans', 'main > chip[3]')];
+    const home = recordState(crawl, observe(filtered, 'when weak'), 'Home', viaMenu, OPTIONS);
+    recordState(crawl, observe(filtered, 'when weak'), 'Home', [step('Only loans', 'testid=only-loans')], OPTIONS);
+    expect(home.state.path).toHaveLength(1);
+  });
+
   it('with --area, follows only that top menu item and nothing else from home', () => {
     const crawl = emptyCrawl('Wealth');
     const options: UpdateOptions = { ...OPTIONS, area: 'Wealth' };
@@ -364,6 +408,29 @@ describe('the next action', () => {
     const away = pickNext(crawl, home);
     expect(away?.screen.id).toBe('page:/paymentTransfer');
     expect(crawl.states[away!.from]?.path).toHaveLength(1);
+  });
+
+  it('goes forward first on a screen: the form, then the main button, then the rest in page order', () => {
+    const crawl = smallCrawl();
+    const review = recordState(
+      crawl,
+      observe(look('/reviewAndConfirm', [...MENU, item('button', 'Go back', ['testid=back']), item('button', 'Edit', ['testid=edit']), item('button', 'Confirm', ['testid=confirm'], { primary: true })]), 'when weak'),
+      'Review and confirm',
+      [step('Pay & transfer', 'testid=nav-pay'), step('Next', 'testid=next', 'Transfer')],
+      OPTIONS,
+    );
+    expect(pickNext(crawl, review.state.id)?.action.label).toBe('Confirm');
+    review.screen.actions['testid=confirm']!.status = 'done';
+    expect(pickNext(crawl, review.state.id)?.action.label).toBe('Go back');
+
+    const otp = recordState(
+      crawl,
+      observe(look('/reviewAndConfirm', [item('button', 'Cancel', ['testid=otp-cancel'], { region: 'overlay' }), item('otp', 'Code', ['testid=otp'], { region: 'overlay', field: true }), item('button', 'Verify', ['testid=otp-verify'], { region: 'overlay', primary: true })], 'dialog'), 'when weak'),
+      'One-time password',
+      [...review.state.path, step('Confirm', 'testid=confirm', 'Review and confirm')],
+      OPTIONS,
+    );
+    expect(pickNext(crawl, otp.state.id)?.action.kind).toBe('form');
   });
 
   it('does again first what was being done when the crawl stopped, and answers null when nothing is left', () => {

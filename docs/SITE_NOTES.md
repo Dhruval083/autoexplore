@@ -203,6 +203,11 @@ Checkpoint A is closed.
 | What was seen | What it means | What the tool does now |
 |---|---|---|
 | The crawl of "Pay & transfer" logged in, saw the home page, found no top menu and stopped after 0 clicks; the home page's cards were all "outside area" | The pages have no `main` part (targets such as `card[3]` carry no `main >`), and the explorer left out the header of such a page | The header, nav and footer are the shell on every page (B-41). An area crawl that cannot enter its area names the top menu items it found |
+| "From" on Pay to cards, listed under `pick one at random`, was never picked | The bank's dropdowns have group headings among their options (10 options, 5 that can be picked); a heading cannot be picked | Every pick is made among the options that can be picked (B-42) |
+| The amount and the card number got `Test` | The amount's label does not say "amount"; the currency is beside the value | A currency, a `0.00` placeholder or a decimal keyboard marks an amount; a card number gets a made-up number that passes the Luhn check (B-42) |
+| On review screens Go back was pressed every time, Confirm never; the one-time password dialog closed | The crawl took a screen's actions in page order; the dialog opens only once the app answers | Forms and main buttons first; a second look for up to 2 seconds after a main button (B-42) |
+| Ask mode said a person was asked, then went on; `--resolve` did not reach the form | After login the app opens the page that was open when the last session ended, and it remembers the last tab (Transfer or Pay bills) between sessions | Login falls back to the go-home flow; paths are replayed step by step with a side step to the right tab (B-42) |
+| A Chrome pop-up asked for the office proxy's password before login and on every change of page; unattended crawls failed at login | The app makes requests to other sites, which go through the office proxy | Requests to any host other than the app and localhost are stopped inside the browser (`block other sites: yes`); the proxy password is never needed (B-42) |
 
 ## 7. Do-not-click list for the bank (agreed 8 Dec 2026, D-47)
 

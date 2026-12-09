@@ -350,7 +350,11 @@ export async function runDoctor(workspaceRoot: string, options: DoctorOptions, l
 
       // 10. Extra scripts
       const scripts = [...(loginFacts?.scripts ?? []), ...(homeFacts?.scripts ?? [])];
-      add('Extra scripts', 'info', WATCHED_SCRIPTS.map(([name, pattern]) => `The ${name} is ${scripts.some((script) => pattern.test(script)) ? 'loaded' : 'not loaded'}.`));
+      // Only a count: the addresses are the app's business, not the report's.
+      const blocking = config.browser.blockOtherSites
+        ? `Requests to other sites are stopped in the browser ("block other sites: yes"): ${session.blockedRequests} so far.`
+        : 'Requests to other sites are let through ("block other sites: no"). An office proxy may ask for a password.';
+      add('Extra scripts', 'info', [...WATCHED_SCRIPTS.map(([name, pattern]) => `The ${name} is ${scripts.some((script) => pattern.test(script)) ? 'loaded' : 'not loaded'}.`), blocking]);
     } finally {
       await session.close();
     }

@@ -60,6 +60,36 @@ function isNumberField(field: FormField): boolean {
   return type === 'number' || inputMode === 'numeric' || inputMode === 'decimal';
 }
 
+/** A currency code or sign: `SGD`, `S$`, `$`, `€`. */
+const CURRENCY = /(^|[^a-z])(sgd|usd|eur|gbp|aud|nzd|hkd|myr|idr|inr|cny|rmb|jpy|thb|php|vnd|krw|twd|chf|cad)([^a-z]|$)|[$€£¥₹]/i;
+/** A placeholder that is an amount: `0.00`, `1,000.00`. */
+const AMOUNT_PLACEHOLDER = /^\d{1,3}([,.]\d{3})*[.,]\d{2}$/;
+/** A card number field: `Card number`, `cardNo`, `card-num`. */
+const CARD_NUMBER = /card[\s_-]*(number|no\b|num)/;
+
+/**
+ * True when a text field takes money: its label or a hint (helper text, placeholder, the
+ * `SGD` beside it) names a currency, its placeholder is an amount, or it asks for a decimal.
+ */
+function takesMoney(field: FormField): boolean {
+  if (CURRENCY.test(field.description.label)) return true;
+  if (field.hints.some((hint) => CURRENCY.test(hint) || AMOUNT_PLACEHOLDER.test(hint.trim()))) return true;
+  return field.limits.inputMode === 'decimal';
+}
+
+/** A made-up card number that passes the Luhn check, `length` digits long: never a real card. */
+export function madeUpCardNumber(length: number): string {
+  const body = `4${'0'.repeat(Math.max(length, 2) - 2)}`;
+  let sum = 0;
+  for (let index = 0; index < body.length; index += 1) {
+    // From the right of the full number, every second digit is doubled; the check digit is not.
+    let digit = Number(body[body.length - 1 - index]);
+    if (index % 2 === 0) digit = digit * 2 > 9 ? digit * 2 - 9 : digit * 2;
+    sum += digit;
+  }
+  return `${body}${(10 - (sum % 10)) % 10}`;
+}
+
 /** The built-in value for a text field, or the value by kind when no built-in rule fits. */
 function builtIn(field: FormField): { value: string; source: ChoiceSource } {
   const words = fieldWords(field);
@@ -72,7 +102,11 @@ function builtIn(field: FormField): { value: string; source: ChoiceSource } {
   if (/\b(amount|amt)\b/.test(words) || /amount/.test(words)) return { value: '25.00', source: 'built in' };
   if (field.limits.type === 'tel' || /\b(mobile|phone|tel)\b/.test(words)) return { value: '81234567', source: 'built in' };
   if (field.limits.type === 'url') return { value: 'https://example.com', source: 'built in' };
-  if (isNumberField(field) || NUMERIC_WORDS.test(words)) return { value: '100', source: 'kind' };
+  if (CARD_NUMBER.test(words)) return { value: madeUpCardNumber(Math.min(field.limits.maxLength ?? 16, 16)), source: 'built in' };
+  if (NUMERIC_WORDS.test(words)) return { value: '100', source: 'kind' };
+  // An amount with no "amount" in its words: "(SGD)" in the label, "S$" beside it, "0.00" in it.
+  if (takesMoney(field)) return { value: '25.00', source: 'built in' };
+  if (isNumberField(field)) return { value: '100', source: 'kind' };
   return { value: 'Test', source: 'kind' };
 }
 
@@ -184,12 +218,15 @@ export function ladderFor(field: FormField, tried: readonly string[]): string[] 
   return candidates.slice(0, 8);
 }
 
-/** The other options of a dropdown or radio group to try, as `option:` values, leaving out those tried. */
-export function optionLadder(options: number | null, tried: readonly string[]): string[] {
+/**
+ * The other options of a dropdown or radio group to try, as `option:` values, leaving out
+ * those tried and the positions that cannot be picked (`disabled`: group headings).
+ */
+export function optionLadder(options: number | null, tried: readonly string[], disabled: readonly number[] = []): string[] {
   const total = options ?? 4;
   const candidates: string[] = [];
   for (let position = 1; position <= total && candidates.length < 8; position += 1) {
-    if (!tried.includes(String(position))) candidates.push(String(position));
+    if (!tried.includes(String(position)) && !disabled.includes(position)) candidates.push(String(position));
   }
   return candidates;
 }

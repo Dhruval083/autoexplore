@@ -160,6 +160,8 @@ export async function exploreCommand(options: ExploreCliOptions): Promise<number
         crawl.status = 'stopped';
         crawl.reason = 'Stopped because the login failed.';
         saveCrawl(files, crawl);
+        // Each journey is replayed from a fresh login before it is written, so none can be now.
+        say('No journeys were written yet: each one is replayed from a fresh login first. "autoexplore explore --resume" goes on from here and writes them at the end.');
         exitCode = 1;
       } else if (stopRequested && options.resolve) {
         say('\nStopped. The forms answered so far are saved; "autoexplore explore --resolve" goes on with the rest.');

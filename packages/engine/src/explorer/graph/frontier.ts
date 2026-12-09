@@ -16,6 +16,14 @@ function byOrder(a: Action, b: Action): number {
   return a.order - b.order;
 }
 
+/** Forms first, then main buttons, then the rest in page order: Confirm before Go back (B-42). */
+const forwardRank = (action: Action): number => (action.form ? 0 : action.primary ? 1 : 2);
+
+function forwardFirst(a: Action, b: Action): number {
+  if (a.status !== b.status && (a.status === 'doing' || b.status === 'doing')) return byOrder(a, b);
+  return forwardRank(a) - forwardRank(b) || a.order - b.order;
+}
+
 /** The state that shows the action and is nearest to home. */
 export function nearestState(crawl: CrawlState, action: Action): string | null {
   let best: string | null = null;
@@ -35,8 +43,9 @@ export function nearestState(crawl: CrawlState, action: Action): string | null {
 }
 
 /**
- * The next action: one the current state shows (its own screen first, the top menu last),
- * otherwise the one whose nearest state is closest to home. Null when nothing is left.
+ * The next action: one the current state shows (its own screen first, forms and main buttons
+ * before the rest, the top menu last), otherwise the one whose nearest state is closest to
+ * home. Null when nothing is left.
  */
 export function pickNext(crawl: CrawlState, current: string | null): NextAction | null {
   const shell = crawl.screens[SHELL_SCREEN];
@@ -44,7 +53,9 @@ export function pickNext(crawl: CrawlState, current: string | null): NextAction 
     const state = crawl.states[current];
     const screen = state ? crawl.screens[state.screen] : undefined;
     if (state && screen) {
-      const here = Object.values(screen.actions).filter((action) => open(action) && action.seenIn.includes(current)).sort(byOrder)[0];
+      // Forward first: a review screen is confirmed before its way back is tried, so the
+      // journey that commits is found while the way there is still fresh.
+      const here = Object.values(screen.actions).filter((action) => open(action) && action.seenIn.includes(current)).sort(forwardFirst)[0];
       if (here) return { screen, action: here, from: current };
       const menu = shell ? Object.values(shell.actions).filter((action) => open(action) && action.seenIn.includes(current)).sort(byOrder)[0] : undefined;
       if (shell && menu) return { screen: shell, action: menu, from: current };

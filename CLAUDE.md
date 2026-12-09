@@ -14,9 +14,10 @@ Checkpoint A. The bank app runs on a mock server that keeps no change, so its do
 list is the default one (D-47, `docs/SITE_NOTES.md` section 7). Phase 4 is done: its last
 full run, on Node 24, passed every check on 8 Dec 2026. Phase 5 (forms, journeys and help
 from a person; `docs/ARCHITECTURE.md` 7.14, B-36 to B-40) is done: all 29 exit checks, A to
-AC, passed on 8 Dec 2026. Checkpoint B is next and is the owner's: a crawl of one area of
-the bank app (`docs/HUMAN_EFFORT.md`, section 8.2). Push nothing to GitHub until the owner
-asks.** The owner approved the plan on 7 Dec
+AC, passed on 8 Dec 2026. Checkpoint B, the owner's crawl of one area of the bank app
+(`docs/HUMAN_EFFORT.md`, section 8.2), is under way: its first round found four problems and
+the office proxy's password pop-up, fixed in B-42 (`docs/SITE_NOTES.md` section 6b); the
+owner reruns step 4 with `--fresh`. Push nothing to GitHub until the owner asks.** The owner approved the plan on 7 Dec
 2026 after reviewing every document.
 `docs/PLAN.md` shows the current phase. Do not start a phase before the one before it meets
 its exit checks.
@@ -155,6 +156,9 @@ npm run e2e            the exit checks of Phases 2 to 5 in a real Chrome, about 
                        journeys and help from a person; S replays what O and P recorded; Z to AB
                        read the crawl of V when they run in the same command). Stop any `vite preview` of the sample bank first: Vite
                        allows one preview per project. `npm run mock` (the dev server) is fine
+npm run e2e:habits     two small apps that behave like the bank app at Checkpoint B (last page after
+                       login, remembered tab, list headings, late code dialog, requests to other
+                       sites); a minute. Ports 3298 and 3299, so it can run beside `npm run e2e`
 npm run mock:e2e       browser check of the sample bank, in English and Chinese (uses installed Chrome)
 npm run ground-truth   rebuild apps/mock-bank/GROUND_TRUTH.md after changing a screen, flow or rule
 npm run mock:build     production build of the sample bank

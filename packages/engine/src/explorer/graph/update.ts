@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import type { DoNotClick } from '../../core/index.js';
 import { verdictFor } from '../actions/rules.js';
 import type { Observation } from './fingerprint.js';
-import { SHELL_SCREEN, type Action, type CrawlState, type PathStep, type Screen, type State } from './model.js';
+import { SHELL_SCREEN, samePath, type Action, type CrawlState, type PathStep, type Screen, type State } from './model.js';
 
 export interface UpdateOptions {
   rules: readonly DoNotClick[];
@@ -47,6 +47,52 @@ export function areaOf(path: readonly PathStep[], crawl: CrawlState, entryPoints
   const shell = crawl.screens[SHELL_SCREEN];
   const fromMenu = shell && Object.values(shell.actions).some((action) => action.label === first.label && action.targets.join('|') === first.targets.join('|'));
   return fromMenu ? first.label : 'Home';
+}
+
+/** True when `short` is `long` with some steps left out, in the same order. Steps compare as in samePath. */
+export function isSubsequence(short: readonly PathStep[], long: readonly PathStep[]): boolean {
+  let at = 0;
+  for (const step of long) {
+    const next = short[at];
+    if (next && samePath([next], [step])) at += 1;
+  }
+  return at === short.length;
+}
+
+/** True when a path starts with a click on the top menu. */
+export function startsAtMenu(path: readonly PathStep[], crawl: CrawlState): boolean {
+  const first = path[0];
+  const shell = crawl.screens[SHELL_SCREEN];
+  if (!first || !shell) return false;
+  return Object.values(shell.actions).some((action) => action.label === first.label && action.targets.join('|') === first.targets.join('|'));
+}
+
+/**
+ * Gives a state a new way. The states found from it, and the stuck entries under it, get the
+ * new way too when no other state has the old one (then everything under the old way went
+ * through this state). A screen named after Home by its old way takes the new way's area.
+ */
+function moveWay(crawl: CrawlState, state: State, way: PathStep[], entryPoints: readonly string[]): void {
+  const old = state.path;
+  const alone = Object.values(crawl.states).filter((other) => samePath(other.path, old)).length === 1;
+  const under = (path: readonly PathStep[]): boolean => path.length > old.length && samePath(path.slice(0, old.length), old);
+  const moved: State[] = [state];
+  if (alone && old.length > 0) {
+    for (const other of Object.values(crawl.states)) {
+      if (other === state || !under(other.path)) continue;
+      other.path = [...way, ...other.path.slice(old.length)];
+      moved.push(other);
+    }
+    for (const entry of crawl.stuck) if (entry.state !== state.id && under(entry.path)) entry.path = [...way, ...entry.path.slice(old.length)];
+  }
+  for (const entry of crawl.stuck) if (entry.state === state.id) entry.path = way;
+  state.path = way;
+  const homeScreen = crawl.home !== null ? crawl.states[crawl.home]?.screen : undefined;
+  const area = areaOf(way, crawl, entryPoints);
+  for (const each of moved) {
+    const screen = crawl.screens[each.screen];
+    if (screen && screen.id !== homeScreen && screen.area === 'Home') screen.area = area;
+  }
 }
 
 function addAction(crawl: CrawlState, screen: Screen, base: Omit<Action, 'status' | 'seenIn' | 'order'>, status: Action['status'], stateId: string): Action {
@@ -118,9 +164,21 @@ export function recordState(crawl: CrawlState, observation: Observation, title: 
     state = { id: observation.stateId, screen: screen.id, path, order: crawl.counters.order };
     crawl.states[state.id] = state;
     screen.states.push(state.id);
-  } else if (path.length < state.path.length) {
-    // A shorter way here: journeys and travel use the shortest path known.
-    state.path = path;
+  } else {
+    const onHomeScreen = crawl.home !== null && crawl.states[crawl.home]?.screen === screen.id;
+    const menuNow = startsAtMenu(path, crawl);
+    const menuBefore = startsAtMenu(state.path, crawl);
+    if (!onHomeScreen && state.path.length > 0 && menuNow && !menuBefore) {
+      // A steadier way here: one that starts at the top menu. A way that starts with a click
+      // inside the home page relies on what home shows, and home can keep a filter or a chosen
+      // tab from the journey before; the top menu is the same every time (B-42).
+      moveWay(crawl, state, path, options.entryPoints);
+    } else if ((onHomeScreen || menuNow === menuBefore) && path.length < state.path.length && !isSubsequence(path, state.path)) {
+      // A shorter way here: journeys and travel use the shortest path known. The known way with
+      // a click left out is no shorter way: the app remembered that click (a tab chosen in an
+      // earlier session), and a new session would not (B-42).
+      state.path = path;
+    }
   }
   const deep = state.path.length >= options.stepsPerJourney;
   // Only the home screen is reached by no click at all.

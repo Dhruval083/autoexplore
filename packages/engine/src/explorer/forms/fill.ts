@@ -15,7 +15,7 @@ export interface FillDeps {
   /** Reads the form on screen. Null when no form region can be read. */
   readForm(): Promise<FormLook | null>;
   /** Opens a dropdown or autocomplete, counts its options and closes it again. Null when it does not open. */
-  countOptions(field: FormField, target: string): Promise<number | null>;
+  countOptions(field: FormField, target: string): Promise<OptionCount | null>;
   /** Turns a field's description into the targets a step writes, best first. */
   targetsOf(field: FormField): string[];
 }
@@ -38,6 +38,18 @@ export interface FillSettings {
   variant?: { field: string; option: string };
   /** Values a person gave for this form, by field identity: never replaced by the ladder. */
   given?: ReadonlyMap<string, Choice>;
+}
+
+/** The options of a list: how many, and the positions (from 1) that cannot be picked, such as group headings. */
+export interface OptionCount {
+  total: number;
+  disabled: number[];
+}
+
+/** The positions of a list that can be picked, in order. */
+export function usablePositions(count: OptionCount): number[] {
+  const disabled = new Set(count.disabled);
+  return Array.from({ length: count.total }, (_unused, index) => index + 1).filter((position) => !disabled.has(position));
 }
 
 /** What happened to one field: the values tried and refused, for the stuck queue. */
@@ -78,6 +90,8 @@ export class FormFiller {
   private readonly decisions: ChoiceDecision[];
   /** Fields whose value the ladder may not change. */
   private readonly fixed = new Set<string>();
+  /** The lists counted so far, by field: what the ladder may pick from. */
+  private readonly lists = new Map<string, OptionCount>();
   /** Decisions made by this fill, not known before. */
   readonly newDecisions: ChoiceDecision[] = [];
   /** The form as last read. */
@@ -132,10 +146,21 @@ export class FormFiller {
     return this.settings.pickOneAtRandom.some((entry) => plain(entry) === label);
   }
 
-  private async optionCount(field: FormField): Promise<number | null> {
-    if (field.kind === 'radio') return field.options;
+  /** Counts a list's options once: the positions that can be picked are kept for the ladder. */
+  private async optionCount(identity: string, field: FormField): Promise<OptionCount | null> {
+    const known = this.lists.get(identity);
+    if (known) return known;
     const target = this.deps.targetsOf(field)[0];
-    return target ? this.deps.countOptions(field, target) : null;
+    let count = target ? await this.deps.countOptions(field, target) : null;
+    if (count === null && field.kind === 'radio' && field.options !== null) count = { total: field.options, disabled: [] };
+    if (count !== null) this.lists.set(identity, count);
+    return count;
+  }
+
+  /** The positions of a field's list that can be picked, when its list was counted. */
+  private usable(identity: string): number[] | null {
+    const count = this.lists.get(identity);
+    return count ? usablePositions(count) : null;
   }
 
   /**
@@ -143,12 +168,17 @@ export class FormFiller {
    * `options to try`), read the form after each, and group the options by the fields they show.
    */
   private async probe(identity: string, field: FormField): Promise<ChoiceDecision | null> {
-    const total = await this.optionCount(field);
-    if (total === null || total < 2) return null;
+    const count = await this.optionCount(identity, field);
+    if (count === null) return null;
+    const total = count.total;
+    // Group headings and disabled options cannot be picked, so they are never probed (B-42).
+    const usable = usablePositions(count);
+    if (usable.length < 2) return null;
     const label = plain(field.description.label);
     const everyOption = this.settings.tryEveryOption.some((entry) => plain(entry) === label);
     const probed: ProbedOption[] = [];
-    for (const position of spreadPositions(total, this.settings.optionsToTry)) {
+    for (const index of spreadPositions(usable.length, this.settings.optionsToTry)) {
+      const position = usable[index - 1] as number;
       const step = this.stepFor(field, { command: 'select', detail: { key: 'option', value: String(position) }, source: 'kind' });
       if (!step) return null;
       const result = await this.deps.runStep(step);
@@ -194,10 +224,12 @@ export class FormFiller {
         return;
       }
       if (this.isDataList(field)) {
-        const count = await this.optionCount(field);
-        const position = seededPosition(this.settings.randomSeed, `${this.settings.screenId}|${identity}`, count ?? 1);
+        const count = await this.optionCount(identity, field);
+        // The seeded pick is made among the options that can be picked, never a group heading (B-42).
+        const usable = count ? usablePositions(count) : [];
+        const position = usable[seededPosition(this.settings.randomSeed, `${this.settings.screenId}|${identity}`, Math.max(usable.length, 1)) - 1] ?? 1;
         if (!this.decisionFor(field) && count !== null) {
-          const decision: ChoiceDecision = { label: field.description.label, kind: field.kind, options: count, treatment: 'data list', groups: [[position]], variants: [] };
+          const decision: ChoiceDecision = { label: field.description.label, kind: field.kind, options: count.total, treatment: 'data list', groups: [[position]], variants: [] };
           this.decisions.push(decision);
           this.newDecisions.push(decision);
         }
@@ -208,12 +240,13 @@ export class FormFiller {
       }
       const decision = this.decisionFor(field) ?? (field.kind !== 'autocomplete' ? await this.probe(identity, field) : null);
       if (decision) {
-        const main = decision.variants[0] ?? decision.groups[0]?.[0] ?? 1;
+        const main = decision.variants[0] ?? decision.groups[0]?.[0] ?? this.usable(identity)?.[0] ?? 1;
         await this.apply(identity, field, { command: 'select', detail: { key: 'option', value: String(main) }, source: 'kind' });
         return;
       }
     }
-    const choice = firstChoice(field, this.context);
+    // A list with fewer than two options to pick: its first one that can be picked.
+    const choice = firstChoice(field, this.context, LIST_KINDS.has(field.kind) ? (this.usable(identity)?.[0] ?? null) : null);
     if (!choice) return;
     const passed = await this.apply(identity, field, choice);
     if (!passed && field.kind === 'date') {
@@ -264,9 +297,10 @@ export class FormFiller {
       const identity = current.ids[index] as string;
       if (!field.enabled || field.readOnly || this.fixed.has(identity)) continue;
       if (field.kind === 'select' || field.kind === 'radio') {
-        const next = field.chosen === 1 || field.chosen === null ? '2' : '1';
-        if (field.options !== null && field.options < 2) continue;
-        await this.apply(identity, field, { command: 'select', detail: { key: 'option', value: next }, source: 'ladder' });
+        const usable = this.usable(identity) ?? (field.options !== null ? Array.from({ length: field.options }, (_unused, at) => at + 1) : [1, 2]);
+        const next = usable.find((position) => position !== (field.chosen ?? 1));
+        if (next === undefined) continue;
+        await this.apply(identity, field, { command: 'select', detail: { key: 'option', value: String(next) }, source: 'ladder' });
         return;
       }
       if (field.kind === 'textbox' && !firstChoice({ ...field, filled: false }, this.context)?.source.includes('rule')) {
@@ -306,7 +340,8 @@ export class FormFiller {
       const tried = this.records.get(identity)?.tried ?? [];
       let candidates: Choice[];
       if (field.kind === 'select' || field.kind === 'radio' || field.kind === 'autocomplete') {
-        candidates = optionLadder(field.options, tried).map((option) => ({ command: 'select', detail: { key: 'option', value: option }, source: 'ladder' }));
+        const count = this.lists.get(identity);
+        candidates = optionLadder(count?.total ?? field.options, tried, count?.disabled ?? []).map((option) => ({ command: 'select', detail: { key: 'option', value: option }, source: 'ladder' }));
       } else if (field.kind === 'date') {
         candidates = DATE_LADDER.filter((date) => !tried.includes(date)).map((date) => ({ command: 'pick date', detail: { key: 'date', value: date }, source: 'ladder' }));
       } else if (field.kind === 'checkbox' || field.kind === 'switch') {
@@ -316,9 +351,13 @@ export class FormFiller {
       } else {
         candidates = ladderFor(field, tried).map((value) => ({ command: 'fill', detail: { key: 'with', value }, source: 'ladder' }));
       }
-      const next = candidates[0];
-      if (!next) continue;
-      if (await this.apply(identity, field, next)) changed = true;
+      // A value the step cannot take (an option that cannot be picked) gives way to the next one.
+      for (const next of candidates.slice(0, 3)) {
+        if (await this.apply(identity, field, next)) {
+          changed = true;
+          break;
+        }
+      }
     }
     return changed;
   }

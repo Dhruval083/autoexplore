@@ -25,7 +25,7 @@ import {
 import type { JourneyRunner, Session } from '../runner/index.js';
 import { discoverMain, type PageLook } from './actions/inpage.js';
 import { forbiddenRoute } from './actions/rules.js';
-import { FormFiller, type FillDeps, type FillSettings } from './forms/fill.js';
+import { FormFiller, type FillDeps, type FillSettings, type OptionCount } from './forms/fill.js';
 import { formMain, type FormField, type FormLook } from './forms/inpage.js';
 import type { ChoiceDecision } from './forms/shapes.js';
 import { mergePersonSteps, rulesFromAnswer, type PersonHelper } from './forms/stuck.js';
@@ -75,6 +75,8 @@ export class LoginFailed extends Error {
 const DISCOVER = asPageScript(discoverMain);
 const FORM = asPageScript(formMain);
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+/** How long the crawl looks again after a main button changed nothing: a dialog can open once the app has answered. */
+const LATE_CHANGE_MS = 2000;
 
 type Discover = { __autoexploreDiscover?: (rowsPerList?: number) => PageLook | null };
 type Form = { __autoexploreForm?: () => FormLook | null };
@@ -110,7 +112,10 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
 
   /** The state the page shows, or null when that is not known (after a failure, a white page or a fresh start). */
   let current: string | null = null;
-  /** The steps that reached the current state this time: not always its own way (state.path). */
+  /**
+   * The steps that reached the current state this time, since home: not always its own way
+   * (state.path). A form passed on the way counts, because it can change what the page holds.
+   */
   let here: PathStep[] = [];
   let loggedIn = false;
   let flowCount = 0;
@@ -153,20 +158,27 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     }
   }
 
-  /** Opens a dropdown or autocomplete, counts its options and closes it again. */
-  async function countOptions(_field: FormField, target: string): Promise<number | null> {
+  /**
+   * Opens a dropdown or autocomplete, counts its options and closes it again. Group headings
+   * and disabled options are counted too, because positions count them, and are named apart.
+   */
+  async function countOptions(_field: FormField, target: string): Promise<OptionCount | null> {
     const parsed = parseTarget(target);
     if (!parsed.ok) return null;
     const { page, inpage } = session.current;
     const found = await inpage.call('resolve', parsed.target.segments, 'choose');
     if (found.status !== 'one') return null;
+    const counted = (enabled: readonly boolean[]): OptionCount => ({
+      total: enabled.length,
+      disabled: enabled.flatMap((ok, index) => (ok ? [] : [index + 1])),
+    });
     if (found.info.tag === 'select') {
       const handle = await inpage.handle(found.ref);
-      const count = await handle.evaluate((element) => (element as HTMLSelectElement).options.length);
+      const enabled = await handle.evaluate((element) => Array.from((element as HTMLSelectElement).options).map((option) => !option.disabled));
       await handle.dispose();
-      return count;
+      return counted(enabled);
     }
-    if (found.info.kind === 'radio') return (await inpage.call('radioGroup', found.ref)).length;
+    if (found.info.kind === 'radio') return counted((await inpage.call('radioGroup', found.ref)).map((radio) => radio.enabled));
     const handle = await inpage.handle(found.ref);
     try {
       await handle.click({ timeout: config.timeouts.step });
@@ -176,7 +188,7 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       }, 3000);
       await page.keyboard.press('Escape');
       await poll(async () => ((await inpage.call('listboxOptions', found.ref)) === null ? true : null), 2000);
-      return options ? options.length : null;
+      return options ? counted(options.map((option) => option.enabled)) : null;
     } finally {
       await handle.dispose();
     }
@@ -210,12 +222,13 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     }
   }
 
-  async function observeHere(reachedBy: PathStep[], seen?: { look: PageLook; title: string }): Promise<{ observation: Observation; note: StateNote }> {
+  /** Records what the page shows, reached by `reachedBy` (its own way when new) and, this time, by `actual`. */
+  async function observeHere(reachedBy: PathStep[], seen?: { look: PageLook; title: string }, actual: PathStep[] = reachedBy): Promise<{ observation: Observation; note: StateNote }> {
     const { look, title } = seen ?? (await lookAtPage());
     const observation = observe(look, config.targets.writeFallbacks);
     const note = recordState(crawl, observation, title, reachedBy, update);
     current = note.state.id;
-    here = reachedBy;
+    here = actual;
     if (note.newState) {
       // What the first visit shows, as hashes: a journey's replay compares its own with these.
       const marks = await readTexts(session).catch(() => null);
@@ -243,33 +256,149 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     return look.overlay === null;
   }
 
-  /** Brings the page to a state. True when it shows that state, or another state that shows the action. */
-  /** Goes to a state by its own way. `again`: also when the crawl is there already, reached another way. */
+  /**
+   * Goes home by clicking (the go-home flow), closing a dialog or menu first. Also after a form
+   * was parked, when the crawl does not know the state of the page. False when that did not
+   * work: a fresh login replaces it.
+   */
+  async function goHome(): Promise<boolean> {
+    if (!loggedIn) return false;
+    try {
+      const { look } = await lookAtPage();
+      if (look.overlay !== null && !(await closeOverlay())) return false;
+    } catch {
+      return false;
+    }
+    const home = await runner.tryFlows([HOME_FLOW], false);
+    if (!home.ok) return false;
+    await observeHere([]);
+    return true;
+  }
+
+  /**
+   * The page shows a sibling of an expected state: the same screen with another tab chosen,
+   * because the app remembers the last tab between sessions. A click the crawl already made on
+   * that screen, which led to an expected state, is made again. The state the page shows now
+   * and the click, or null when no such click brings an expected state (B-42).
+   */
+  async function sideStep(expected: readonly string[]): Promise<{ state: string; click: PathStep } | null> {
+    let seen: Observation;
+    try {
+      seen = observe((await lookAtPage()).look, config.targets.writeFallbacks);
+    } catch {
+      return null;
+    }
+    if (expected.includes(seen.stateId)) return null;
+    const screen = crawl.screens[seen.screenId];
+    if (!screen) return null;
+    const wanted = new Set(expected.filter((id) => crawl.states[id]?.screen === screen.id));
+    if (wanted.size === 0) return null;
+    const shownHere = (action: Action): number => (action.seenIn.includes(seen.stateId) ? 0 : 1);
+    const ways = Object.values(screen.actions)
+      .filter((action) => !action.form && !action.primary && action.status === 'done' && action.to !== undefined && wanted.has(action.to))
+      .sort((a, b) => shownHere(a) - shownHere(b) || a.order - b.order);
+    for (const way of ways.slice(0, 2)) {
+      const click: PathStep = { label: way.label, targets: way.targets, on: screen.name };
+      const clicked = await runner.trySteps(stepsFile([writtenStep(click)]), false);
+      if (!clicked.ok) continue;
+      const now = observe((await lookAtPage()).look, config.targets.writeFallbacks).stateId;
+      if (wanted.has(now)) return { state: now, click };
+    }
+    return null;
+  }
+
+  /**
+   * A state's way needed a side step: the click is written into it, so its journeys and the
+   * next travel no longer rely on what the app remembered. The states found from it get it
+   * too, when no other state has the same way, which would make them ambiguous (B-42).
+   */
+  function addToWay(stateId: string, click: PathStep): void {
+    const state = crawl.states[stateId];
+    if (!state) return;
+    const way = state.path;
+    const longer = [...way, click];
+    const alone = Object.values(crawl.states).filter((other) => samePath(other.path, way)).length === 1;
+    // A state found by another tab of the same screen already says which tab it needs.
+    const viaOtherTab = (path: readonly PathStep[]): boolean => {
+      const head = path.slice(0, way.length + 1);
+      return Object.values(crawl.states).some((other) => other !== state && other.screen === state.screen && samePath(other.path, head));
+    };
+    const under = (path: readonly PathStep[]): boolean => path.length > way.length && samePath(path.slice(0, way.length), way) && !viaOtherTab(path);
+    if (alone && way.length > 0) {
+      for (const other of Object.values(crawl.states)) if (other !== state && under(other.path)) other.path = [...longer, ...other.path.slice(way.length)];
+      for (const entry of crawl.stuck) if (entry.state !== stateId && under(entry.path)) entry.path = [...longer, ...entry.path.slice(way.length)];
+    }
+    for (const entry of crawl.stuck) if (entry.state === stateId) entry.path = longer;
+    state.path = longer;
+    log(`       the app showed another tab of ${crawl.screens[state.screen]?.name ?? 'a screen'}: "${click.label}" was clicked, and is now part of the way there`);
+  }
+
+  /**
+   * Replays a path one step at a time. A step that cannot be done is done again after a side
+   * step to the state its path expects there (B-42). False when a step failed.
+   */
+  async function replay(steps: readonly PathStep[]): Promise<boolean> {
+    let sideSteps = 0;
+    for (let index = 0; index < steps.length; index += 1) {
+      const step = writtenStep(steps[index] as PathStep);
+      let done = await runner.trySteps(stepsFile([step]), false);
+      if (!done.ok && sideSteps < 3) {
+        const before = steps.slice(0, index);
+        const expected = Object.values(crawl.states).filter((state) => samePath(state.path, before)).map((state) => state.id);
+        const side = await sideStep(expected);
+        if (side) {
+          sideSteps += 1;
+          addToWay(side.state, side.click);
+          done = await runner.trySteps(stepsFile([step]), false);
+        }
+      }
+      if (!done.ok) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Goes to a state by its own way: home first, by clicking or by a fresh login, then the
+   * state's path. `again`: also when the crawl is there already, reached another way. True when
+   * the page shows that state, or another state that shows the action.
+   */
   async function travel(to: string, action: Action, again = false): Promise<boolean> {
     if (current === to && !again) return true;
     crawl.counters.travels += 1;
     const target = crawl.states[to]!;
-    let atHome = false;
-    if (loggedIn && current !== null) {
-      const screen = crawl.screens[crawl.states[current]!.screen]!;
-      const free = screen.kind === 'dialog' || screen.kind === 'menu' ? await closeOverlay() : true;
-      if (free) {
-        const home = await runner.tryFlows([HOME_FLOW], false);
-        atHome = home.ok;
-      }
-    }
-    if (atHome) await observeHere([]);
-    else await freshLogin();
+    const atHome = current !== null && current === crawl.home && !again;
+    if (!atHome && !(await goHome())) await freshLogin();
     if (current === to) return true;
-    if (target.path.length > 0) {
-      const replay = await runner.trySteps(stepsFile(target.path.map(writtenStep)), false);
-      if (!replay.ok) {
-        current = null;
-        return false;
-      }
+    if (!(await replay(target.path))) {
+      current = null;
+      return false;
     }
     await observeHere(target.path);
-    return current === to || action.seenIn.includes(current ?? '');
+    const shows = (): boolean => current === to || action.seenIn.includes(current ?? '');
+    if (!shows() && current !== null) {
+      // A dialog that opens only once the app has answered (the code after Confirm).
+      const later = await lateChange(current);
+      if (later) await observeHere(target.path, later);
+    }
+    if (!shows()) {
+      const side = await sideStep([to]);
+      if (side) {
+        addToWay(side.state, side.click);
+        await observeHere(target.path);
+      }
+    }
+    return shows();
+  }
+
+  /** After a main button changed nothing: looks again for a moment. What the page shows once it changed, or null. */
+  async function lateChange(stateBefore: string): Promise<{ look: PageLook; title: string } | null> {
+    const until = Date.now() + LATE_CHANGE_MS;
+    while (Date.now() < until) {
+      await sleep(250);
+      const seen = await lookAtPage();
+      if (observe(seen.look, config.targets.writeFallbacks).stateId !== stateBefore) return seen;
+    }
+    return null;
   }
 
   function recordWhitePage(from: PathStep[], step: PathStep, pagePath: string, errorsBefore: number, action: Action): void {
@@ -326,20 +455,24 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
   }
 
   /** After a click that stayed in the app: record where it led, or that it failed. */
-  async function afterClick(clicked: Clicked, fromState: State, reachedBy: PathStep[], action: Action): Promise<string> {
+  async function afterClick(clicked: Clicked, fromState: State, reachedBy: PathStep[], action: Action, actual: PathStep[] = reachedBy): Promise<string> {
     if (!clicked.ok) {
       action.status = 'failed';
       action.note = mask(`${clicked.failure.reason}: ${clicked.failure.message}`);
+      const before = here;
       current = null;
       // Find out where the page is now, so the crawl can go on from there.
       try {
-        await observeHere(fromState.path);
+        await observeHere(fromState.path, undefined, before);
       } catch {
         current = null;
       }
       return `failed (${clicked.failure.reason})`;
     }
-    const { note } = await observeHere(reachedBy);
+    let seen = await lookAtPage();
+    // A main button can open its dialog only once the app has answered (a one-time code after Confirm).
+    if (action.primary && observe(seen.look, config.targets.writeFallbacks).stateId === fromState.id) seen = (await lateChange(fromState.id)) ?? seen;
+    const { note } = await observeHere(reachedBy, seen, actual);
     action.status = 'done';
     action.to = note.state.id;
     return note.state.id === fromState.id ? 'no change' : `${note.screen.name}${note.newState ? ' (new)' : ''}`;
@@ -421,7 +554,10 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       return null;
     }
     const filler = new FormFiller(fillDeps, fillSettings(action, fromScreen));
-    if (!(await filler.fill())) return null;
+    if (!(await filler.fill())) {
+      log(`       the form could not be read again, so it is parked`);
+      return null;
+    }
     const formBefore = await readForm();
     const stateBefore = observe((await lookAtPage()).look, config.targets.writeFallbacks).stateId;
     const successBefore = alertsOf(formBefore, 'success');
@@ -496,6 +632,7 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
    * the ladder when the app refuses the values. Records where it led, or puts it in the stuck queue.
    */
   async function doForm(action: Action, fromState: State, fromScreen: Screen, errorsBefore: number): Promise<string> {
+    const cameBy = here;
     const filler = new FormFiller(fillDeps, fillSettings(action, fromScreen));
     if (!(await filler.fill())) return stuck(action, fromState, fromScreen, filler, 'The form could not be read.');
     if (filler.look?.breadcrumb) fromScreen.breadcrumb ??= filler.look.breadcrumb;
@@ -509,7 +646,13 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     }
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const form = await readForm();
+      let form = await readForm();
+      // A main button that stays disabled though no field is flagged waits for a value the tool
+      // guessed wrong: the text boxes it filled by itself go down the ladder first (B-42).
+      for (let round = 0; round < 3 && form?.main && !form.main.enabled; round += 1) {
+        if (!(await filler.retry(true))) break;
+        form = await readForm();
+      }
       if (!form?.main) return stuck(action, fromState, fromScreen, filler, 'The main button is gone.');
       if (!form.main.enabled) return stuck(action, fromState, fromScreen, filler, 'The main button stayed disabled.');
       const seenBefore = await lookAtPage();
@@ -524,11 +667,21 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
         action.form = { ...(action.form ?? { fields: [] }), steps: done };
         return left;
       }
-      if (!pressed.ok) return afterClick(pressed, fromState, [...fromState.path, ...done], action);
+      if (!pressed.ok) return afterClick(pressed, fromState, [...fromState.path, ...done], action, [...cameBy, ...done]);
 
-      const seenAfter = await lookAtPage();
-      const after = observe(seenAfter.look, config.targets.writeFallbacks);
-      const formAfter = await readForm();
+      let seenAfter = await lookAtPage();
+      let after = observe(seenAfter.look, config.targets.writeFallbacks);
+      let formAfter = await readForm();
+      const answered = count(formAfter, 'error') > count(form, 'error') || count(formAfter, 'success') > count(form, 'success') || (formAfter?.fields.some((field) => field.invalid) ?? false);
+      if (after.stateId === stateBefore && !answered) {
+        // Nothing yet: the app may still be answering.
+        const later = await lateChange(stateBefore);
+        if (later) {
+          seenAfter = later;
+          after = observe(later.look, config.targets.writeFallbacks);
+          formAfter = await readForm();
+        }
+      }
       const successes = formAfter?.alerts.filter((alert) => alert.severity === 'success') ?? [];
       const success = successes[successes.length - 1] ?? null;
       const newSuccess = count(formAfter, 'success') > count(form, 'success');
@@ -536,7 +689,7 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       const flagged = formAfter?.fields.some((field) => field.invalid) ?? false;
       const passed = !newError && !flagged && (after.stateId !== stateBefore || newSuccess);
       if (passed) {
-        const { note } = await observeHere([...fromState.path, ...done], seenAfter);
+        const { note } = await observeHere([...fromState.path, ...done], seenAfter, [...cameBy, ...done]);
         action.status = 'done';
         action.to = note.state.id;
         action.form = { ...(action.form ?? { fields: [] }), steps: done };
@@ -611,7 +764,8 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
 
     // Get there. A form is filled only where the state's own way leads, because its journey is
     // written along that way: dialogs that look alike can hold different fields (the edit
-    // dialog of another row). Reached another way, the crawl goes there again first.
+    // dialog of another row), and a form passed on the page since can have changed what it
+    // holds (a saved setting). Reached another way, the crawl goes there again first.
     const elsewhere = action.form !== undefined && current === next.from && !samePath(here, crawl.states[current]?.path ?? []);
     if (current !== next.from || elsewhere) {
       const arrived = await travel(next.from, action, elsewhere);
@@ -642,10 +796,12 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     } else {
       const step: PathStep = { label: action.label, targets: action.targets, on: fromScreen.name };
       const before = screen.id === SHELL_SCREEN ? [] : fromState.path;
+      // The way the page came here this time: a form passed on it may have changed what it holds.
+      const cameBy = screen.id === SHELL_SCREEN ? [] : here;
       const clicked = await runner.trySteps(stepsFile([writtenStep(step)]), false);
       outcome =
         (await leftTheScreen(clicked, before, step, errorsBefore, action)) ??
-        (await afterClick(clicked, fromState, [...before, step], action));
+        (await afterClick(clicked, fromState, [...before, step], action, [...cameBy, step]));
     }
     if (session.extraPagesClosed > tabsBefore) action.note = `${action.note ? `${action.note} ` : ''}It opened another tab, which was closed.`;
 

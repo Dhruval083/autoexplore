@@ -40,7 +40,7 @@ describe('the settings file', () => {
     expect(problems).toEqual([]);
     expect(settings).toMatchObject({
       app: { baseUrl: 'http://localhost:3000', loginPage: '/auth/', homePage: '/accounts', backAndReloadLogOut: true },
-      browser: { use: 'chromium', showWindow: true, windowSize: { width: 1440, height: 900 } },
+      browser: { use: 'chromium', showWindow: true, windowSize: { width: 1440, height: 900 }, blockOtherSites: true, allowSites: [] },
       testIdAttributes: ['data-testid'],
       timeouts: { step: 15_000, firstVisit: 60_000, settleQuiet: 300 },
       run: { oneAtATime: true, reuseLogin: true, traceOnFailure: true },
@@ -54,6 +54,8 @@ browser:
   use: chrome
   show window: no
   window size: 1280 x 800
+  block other sites: no
+  allow sites: [CDN.example.com, "*.example.org"]
 test id attributes: [data-testid, data-uds-testid]
 timeouts:
   step: 10 seconds
@@ -65,7 +67,7 @@ run:
 `);
     expect(problems).toEqual([]);
     expect(settings?.app.backAndReloadLogOut).toBe(false);
-    expect(settings?.browser).toEqual({ use: 'chrome', showWindow: false, windowSize: { width: 1280, height: 800 } });
+    expect(settings?.browser).toEqual({ use: 'chrome', showWindow: false, windowSize: { width: 1280, height: 800 }, blockOtherSites: false, allowSites: ['cdn.example.com', '*.example.org'] });
     expect(settings?.testIdAttributes).toEqual(['data-testid', 'data-uds-testid']);
     expect(settings?.timeouts).toEqual({ step: 10_000, firstVisit: 60_000, settleQuiet: 250 });
     expect(settings?.busyIndicators.map((target) => target.raw)).toEqual(['testid=page-loader']);

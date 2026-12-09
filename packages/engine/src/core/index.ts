@@ -3,6 +3,7 @@
 export * from './adapters/choose.js';
 export * from './adapters/date.js';
 export * from './adapters/shared.js';
+export { routeMatches } from './commands/helpers.js';
 export * from './commands/reference.js';
 export * from './commands/registry.js';
 export * from './commands/types.js';

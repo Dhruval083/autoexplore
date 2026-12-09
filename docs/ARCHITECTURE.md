@@ -153,7 +153,8 @@ AutoExplore/
       test/               unit tests, no browser (npm test)
       e2e/                exit checks that drive the real command in a real browser (npm run e2e),
                           with their fixture journeys, and drivers/: scripts that play the person
-                          for the recorder's checks (B-27)
+                          for the recorder's checks (B-27); habits/: two small apps that behave
+                          like the bank app at Checkpoint B (npm run e2e:habits, B-42)
       boundaries.config.js  who may import whom (drives the lint rule and a test)
   apps/
     control-center/       React + Vite + MUI page (placeholder until Phase 8)
@@ -455,6 +456,16 @@ clicking elements, the way a person would.
   **fresh login** in the rest of this document.
 - `back and reload log out: no` in the config lifts the restriction for apps that do not
   behave this way.
+- Some apps open the page that was open when the last session ended, not the home page,
+  after login. When the login flow fails only at its last step, an `on screen` check, and the
+  page is not the login page, the tool runs `common/go-home` and the login counts as passed
+  (B-42). The first time costs the wait of that check; later logins of the same run check
+  for 3 seconds at most. The step's report line says what happened.
+- The browser reaches only the app's own host, this computer (localhost, 127.0.0.1, [::1],
+  `*.localhost`) and the hosts in `allow sites`. Every other request is stopped inside the
+  browser before it leaves the machine (`block other sites: yes`, the default), so an office
+  proxy never asks for a password in the middle of an unattended run, and nothing of the
+  app's traffic goes elsewhere. `doctor` reports only how many were stopped (B-42).
 
 ## 7. Explorer
 
@@ -691,7 +702,12 @@ made here are listed in `docs/DECISIONS.md` as B-33.
   from every screen, so the path to what it opens is recorded as one click from home.
 - Each state keeps the path that first reached it: the clicks from the home screen, written
   as journey steps with their targets. The crawl picks the nearest work first, so this path
-  is close to the shortest.
+  is close to the shortest. A shorter way found later replaces it, unless the shorter way is
+  the known one with clicks left out: then the app remembered those clicks from an earlier
+  session (a tab it shows again), and a new session would not (B-42). A state off the home
+  screen also takes a way that starts at the top menu over a shorter one that starts with a
+  click inside the home page, and the states found from it move with it: home can keep a
+  filter from the journey before, the top menu cannot (B-42).
 
 **What the page script finds.** The four sources of 7.3, inside the open dialog or menu if
 there is one, otherwise inside the content area and the shell. Then:
@@ -725,14 +741,26 @@ reason.
 
 1. Fresh login (`common/login`). The page after it is the home state.
 2. Pick the next action: an untried action that the current state shows, main content first
-   and shell last; otherwise the untried action whose nearest state has the shortest path.
+   and shell last; on the screen, its form first, then its main button, then the rest in
+   page order, so a review screen is confirmed before Go back is tried (B-42). Otherwise the
+   untried action whose nearest state has the shortest path.
 3. Travel there when needed: press Escape if a dialog or menu is open, run `common/go-home`,
-   then replay the state's path. When going home fails, a fresh login replaces it. On
-   arrival the state is compared again; if the page shows another state of the same screen
-   that still has the action, the crawl acts from there; if not, the action is marked as
-   "could not be reached again" and the crawl moves on.
+   then replay the state's path one step at a time. This is also how the crawl goes on after
+   a form was parked, when it does not know what the page shows. When going home fails, a
+   fresh login replaces it. A step that cannot be done is tried again after a **side step**:
+   when the page shows another state of the screen the path expects there (another tab
+   chosen, because the app remembers the last tab), a click the crawl already made on that
+   screen, which led to the expected state, is made again, and from then on it is part of
+   that state's way and of the ways found from it, so their journeys no longer rely on what
+   the app remembered (B-42). On arrival the state is
+   compared again, after a second look for up to 2 seconds when it is not the expected one
+   (a dialog that opens once the app has answered); if the page shows another state of the
+   same screen that still has the action, the crawl acts from there; if not, the action is marked as "could not be reached
+   again" and the crawl moves on.
 4. Mark the action as being done and save, click it with the runner's own click (so the
-   step is the one a journey would replay), and wait for the page to settle.
+   step is the one a journey would replay), and wait for the page to settle. When a main
+   button changed nothing, the crawl looks again for up to 2 seconds: a dialog can open only
+   once the app has answered (the one-time password after Confirm).
 5. Look at the result:
    - the login page or a do-not-click route: "ended the session", fresh login next;
    - another site: "left the app", fresh login next;
@@ -805,12 +833,15 @@ picks.
 state was first reached by), because its journey is written along that way. Dialogs that look
 alike are one state, yet can hold different fields: the edit dialog of the mobile number and
 that of the email address. When the crawl is at the state but came another way, it goes
-there again by the state's own way first (B-39).
+there again by the state's own way first (B-39). A form passed on the same page since counts
+as another way: a saved setting changes what the page holds, so a journey replayed from a
+fresh login would see something else (B-42).
 
 1. Read the fields in page order: kind, label, targets, value, flagged or not, required,
    enabled, read-only, limits (`type`, `inputmode`, `maxlength`, `minlength`, `pattern`,
    `min`, `max`), the radio group it belongs to, and its hints (helper text, error text,
-   placeholder). Hints are page text: they are used in memory and never saved.
+   placeholder, the text beside the value such as `SGD`). Hints are page text: they are used
+   in memory and never saved.
 2. For each field not handled yet, decide whether to touch it and with what (table below).
 3. Do it as a runner step (`fill`, `select`, `pick date`, `check`, `upload`), so it is
    exactly the step a journey replays. Wait for the page to settle and read the fields
@@ -818,10 +849,14 @@ there again by the state's own way first (B-39).
 4. Repeat until every field was handled, at most three rounds of new fields.
 5. If the main button is still disabled and no field is flagged: tick unticked checkboxes
    one at a time; then, for a form that saves only a change, pick another option of the
-   first dropdown or radio group, or type into the first text field with no rule.
+   first dropdown or radio group, or type into the first text field with no rule. A button
+   still disabled before the press waits for a value the tool guessed wrong: the text boxes
+   whose value the tool chose by itself go down the ladder, at most three rounds, before the
+   form is parked (B-42).
 6. Flagged fields go down the ladder (below).
 7. Press the main button. **Passed**: the page shows another state, or the same state with a
-   new success alert, and no field is flagged. Otherwise the flagged fields go down the
+   new success alert, and no field is flagged. When nothing at all changed, the crawl looks
+   again for up to 2 seconds before it judges. Otherwise the flagged fields go down the
    ladder and the button is pressed again, at most three times. When the app shows a new
    error message but flags no field, the text boxes whose value the tool chose by itself
    (built in, by kind, or from the ladder; not from a rule or a person) go down the ladder
@@ -832,7 +867,7 @@ there again by the state's own way first (B-39).
 | text, number, email, phone | empty, flagged, or a rule names it | the rule, else by type |
 | password | always | the rule, else built in: a label with current, existing or old takes `${login.password}`; with new, confirm or re-enter, the built-in new password |
 | one-time password | always | the seed's `otp` |
-| dropdown, radio group | nothing chosen, or flagged | the first enabled option, after the shapes are probed; a data list: a seeded random option |
+| dropdown, radio group | nothing chosen, or flagged | the first enabled option, after the shapes are probed; a data list: a seeded random option. Group headings and disabled options are never picked |
 | autocomplete | empty | option 1, or a seeded random option for a data list |
 | date | always | the rule, else `tomorrow` (ladder: `today`, `in 7 days`) |
 | checkbox, switch | required and unticked; otherwise only in step 5 | ticked |
@@ -846,26 +881,31 @@ a text field, `option:` for a dropdown or radio group (`2`, `last`, `value=OTH`,
 `date:` for a date (`tomorrow`), `yes` or `no` for a checkbox, a file for an upload. A
 `${...}` value stays as written, so a secret never lands in a journey. The built-in rules are
 few and generic: an amount `25.00`, an email `test.user@example.com`, the passwords above
-(`Newpass2026` for a new one), a number `100`, a text `Test`. They come after the
-workspace's own rules.
+(`Newpass2026` for a new one), a card number made up to pass the Luhn check
+(`4000000000000002`, cut to the field's length), a number `100`, a text `Test`. They come
+after the workspace's own rules. An amount is known by "amount" in its words, or, when its
+words name no count (income, quantity), by a currency in its label or hints (`(SGD)`, `S$`
+beside the value), a placeholder like `0.00`, or a decimal keyboard (B-42).
 
 **The ladder.** For a flagged field: a fixed list of other values, tried one at a time until
 the flag goes. First an example the app gives itself (the words after "for example", "e.g."
 or "such as" in its helper or error text, or a placeholder that looks like a value); then
 values of the lengths that its limits and hints name (digits, upper-case letters with
 digits, letters with digits); for a number, 1, 100 and on up to 1,000,000; for a dropdown or
-radio group, the next options; for a date, `today` and `in 7 days`. At most 8 values per
-field. A value that came from a rule for that screen, or from a person, is never replaced.
+radio group, the next options that can be picked; for a date, `today` and `in 7 days`. At
+most 8 values per field. A value that came from a rule for that screen, or from a person, is never replaced.
 
 **Dropdowns, radio groups and variants (7.6).** The first time a form is filled, every
 dropdown and radio group that is not a data list is probed: each option (at most `options
-to try`, spread evenly) is picked and the fields are read again. Options that show the same
+to try`, spread evenly over the options that can be picked) is picked and the fields are read
+again. Positions still count every option, headings included, because a journey's `option:`
+does; a group heading or a disabled option is never picked (B-42). Options that show the same
 fields make one group. The first group is the main one, and every other group adds a variant
 form action that picks the group's first option. A field under `try every option` gets a
 variant for every option up to the limit, whatever the fields. A field under `pick one at
 random`, and every autocomplete, is a data list: one option is chosen with the seeded
-generator (the seed's `random seed` and the field's key, so every crawl picks the same one)
-and it is not probed. Each decision is kept on the screen and listed in the coverage report
+generator among the options that can be picked (the seed's `random seed` and the field's
+key, so every crawl picks the same one) and it is not probed. Each decision is kept on the screen and listed in the coverage report
 ("Purpose: 6 options, 2 shapes, 2 variants").
 
 **Journeys (5.2).** When a crawl finishes or stops at a limit or its budget (not when it is
@@ -936,12 +976,17 @@ paused), the journeys are planned from the crawl state.
   (`saveScreenRules`: a rule with the same screen and field is replaced, others are added,
   comments are kept). A value that equals a secret is saved as its `${...}`. A typed
   password that is in no secrets file is not saved; the terminal says how to add it. If the
-  form cannot be reached again, or nobody passes it within `ask timeout`, it is parked.
+  form cannot be reached again, or nobody passes it within `ask timeout`, it is parked, and
+  the terminal says which of the two happened.
+- After a form is parked, the crawl goes home by clicking (Escape, then `common/go-home`)
+  and logs in afresh only when that fails (B-42).
 - `autoexplore explore --resolve` goes through the unresolved entries of the stuck queue in a
-  visible window, in order: it travels to each one and asks as above. It takes no other
-  crawl option, refuses `--headless`, needs a saved crawl, and writes no journeys. An entry
-  a person passed is marked resolved; Ctrl+C keeps the answers so far. The next crawl
-  passes a resolved form by its rule and writes its journeys.
+  visible window, in order: it logs in, travels to each one and asks as above, then moves to
+  the next by itself. It ends by itself after the last one. It takes no other crawl option,
+  refuses `--headless`, needs a saved crawl, and writes no journeys. An entry a person
+  passed is marked resolved; one nobody passed within `ask timeout` stays in the queue;
+  Ctrl+C stops early and keeps the answers so far. The next crawl passes a resolved form by
+  its rule and writes its journeys.
 - The person in the exit checks is a script (`AUTOEXPLORE_ASK_DRIVER`, test use only) that
   types into the page in place of a person.
 
@@ -1367,6 +1412,8 @@ browser:
   use: chromium            # or: chrome (the installed one)
   show window: yes         # no = headless. --headless and --headed override this per command
   window size: 1440 x 900  # same in both modes, so snapshots match
+  block other sites: yes   # requests to hosts other than the app and localhost are stopped in the browser (6.7)
+  allow sites: []          # hosts allowed even so, like cdn.example.com or *.example.com
 test id attributes: [data-testid]
 targets:
   write fallbacks: when weak   # or: always. "when weak" = only when the best target is not a test id, id or name

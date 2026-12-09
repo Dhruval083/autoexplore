@@ -19,6 +19,10 @@ export interface Config {
     use: 'chromium' | 'chrome';
     showWindow: boolean;
     windowSize: { width: number; height: number };
+    /** Stop every request to a host other than the app's and this computer's before it leaves the browser. */
+    blockOtherSites: boolean;
+    /** Hosts allowed even so: `cdn.example.com`, or `*.example.com` for every host under it. */
+    allowSites: string[];
   };
   testIdAttributes: string[];
   targets: { writeFallbacks: 'when weak' | 'always' };
@@ -111,6 +115,8 @@ const schema = z.strictObject({
       use: oneOf(['chromium', 'chrome']).default('chromium'),
       'show window': yesNo.default(true),
       'window size': windowSize.default({ width: 1440, height: 900 }),
+      'block other sites': yesNo.default(true),
+      'allow sites': z.array(z.string().trim().min(1)).default([]),
     })
     .prefault({}),
   'test id attributes': z.array(z.string().min(1)).min(1).default(['data-testid']),
@@ -145,7 +151,7 @@ const schema = z.strictObject({
 /** Every setting name, for "did you mean". */
 const KNOWN_KEYS = [
   'app', 'base url', 'login page', 'home page', 'back and reload log out',
-  'browser', 'use', 'show window', 'window size', 'test id attributes',
+  'browser', 'use', 'show window', 'window size', 'block other sites', 'allow sites', 'test id attributes',
   'targets', 'write fallbacks', 'timeouts', 'step', 'first visit to an area', 'settle quiet time',
   'busy indicators', 'run', 'one at a time', 'reuse login across journeys', 'save a trace on failure',
   'applitools', 'enabled', 'mode', 'browsers', 'server url', 'app name', 'match level',
@@ -198,7 +204,13 @@ export function parseConfig(yaml: YamlFile): LoadedConfig {
       homePage: data.app['home page'],
       backAndReloadLogOut: data.app['back and reload log out'],
     },
-    browser: { use: data.browser.use, showWindow: data.browser['show window'], windowSize: data.browser['window size'] },
+    browser: {
+      use: data.browser.use,
+      showWindow: data.browser['show window'],
+      windowSize: data.browser['window size'],
+      blockOtherSites: data.browser['block other sites'],
+      allowSites: data.browser['allow sites'].map((host) => host.toLowerCase()),
+    },
     testIdAttributes: data['test id attributes'],
     targets: { writeFallbacks: data.targets['write fallbacks'] },
     timeouts: { step: data.timeouts.step, firstVisit: data.timeouts['first visit to an area'], settleQuiet: data.timeouts['settle quiet time'] },

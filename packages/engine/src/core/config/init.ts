@@ -14,6 +14,8 @@ browser:
   use: chromium            # or: chrome (the installed one)
   show window: yes         # no = headless. --headless and --headed override this per command
   window size: 1440 x 900  # same in both modes, so snapshots match
+  block other sites: yes   # requests to hosts other than the app and localhost are stopped in the browser
+  allow sites: []          # hosts allowed even so, like cdn.example.com or *.example.com
 test id attributes: [data-testid]
 targets:
   write fallbacks: when weak   # or: always

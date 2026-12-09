@@ -271,7 +271,9 @@ app (screens, dialogs, white pages), and fills and passes forms by the data rule
 finishes, or stops at a limit or its budget, it writes the journeys it found to
 `journeys/generated/`, replaying each new or changed one once from a fresh login first
 (`verify new journeys` in the seed). It writes the coverage report, the test-id worklist and
-`reports/stuck.md`. Every option below works.
+`reports/stuck.md`. A crawl that stops because the login failed writes no journeys yet,
+because their replays need the login too: what it found is saved, and `--resume` goes on
+from there and writes them at the end. Every option below works.
 
 **When a form cannot be passed.** With `--when-stuck ask` the terminal rings and says which
 form needs you. The browser logs in again, goes back to the form and fills what the rules
@@ -280,7 +282,15 @@ page moves on, the crawl goes on by itself, and each value you typed or picked i
 rule for that screen in `data-rules.yaml`, so the next crawl passes the form alone. A
 password is saved only as its `${...}` name, and only if it is in a secrets file. If you do
 not answer within `ask timeout` (5 minutes by default), the form is parked in the stuck
-queue. `--resolve` later goes through the stuck queue the same way, one form after another.
+queue. After a parked form the crawl goes home by clicking, and logs in again only if that
+fails.
+
+`--resolve` later goes through the stuck queue the same way: it logs in, goes to the first
+parked form by clicking and fills what it can, then waits for you. Fix what is wrong and press
+the main button; it saves your values as rules and goes to the next form by itself. You do
+not need to do anything to stop it: it ends by itself after the last form. A form you leave
+alone for `ask timeout` stays parked and it moves on. Ctrl+C stops it early and keeps the
+answers so far; `--resolve` again goes on with the rest.
 
 ```
 autoexplore explore
@@ -300,7 +310,7 @@ autoexplore explore --resolve
 | `--fresh` | Forget the saved crawl state and start over. Never touches `journeys/manual/` |
 | `--when-stuck ask` | When a form cannot be passed, stop there, alert you, and wait for you to fill it once. If you do not answer in time (5 minutes by default), the form is parked and the crawl goes on |
 | `--when-stuck park` | Put such forms straight into the stuck queue and continue. Always used with `--headless` |
-| `--resolve` | Go through the stuck queue in a visible window: for each parked form, click to it and wait for you to fill it once. What you type is saved as a rule, so the next crawl passes it alone. Give it alone, without `--headless` or other crawl options; it writes no journeys |
+| `--resolve` | Go through the stuck queue in a visible window: for each parked form, click to it and wait for you to fill it once. What you type is saved as a rule, so the next crawl passes it alone. It ends by itself after the last form. Give it alone, without `--headless` or other crawl options; it writes no journeys |
 
 **It reads:** config, seed, data rules, `journeys/common/login.yaml`,
 `journeys/common/go-home.yaml`, and the saved crawl state if there is one.
