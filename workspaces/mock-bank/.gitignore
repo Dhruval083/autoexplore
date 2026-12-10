@@ -3,3 +3,5 @@ reports/
 .autoexplore/
 # The copy "autoexplore record" keeps of a journey file it replaced.
 *.yaml.bak
+# The Applitools key, server and proxy, if ever set here (docs/ARCHITECTURE.md, section 12).
+.env

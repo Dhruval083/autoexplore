@@ -167,7 +167,7 @@ There is no "expect text" command on purpose: text changes with the language.
 <!-- generated:capturing start: written by "autoexplore commands --write", do not edit by hand -->
 | Command | Detail lines | Example | What it does |
 |---|---|---|---|
-| `snapshot` |  | `- snapshot` | Saves a screenshot and, when Applitools is switched on, sends a visual check named after the current screen. Skipped on a blank page |
+| `snapshot` |  | `- snapshot` | Saves a screenshot and, when Applitools is switched on, sends a visual check: an Applitools test named after the journey and the current screen, in the journey's own batch. Skipped on a blank page |
 | `snapshot:` | `ignore:` | `- snapshot: After choosing UEN` | Same, with your own name. `ignore:` lists targets whose content changes on every run, such as a reference number or a time, so the visual check leaves them out |
 | `screenshot` |  | `- screenshot` | Saves a local screenshot only. Never uploads |
 <!-- generated:capturing end -->

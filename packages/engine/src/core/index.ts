@@ -24,6 +24,7 @@ export * from './selectors/resolver.js';
 export * from './settle/network.js';
 export * from './settle/settle.js';
 export * from './text.js';
+export * from './visual.js';
 export * from './yaml/files.js';
 export * from './yaml/lint.js';
 export * from './yaml/model.js';

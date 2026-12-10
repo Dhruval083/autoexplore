@@ -24,6 +24,15 @@ applitools:
   enabled: no
   mode: ultrafast grid
   browsers: [chrome 1440 x 900]
-  server url: https://eyes.applitools.com
-  app name: Demo Bank
-  match level: Strict
+  server url: https://eyesapi.applitools.com
+  team: playground
+  platform: Web
+  app name: DemoBank
+  app names:
+    Accounts: accounts
+    Pay & transfer: payOrTransfer
+    Wealth: wealth
+    Services: services
+  match level: Layout
+  accessibility: WCAG 2.1 AA
+  save new tests: yes

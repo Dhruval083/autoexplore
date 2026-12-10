@@ -122,6 +122,9 @@ would fail the first time it is run alone, with no clue why.
 
 ### P-11 Applitools: one test per journey, one batch per run
 
+**Replaced by B-46 (10 Dec 2026): one batch per journey, one test per `snapshot`, to the team's
+standard.** Kept below for the history.
+
 - The mode is no longer part of this proposal. The owner expects Ultrafast Grid checkpoints
   (D-41), so that is the default and classic is a setting. The first version of this plan
   proposed classic only.
@@ -959,6 +962,87 @@ nothing caught it, so the whole crawl ended. Now:
 backdrop): it fails on the old code and passes now, in three modes: a menu that a click on
 its backdrop closes (the form passes), one that never closes (the form is parked and the
 crawl goes on), and the same in ask mode (a person is asked).
+
+### B-46 Applitools uploads follow the team's standard (10 Dec 2026)
+
+The owner's team has a standard for Applitools names (photos of its page) and a pull request
+in another of the bank's repositories that uploads through the office proxy (photos of it).
+The owner answered Q-18 to Q-30 on 10 Dec 2026. This replaces P-11's "one test per journey,
+one batch per run". The work was pulled in between the phases; Checkpoint B goes on after it.
+
+- **One batch per journey, one Applitools test per `snapshot` step.** Applitools compares a
+  picture with the baseline that has the same application name, test name, baseline
+  environment name and branch (and the same server and team). The batch and sequence names
+  only group the results.
+- **Names.**
+  - Batch: the journey's title with special characters removed and spaces written as `_`,
+    then `_` and the platform: `Pay_to_cards_happy_Web`. No Jira number.
+  - Sequence: `autoExplore_<application name>`.
+  - Application name: the journey's area, which is the first folder under `generated/` or
+    `manual/`, looked up in `applitools: app names` (on the bank app Accounts, Pay &
+    transfer, Wealth and Services are accounts, payOrTransfer, wealth and services). An area
+    not in the table gets its words in camelCase; a journey outside an area folder gets
+    `app name`.
+  - Test name: the journey's title and the snapshot's name, each in camelCase, joined by
+    `_`: `payToCardsHappy_transferResultPayNow`, with 2, 3 … added for a repeat in one
+    journey. The owner agreed to the snapshot's name alone (Q-22); that would make two
+    journeys in one area share a baseline whenever their screens have the same name (two
+    error states of one form would be compared with each other), so it was asked again, and
+    the owner chose journey and screen (Q-31, 10 Dec 2026). `test names: screen only` gives
+    the first form.
+  - Baseline environment name: the browser and its size, `chrome1440x900`, until the design
+    team names it (`environment name`, allowed only with one browser). In the Ultrafast Grid
+    each browser in `browsers` gets its own, so their baselines never mix.
+  - Branch: none unless `branch` is set (later, when baselines move to a branch per
+    platform).
+  - Every test carries the properties `Platform` and `Application Name`, the two filters the
+    standard uses.
+- **As in the team's code:** match level `Layout`, the full page, accessibility checked
+  against WCAG 2.1 level AA, and a visual difference never fails a journey (D-32). The team's
+  code does not save a test with no baseline, because its baselines come from Figma;
+  Playground has none, so here new tests are saved (`save new tests: yes`, the owner's
+  choice, Q-29).
+- **Both modes**, the Ultrafast Grid by default because the team uses it (D-41, Q-25). The
+  names are the same in both. A baseline made in one mode should be compared in the same
+  mode: the Ultrafast Grid draws the page on Applitools' browsers, classic takes the picture
+  in the laptop's browser.
+- **Where the settings come from.** The environment first, then the workspace's `.env`
+  (git-ignored), as in the team's code:
+  - `APPLITOOLS_API_KEY`; without it, `~/.netrc`, `machine applitools.<team>`, where `team`
+    is a config setting (default `playground`).
+  - `APPLITOOLS_SERVER_URL`; without it, `server url` in the config, default
+    `https://eyesapi.applitools.com`. The bank's own Applitools host goes only in the `.env`
+    on the bank laptop, never in the repository (owner, Q-28).
+  - `HTTPS_PROXY`: uploads go through it when it is set.
+  - `APPLITOOLS_PROXY_AUTH=negotiate`: the proxy login uses Kerberos.
+  Only these four keys are read from the `.env` (`https_proxy` in lower case counts as
+  `HTTPS_PROXY`).
+- **The two `.tgz` files of the team's PR.** Checked on 10 Dec 2026: Applitools released
+  Kerberos login to the HTTPS proxy in its own package (`@applitools/req` 1.12.0, 29 Nov 2026,
+  "Kerberos Negotiate auth for the HTTPS proxy", AD-17517). `@applitools/eyes-playwright`
+  1.56.1, the version the team's PR asks for, comes with `@applitools/req` 1.13.0, which has
+  it. So the patched `@applitools/req` file and the `overrides` are not needed. The `kerberos`
+  package still is: the SDK loads it from the folder the tool runs in, and the public package
+  downloads or compiles its native part when it is installed, which the bank's network
+  blocks; hence the team's prebuilt file for Apple Silicon Macs. The owner copies that one
+  file once into `vendor/` at the top of the AutoExplore folder (git-ignored). When a run
+  needs Kerberos and `kerberos` cannot be loaded, the tool unpacks the file into
+  `node_modules/kerberos` by itself. An `npm install` removes it again, and the next run puts
+  it back. No command to run, and `package.json` and the lock file never name it. The file's
+  name and version carry the bank's name, so the tool never prints them. If Applitools' own
+  Kerberos login does not work on the bank's network, the fallback is the team's way (the
+  patched file through `overrides`), kept in a git-ignored folder.
+- `@applitools/eyes-playwright` is pinned at 1.56.1 and loaded only when Applitools is on.
+- **Errors.** An upload error never fails a journey; it is a remark on the journey. After an
+  error that would happen again on every picture (no key, a wrong key, the server or the
+  proxy cannot be reached), nothing more is sent in that run, and the report says why, once.
+- **Results** are collected at the end of the run and before a pause, and listed in the
+  report's "Visual differences" section with a link to each test: different from the
+  baseline, saved as a new baseline, new and not saved, could not be sent, and a failed
+  accessibility check.
+- **`doctor`** says whether the key was found and where (never the key), whether the server
+  and the proxy come from the environment (never the addresses), whether Kerberos is ready,
+  and checks the connection through the same path the uploads take.
 
 ## Alternatives looked at and not chosen
 

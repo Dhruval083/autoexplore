@@ -82,6 +82,39 @@ document.querySelectorAll('.filters button').forEach(function (button) {
 });
 `;
 
+/** The "Visual differences" section (docs/ARCHITECTURE.md, section 12). */
+function visualSection(run: RunRecord, page: Page): string {
+  const visual = run.visual;
+  if (!visual || visual.provider !== 'Applitools') {
+    return '<p class="muted">Applitools is switched off, or this run said <code>--no-visual</code>, so no visual check was sent. Local screenshots were saved with each <code>snapshot</code> step. A visual difference never fails a journey.</p>';
+  }
+  const count = (outcome: string): number => visual.results.filter((result) => result.outcome === outcome).length;
+  const accessibility = visual.results.filter((result) => result.accessibilityFailed).length;
+  const title = (id: string): string => run.results[id]?.title || id;
+  const order = ['different', 'not sent', 'new, not saved', 'new baseline'];
+  const word: Record<string, string> = {
+    different: '<span class="bad">different</span>',
+    'not sent': '<span class="amber">not sent</span>',
+    'new, not saved': '<span class="amber">new, not saved</span>',
+    'new baseline': '<span class="ok">saved as the baseline</span>',
+  };
+  const rows = visual.results
+    .filter((result) => result.outcome !== 'matched' || result.accessibilityFailed)
+    .sort((a, b) => order.indexOf(a.outcome) - order.indexOf(b.outcome))
+    .map((result) => {
+      const what = result.outcome === 'matched' ? '<span class="ok">matched</span>' : (word[result.outcome] ?? esc(result.outcome));
+      const extra = [result.accessibilityFailed ? '<span class="bad">accessibility check failed</span>' : '', result.note ? page.t(result.note) : ''].filter((part) => part !== '').join('. ');
+      const link = result.url ? `<a href="${esc(result.url)}">open in Applitools</a>` : '';
+      return `<tr><td>${page.t(title(result.journey))}</td><td>${page.t(result.snapshot)}</td><td><code>${page.t(result.app)}</code> / <code>${page.t(result.test)}</code> / <code>${page.t(result.environment)}</code></td><td>${what}${extra ? `<br>${extra}` : ''}</td><td>${link}</td></tr>`;
+    });
+  const summary = `${visual.results.length} visual check${visual.results.length === 1 ? '' : 's'}: ${count('matched')} matched, ${count('different')} different, ${count('new baseline')} saved as new baselines, ${count('new, not saved')} new and not saved, ${count('not sent')} not sent${accessibility > 0 ? `; ${accessibility} failed the accessibility check` : ''}.`;
+  return [
+    visual.note ? `<div class="reason"><h3>Applitools</h3><div>${page.t(visual.note)}</div></div>` : '',
+    `<p class="muted">${summary} A visual difference never fails a journey. Accept the new look in Applitools, or report a bug. Each journey is one batch; the columns give the application, test and environment names Applitools compares by.</p>`,
+    rows.length > 0 ? `<table><tr><th>Journey</th><th>Snapshot</th><th>Application / test / environment</th><th>Result</th><th></th></tr>${rows.join('')}</table>` : '',
+  ].join('\n');
+}
+
 class Page {
   private readonly options: ReportOptions;
   private embedded = 0;
@@ -259,7 +292,7 @@ ${textRows.length > 0
     : '<p class="muted">None.</p>'}
 
 <h2>Visual differences</h2>
-<p class="muted">Applitools is switched off, so no visual check was sent. Local screenshots were saved with each <code>snapshot</code> step. A visual difference never fails a journey.</p>
+${visualSection(run, page)}
 
 <h2>Worth knowing (${warningRows.length})</h2>
 ${warningRows.length > 0 ? `<table><tr><th>Journey</th><th>What happened</th></tr>${warningRows.join('')}</table>` : '<p class="muted">Nothing.</p>'}

@@ -95,11 +95,11 @@ autoexplore init my-bank
 | `autoexplore.config.yaml` | Set the base URL (`http://localhost:3000`), login page, home page |
 | `explore.seed.yaml` | List entry points and things never to click, such as Log out |
 | `data-rules.yaml` | Starter rules for sample values (amount, mobile number, email) |
-| `secrets.local.yaml` | Put the login password and Applitools key here. Never committed to git |
+| `secrets.local.yaml` | Put the login password here. Never committed to git |
 | `journeys/common/login.yaml` | A login template to complete, or record it with `record` |
 | `journeys/common/go-home.yaml` | A template for the click that leads back to the home screen, or record it with `record` |
 | `journeys/generated/`, `journeys/manual/`, `guides/`, `reports/`, `fixtures/` | Empty folders. `fixtures/` is where the sample file for uploads goes |
-| `.gitignore` | Keeps `secrets.local.yaml`, `reports/` and the tool's own state out of git |
+| `.gitignore` | Keeps `secrets.local.yaml`, `.env`, `reports/` and the tool's own state out of git. The Applitools key, server and proxy go in the environment or in a `.env` next to the config (ARCHITECTURE 12) |
 
 With no folder name it sets up the folder you are in. A file that is already there is never
 overwritten: it is listed as "kept", so `init` is safe to run twice.
@@ -141,7 +141,12 @@ autoexplore doctor --details
    set `back and reload log out` in the config.
 10. Whether the fingerprint and "security guard" scripts are loaded, for information only.
 11. The upload sample file exists.
-12. Applitools can be reached, only if it is switched on in the config.
+12. Applitools, only if it is switched on in the config: the SDK is installed; the key was
+    found, and where (the environment, `.env` or `~/.netrc`; never the key); whether the
+    server and the proxy come from the environment (never the addresses); for a Kerberos
+    proxy login, whether `kerberos` loads or will be unpacked from `vendor/` (and that the
+    laptop is an Apple Silicon Mac); then a connection check through the same path the
+    uploads take. The check makes no test and no batch in Applitools.
 
 **Output.** A list with a tick or a cross per check, and one line on how to fix each cross.
 It ends with code 0 when no check found a problem, and 2 otherwise.
@@ -161,8 +166,7 @@ To read everything on your own screen, add `--details`. Do not pass that output 
 
 Checks that cannot be made are marked "Not checked" with the reason, for example every page
 check when the app does not answer. Check 9 logs in three more times, once for each of the
-three things it tries, so a full `doctor` takes about half a minute. Check 12 only says
-whether Applitools is switched on, until the Applitools phase is built.
+three things it tries, so a full `doctor` takes about half a minute.
 
 ### 3.3 `autoexplore probe`
 
@@ -398,8 +402,12 @@ autoexplore run --resume
 - A file in `journeys/manual/` replaces the generated file with the same path.
 - It finds each element through the `target:` line of the step. If the first target fails
   and a later one works, the step passes and the report marks it as healed.
-- `snapshot` steps save a screenshot and, when Applitools is on, send a visual check. Blank
-  pages are skipped. A visual difference does not fail the journey; it is listed separately.
+- `snapshot` steps save a screenshot and, when Applitools is on, send a visual check: one
+  Applitools batch per journey and one test per snapshot, named to the team's standard
+  (ARCHITECTURE 12). Blank pages are skipped. A visual difference does not fail the
+  journey, nor does an upload error; both are listed separately. The results arrive at the
+  end of the run (or before a pause), so the last line can take a minute while Applitools
+  finishes drawing.
 - On a failure it stops that journey, saves a screenshot, a trace and the reason, and moves
   to the next.
 - A journey whose shared flow fails (for example the login) is marked **blocked**. After

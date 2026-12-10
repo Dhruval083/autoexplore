@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { collectJourneys, journeyRef, readJourneyFile, SetupError, type Workspace } from '../core/index.js';
 import { exitCodeOf, totalsOf, writeRunReport, type JourneyResult, type ReportPaths, type RunRecord } from '../report/index.js';
-import { LocalScreenshots } from '../visual/index.js';
+import { visualProviderFor, type VisualProvider } from '../visual/index.js';
 import { JourneyRunner } from './executor.js';
 import { launchBrowser, Session } from './session.js';
 import { latestRun, listRuns, newRunId, saveRun } from './state.js';
@@ -94,7 +94,12 @@ function unfinishedRun(workspace: Workspace): RunRecord {
   return open;
 }
 
-export async function runJourneys(workspace: Workspace, options: RunOptions, control: RunControl, hooks: RunHooks): Promise<RunOutcome> {
+export interface RunDependencies {
+  /** A stand-in for the visual provider, for checks. */
+  visual?: VisualProvider;
+}
+
+export async function runJourneys(workspace: Workspace, options: RunOptions, control: RunControl, hooks: RunHooks, dependencies: RunDependencies = {}): Promise<RunOutcome> {
   const { paths, config } = workspace;
   let run: RunRecord;
   if (options.resume) {
@@ -130,7 +135,8 @@ export async function runJourneys(workspace: Workspace, options: RunOptions, con
   run.browser = choice.name;
   const session = new Session(config, choice);
   control.abort = () => void session.close();
-  const visual = new LocalScreenshots();
+  const visual =
+    dependencies.visual ?? visualProviderFor({ config, workspaceRoot: paths.root, journeysRoot: paths.journeys, noVisual: options.noVisual, log: hooks.log });
   const runner = new JourneyRunner(
     { workspace, session, visual, freshLogin: run.freshLogin, noVisual: options.noVisual, reportFolder, log: hooks.log },
     run.logins,
@@ -186,7 +192,14 @@ export async function runJourneys(workspace: Workspace, options: RunOptions, con
       }
     }
   } finally {
-    await visual.finish().catch(() => []);
+    // Before a pause too: a resumed run adds its own results to these.
+    const record = await visual.finish().catch((error: unknown) => ({
+      provider: visual.name,
+      note: `The visual results could not be collected: ${(error instanceof Error ? error.message : String(error)).split('\n')[0]}`,
+      results: [],
+    }));
+    const earlier = run.visual?.results ?? [];
+    run.visual = { provider: record.provider, ...(record.note ? { note: record.note } : run.visual?.note ? { note: run.visual.note } : {}), results: [...earlier, ...record.results] };
     await session.close();
   }
 

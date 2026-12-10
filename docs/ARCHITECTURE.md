@@ -147,7 +147,7 @@ AutoExplore/
         recorder/         page listener, step builder, the recording session
         guide/            waypoint compiler
         report/           HTML report, coverage, test-id worklist, JUnit
-        visual/           screenshot provider, Applitools provider
+        visual/           screenshot provider; applitools/: the Applitools provider (12)
         cli/              commander entry points
         server/           local API + WebSocket for the control center
       test/               unit tests, no browser (npm test)
@@ -174,6 +174,7 @@ AutoExplore/
   workspaces/
     mock-bank/            workspace for the sample app, committed, used by end-to-end tests:
                           config, seed, data rules, the two shared flows and five journeys
+  vendor/                 git-ignored: the prebuilt `kerberos` file for the bank's proxy login (12)
   package.json  eslint.config.js  vitest.config.ts  tsconfig.base.json
 ```
 
@@ -186,7 +187,8 @@ The workspace for the real bank app lives outside this repository, in its own fo
   autoexplore.config.yaml     base URL, browser, timeouts, test-id attribute names, Applitools settings
   explore.seed.yaml           entry points, do-not-click list, dropdown rules, limits
   data-rules.yaml             field value rules: shipped defaults + overrides + fixes learned from the stuck queue
-  secrets.local.yaml          login password, Applitools key (git-ignored)
+  secrets.local.yaml          login password (git-ignored)
+  .env                        Applitools key, server and proxy, when they are not set in the environment (git-ignored, 12)
   fixtures/sample-upload.pdf  the single file used for every upload field
   journeys/
     common/                   shared flows: login.yaml, go-home.yaml
@@ -209,7 +211,7 @@ The workspace for the real bank app lives outside this repository, in its own fo
     coverage.md               screens, journeys, blank pages, stuck forms
     testid-worklist.md        elements that need a test id
   .autoexplore/               machine state: explore graph, run history (not for people)
-  .gitignore                  keeps secrets.local.yaml, reports/ and .autoexplore/ out of git
+  .gitignore                  keeps secrets.local.yaml, .env, reports/ and .autoexplore/ out of git
 ```
 
 There is no folder of screen files. Targets are written on the steps of each journey (6.1).
@@ -1272,19 +1274,45 @@ in every report file before it is written.
 ## 12. Visual snapshots
 
 `snapshot` always saves a local screenshot. When Applitools is switched on in the config it
-also sends a visual check.
+also sends a visual check. The names and settings follow the team's standard (DECISIONS B-46).
 
 - Two modes, chosen by `applitools: mode` in the config:
-  - `ultrafast grid` (default, owner decision D-41). The SDK captures a DOM snapshot of the
-    page (HTML, CSS and the other page resources) and uploads it. Applitools draws the page on
-    its own servers, once for each browser and size listed under `applitools: browsers`, and
-    makes the checkpoint there.
-  - `classic`. The picture is taken on the laptop and the picture is uploaded.
-- In both modes a local screenshot is saved for the run report.
+  - `ultrafast grid` (default, owner decision D-41; the team's own tests use it). The SDK
+    captures a DOM snapshot of the page (HTML, CSS and the other page resources) and uploads
+    it. Applitools draws the page on its own servers, once for each browser and size listed
+    under `applitools: browsers`, and makes the checkpoint there.
+  - `classic`. The picture is taken in the laptop's browser, at the configured window size,
+    and the picture is uploaded.
+  A baseline made in one mode should be compared in the same mode.
+- In both modes a local screenshot is saved for the run report, first; then the visual check
+  is sent.
+- **One Applitools batch per journey, one Applitools test per `snapshot` step** (B-46):
+
+  | Applitools field | Value | Example |
+  |---|---|---|
+  | Batch name | the journey's title, special characters removed, spaces as `_`, then `_<platform>` | `Pay_to_cards_happy_Web` |
+  | Sequence name | `autoExplore_<application name>` | `autoExplore_payOrTransfer` |
+  | Application name | the journey's area (first folder under `generated/` or `manual/`) looked up in `app names`; otherwise the area's words in camelCase; outside an area, `app name` | `payOrTransfer` |
+  | Test name | journey title and snapshot name, each in camelCase, joined by `_`; 2, 3 … for a repeat in one journey. `test names: screen only` leaves out the journey | `payToCardsHappy_transferResultPayNow` |
+  | Baseline environment name | `environment name`, or the browser and its size | `chrome1440x900` |
+  | Branch | `branch`, when set | none |
+  | Properties | `Platform` and `Application Name` | `Web`, `payOrTransfer` |
+  | Match level, page | `match level` (default `Layout`), always the full page | |
+  | Accessibility | `accessibility` (default `WCAG 2.1 AA`, or `no`) | |
+  | New tests | saved as the baseline when `save new tests: yes` (default) | |
+
+  The snapshot's name is the name written on the step, or else the current screen's name.
+  Camel case: words are split at anything that is not a letter or a digit; the first word
+  is lower-case (`OTP` becomes `otp`, `PayNow` becomes `payNow`), the others start with a
+  capital.
+- In the Ultrafast Grid every browser in `browsers` gets its own Applitools test with its own
+  baseline environment name, so baselines of two browsers never mix. `environment name` is
+  allowed only with one browser.
 - With the Ultrafast Grid the result of a check arrives after Applitools has drawn the page.
   The runner does not wait for it after each journey. It collects all results at the end of
-  the run, and before a pause, and then fills in the "visual difference" section.
-- One Applitools test per journey, one batch per run. See DECISIONS P-11 for the volume issue.
+  the run, and before a pause, and then fills in the "visual differences" section of the
+  report: different from the baseline, saved as a new baseline, new and not saved, could not
+  be sent, and failed accessibility checks, each with a link to Applitools.
 - Targets listed under `ignore:` on a `snapshot` step are passed as ignore regions. In the
   local screenshot they are covered with a flat pink box, so two runs give the same picture.
 - A value that is different on every run must be listed under `ignore:`, or every run shows a
@@ -1295,12 +1323,39 @@ also sends a visual check.
   bank 11 or 12 of 13 were identical byte for byte, and the others differed by one colour
   level out of 255 on six to eight pixels at the rounded edge of a border, which no eye and
   no Applitools match level notices (B-18).
-- The comparison happens only here, in the runner. The first run of a journey saves the
-  baseline pictures; later runs are compared with them.
-- A visual difference does not fail the journey. The report lists it in a separate "visual
-  difference" section with a link to Applitools (owner decision D-32).
-- Server URL, proxy and API key come from config and secrets.
-- The provider sits behind a small interface, so a local pixel comparison could be added later.
+- The comparison happens only here, in the runner (`autoexplore run`). `explore`, `record`,
+  `probe` and `doctor` never upload, and `run --no-visual` skips the upload for one run.
+- A visual difference does not fail the journey (owner decision D-32). Nor does an upload
+  error: it is a remark on the journey. After an error that would repeat on every picture (no
+  key, a wrong key, server or proxy out of reach), the run sends nothing more and the report
+  says why, once.
+- **Key, server and proxy** come from the environment, then from the workspace's `.env`
+  (git-ignored; only the keys below are read from it), as in the team's own tests:
+
+  | Setting | Read from | Without it |
+  |---|---|---|
+  | API key | `APPLITOOLS_API_KEY` | `~/.netrc`, `machine applitools.<team>` (`team` in the config, default `playground`) |
+  | Server | `APPLITOOLS_SERVER_URL` | `server url` in the config, default `https://eyesapi.applitools.com` |
+  | Proxy | `HTTPS_PROXY` | no proxy |
+  | Proxy login | `APPLITOOLS_PROXY_AUTH=negotiate`: Kerberos, with the user's own ticket | the proxy's own login, if any |
+
+  The bank's own Applitools host goes only in the `.env` on the bank laptop, never in the
+  repository.
+- **Kerberos.** Applitools' own package logs in to the proxy with Kerberos (since
+  `@applitools/req` 1.12.0); it needs the native `kerberos` package, found from the folder the
+  tool runs in. The bank's network blocks the download or build of its native part, so the
+  team keeps a prebuilt file for Apple Silicon Macs. That file is copied once into `vendor/`
+  at the top of the AutoExplore folder (git-ignored). When `APPLITOOLS_PROXY_AUTH` is
+  `negotiate` and `kerberos` cannot be loaded, the run unpacks the file into
+  `node_modules/kerberos` before the first upload. An `npm install` removes it and the next
+  run puts it back. The file's name and version carry the bank's name and are never printed.
+- `@applitools/eyes-playwright` (pinned at 1.56.1, B-46) is loaded only when Applitools is
+  switched on, so the rest of the tool works without it.
+- The provider sits behind a small interface (`visual/provider.ts`), so a local pixel
+  comparison could be added later. `visual/applitools/` holds the Applitools provider:
+  `names.ts` (every name above, no SDK), `settings.ts` (key, server, proxy, `.env`,
+  `~/.netrc`), `kerberos.ts` (the unpacking), `provider.ts` (the SDK calls) and `check.ts`
+  (the connection check `doctor` uses).
 
 ## 13. Control center
 
@@ -1438,13 +1493,23 @@ run:
   one at a time: yes
   reuse login across journeys: yes   # no = a fresh login for every journey, same as --fresh-login
   save a trace on failure: yes       # a Playwright trace next to the failure screenshot
-applitools:
+applitools:                  # names and sources: section 12 and DECISIONS B-46
   enabled: no
   mode: ultrafast grid       # or: classic (picture taken on the laptop)
-  browsers: [chrome 1440 x 900]
-  server url: https://eyes.applitools.com
-  app name: Demo Bank
-  match level: Strict
+  browsers: [chrome 1440 x 900]   # ultrafast grid only; classic uses the laptop's browser
+  server url: https://eyesapi.applitools.com   # APPLITOOLS_SERVER_URL wins
+  team: playground           # picks the key in ~/.netrc when APPLITOOLS_API_KEY is not set
+  platform: Web              # in batch names and the Platform property
+  app name: Demo Bank        # for journeys outside an area folder
+  app names:                 # area (top menu item) and its Applitools application name
+    Pay & transfer: payOrTransfer
+  test names: journey and screen   # or: screen only
+  environment name: ''       # empty: the browser and its size, like chrome1440x900
+  branch: ''                 # empty: no branch
+  match level: Layout
+  accessibility: WCAG 2.1 AA # or: no, WCAG 2.0 AA, WCAG 2.0 AAA, WCAG 2.1 AAA
+  save new tests: yes        # a test with no baseline becomes the baseline
+  at once: 5                 # Ultrafast Grid tests drawn at the same time
 ```
 
 Every setting except the three under `app` that name the address, the login page and the home
@@ -1526,6 +1591,10 @@ across machines.
 - No telemetry and no outbound calls except Applitools when enabled. In Ultrafast Grid mode
   that upload holds the page's HTML, CSS and resources, not only a picture. In classic mode it
   holds the picture.
+- The Applitools key, server and proxy come from the environment, a git-ignored `.env` or
+  `~/.netrc` (12). `doctor` and the logs say where each came from, never the value or the
+  address. `vendor/` (the bank's prebuilt `kerberos` file) is git-ignored and never copied
+  into the repository.
 - Secrets come from `secrets.local.yaml` or environment variables and are masked in logs,
   reports and recorded journeys (`${login.password}`). Every report file is passed through
   the mask before it is written, so a secret that the app itself echoed in an error message

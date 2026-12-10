@@ -29,15 +29,56 @@ export interface Config {
   timeouts: { step: number; firstVisit: number; settleQuiet: number };
   busyIndicators: Target[];
   run: { oneAtATime: boolean; reuseLogin: boolean; traceOnFailure: boolean };
+  /** Visual checks in Applitools, to the team's standard (docs/ARCHITECTURE.md, section 12; DECISIONS B-46). */
   applitools: {
     enabled: boolean;
     mode: 'ultrafast grid' | 'classic';
-    browsers: string[];
+    /** Browsers Applitools draws the page in. Ultrafast Grid only; classic uses the laptop's browser. */
+    browsers: ApplitoolsBrowser[];
+    /** Used when APPLITOOLS_SERVER_URL is not set. */
     serverUrl: string;
+    /** Picks the key in ~/.netrc (`machine applitools.<team>`) when APPLITOOLS_API_KEY is not set. */
+    team: string;
+    /** In batch names and the `Platform` property, like `Web`. */
+    platform: string;
+    /** The application name of a journey outside an area folder. */
     appName: string;
-    matchLevel: string;
+    /** Area (top menu item, as written in the config) and its application name. */
+    appNames: Record<string, string>;
+    testNames: 'journey and screen' | 'screen only';
+    /** Empty: the browser and its size, like `chrome1440x900`. */
+    environmentName: string;
+    /** Empty: no branch. */
+    branch: string;
+    matchLevel: ApplitoolsMatchLevel;
+    /** null when switched off. */
+    accessibility: { level: 'AA' | 'AAA'; guidelinesVersion: 'WCAG_2_0' | 'WCAG_2_1' } | null;
+    saveNewTests: boolean;
+    /** Ultrafast Grid tests drawn at the same time. */
+    atOnce: number;
   };
 }
+
+export interface ApplitoolsBrowser {
+  /** As written in the config, lower case: `chrome`, `firefox`, `safari`, `edge`. */
+  name: string;
+  width: number;
+  height: number;
+}
+
+export type ApplitoolsMatchLevel = 'Strict' | 'Layout' | 'Content' | 'IgnoreColors' | 'Exact' | 'Dynamic';
+
+const MATCH_LEVELS: Record<string, ApplitoolsMatchLevel> = {
+  strict: 'Strict',
+  layout: 'Layout',
+  content: 'Content',
+  ignorecolors: 'IgnoreColors',
+  exact: 'Exact',
+  dynamic: 'Dynamic',
+};
+
+/** Browser words the Ultrafast Grid knows. */
+export const APPLITOOLS_BROWSERS = ['chrome', 'firefox', 'safari', 'edge'];
 
 type Check = { addIssue: (issue: { code: 'custom'; message: string }) => void };
 
@@ -93,6 +134,59 @@ const target = z.string().transform((text, check: Check) => {
   return parsed.target;
 });
 
+/** Text that may be left empty (`branch:` with nothing after it). */
+const optionalText = z
+  .union([z.string(), z.null()])
+  .transform((text) => (text ?? '').trim());
+
+const applitoolsBrowser = z.string().transform((text, check: Check) => {
+  const match = /^([a-z][a-z-]*)\s+(\d{3,5})\s*[x×]\s*(\d{3,5})$/i.exec(text.trim());
+  const name = match?.[1]?.toLowerCase() ?? '';
+  if (!match || !APPLITOOLS_BROWSERS.includes(name)) {
+    check.addIssue({ code: 'custom', message: `"${text}" is not a browser and size. Write it like "chrome 1440 x 900"; the browser is one of ${APPLITOOLS_BROWSERS.join(', ')}` });
+    return z.NEVER;
+  }
+  return { name, width: Number(match[2]), height: Number(match[3]) };
+});
+
+const matchLevel = z.string().transform((text, check: Check) => {
+  const level = MATCH_LEVELS[text.toLowerCase().replace(/[\s_-]+/g, '')];
+  if (!level) {
+    check.addIssue({ code: 'custom', message: `"${text}" is not a match level. Use one of: Layout, Strict, Content, Ignore colors, Exact` });
+    return z.NEVER;
+  }
+  return level;
+});
+
+const accessibility = z.string().transform((text, check: Check) => {
+  if (parseYesNo(text) === false) return null;
+  const match = /^wcag\s*2\.([01])\s+(aaa?)$/i.exec(text.trim());
+  if (!match) {
+    check.addIssue({ code: 'custom', message: `"${text}" is not an accessibility level. Write "WCAG 2.1 AA", "WCAG 2.1 AAA", "WCAG 2.0 AA", "WCAG 2.0 AAA" or "no"` });
+    return z.NEVER;
+  }
+  return { level: (match[2] as string).toUpperCase() as 'AA' | 'AAA', guidelinesVersion: match[1] === '1' ? ('WCAG_2_1' as const) : ('WCAG_2_0' as const) };
+});
+
+/** Names that go into Applitools: no spaces (the team's standard). */
+const plainName = z.string().transform((text, check: Check) => {
+  const value = text.trim();
+  if (!/^[\p{L}\p{N}_]+$/u.test(value)) {
+    check.addIssue({ code: 'custom', message: `"${text}" must be one word: letters, digits or _, no spaces` });
+    return z.NEVER;
+  }
+  return value;
+});
+
+const atOnce = z.union([z.number(), z.string()]).transform((value, check: Check) => {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 1 || number > 50) {
+    check.addIssue({ code: 'custom', message: `"${value}" must be a whole number from 1 to 50` });
+    return z.NEVER;
+  }
+  return number;
+});
+
 const oneOf = <const T extends readonly [string, ...string[]]>(values: T) =>
   z.string().transform((text, check: Check) => {
     const value = text.trim().toLowerCase();
@@ -140,10 +234,19 @@ const schema = z.strictObject({
     .strictObject({
       enabled: yesNo.default(false),
       mode: oneOf(['ultrafast grid', 'classic']).default('ultrafast grid'),
-      browsers: z.array(z.string()).default(['chrome 1440 x 900']),
-      'server url': address.default('https://eyes.applitools.com'),
-      'app name': z.string().default('AutoExplore'),
-      'match level': z.string().default('Strict'),
+      browsers: z.array(applitoolsBrowser).min(1).prefault(['chrome 1440 x 900']),
+      'server url': address.default('https://eyesapi.applitools.com'),
+      team: plainName.default('playground'),
+      platform: plainName.default('Web'),
+      'app name': z.string().trim().min(1).default('AutoExplore'),
+      'app names': z.record(z.string(), plainName).default({}),
+      'test names': oneOf(['journey and screen', 'screen only']).default('journey and screen'),
+      'environment name': optionalText.default(''),
+      branch: optionalText.default(''),
+      'match level': matchLevel.default('Layout'),
+      accessibility: accessibility.prefault('WCAG 2.1 AA'),
+      'save new tests': yesNo.default(true),
+      'at once': atOnce.default(5),
     })
     .prefault({}),
 });
@@ -154,7 +257,8 @@ const KNOWN_KEYS = [
   'browser', 'use', 'show window', 'window size', 'block other sites', 'allow sites', 'test id attributes',
   'targets', 'write fallbacks', 'timeouts', 'step', 'first visit to an area', 'settle quiet time',
   'busy indicators', 'run', 'one at a time', 'reuse login across journeys', 'save a trace on failure',
-  'applitools', 'enabled', 'mode', 'browsers', 'server url', 'app name', 'match level',
+  'applitools', 'enabled', 'mode', 'browsers', 'server url', 'team', 'platform', 'app name', 'app names', 'test names',
+  'environment name', 'branch', 'match level', 'accessibility', 'save new tests', 'at once',
 ];
 
 export interface LoadedConfig {
@@ -221,9 +325,30 @@ export function parseConfig(yaml: YamlFile): LoadedConfig {
       mode: data.applitools.mode,
       browsers: data.applitools.browsers,
       serverUrl: data.applitools['server url'],
+      team: data.applitools.team,
+      platform: data.applitools.platform,
       appName: data.applitools['app name'],
+      appNames: data.applitools['app names'],
+      testNames: data.applitools['test names'],
+      environmentName: data.applitools['environment name'],
+      branch: data.applitools.branch,
       matchLevel: data.applitools['match level'],
+      accessibility: data.applitools.accessibility,
+      saveNewTests: data.applitools['save new tests'],
+      atOnce: data.applitools['at once'],
     },
   };
+  // One environment name for several browsers would mix their baselines (B-46).
+  const applitools = config.applitools;
+  if (applitools.environmentName !== '' && applitools.mode === 'ultrafast grid' && applitools.browsers.length > 1) {
+    problems.push({
+      file: yaml.file,
+      line: yaml.lineAt(['applitools', 'environment name']),
+      severity: 'error',
+      message: 'setting "applitools > environment name" works only with one browser: each browser keeps its own baselines.',
+      hint: 'Leave it empty to name each browser by its size, like chrome1440x900, or list one browser.',
+    });
+    return { raw, problems };
+  }
   return { config, raw, problems };
 }

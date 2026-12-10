@@ -4,7 +4,9 @@ Status: approved by the owner on 7 Dec 2026. **Phases 1 to 5 are done, and Check
 has passed (8 Dec 2026). The explorer maps the app, fills forms, writes journeys and asks a
 person about a form it cannot pass. Checkpoint B, a crawl of one area of the bank app, is
 under way and is the owner's (`docs/HUMAN_EFFORT.md`, section 8.2); what its first round
-found is fixed (B-42).**
+found is fixed (B-42), and so is what its second round found (B-43, B-45). On 10 Dec 2026
+the owner pulled the Applitools upload (part of Phase 9) in between the phases and it is built
+(B-46); Checkpoint B goes on from the owner's rerun of step 4 once the owner has tried it.**
 Each later phase starts only when the one before it meets its exit criteria.
 
 Sizes are relative (S, M, L, XL), not dates.
@@ -437,6 +439,12 @@ First round, 8 Dec 2026: four problems and the office proxy's pop-up, all fixed 
   server refuses connections from other machines.
 
 ### Phase 9: Applitools (M)
+
+**Pulled in between the phases on 10 Dec 2026 and built to the team's standard (DECISIONS B-46): one
+batch per journey, one test per snapshot, key, server and proxy from the environment or a
+`.env`, Kerberos from `vendor/`. What is left for this phase: the quota (Q-10), and the exit
+below on the bank laptop.** The first bullet's "one test per journey, batch per run" is
+replaced by B-46.
 
 - Visual provider using the Ultrafast Grid by default, with classic as a setting (D-41). One
   test per journey, batch per run, ignore regions from the `ignore:` lines of `snapshot`

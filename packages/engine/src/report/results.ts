@@ -1,6 +1,8 @@
 // The result of a run, as saved to disk after every journey and shown in the report.
 // This is also the machine-readable output (`results.json`).
 
+import type { VisualRecord } from '../core/index.js';
+
 export const failureReasons = [
   'Element not found',
   'Wrong screen',
@@ -106,6 +108,8 @@ export interface RunRecord {
   logins: number;
   /** Set when the run ended early by itself. */
   endedEarly?: string;
+  /** What the visual checks came to (docs/ARCHITECTURE.md, section 12). Missing for a run made before they existed. */
+  visual?: VisualRecord;
 }
 
 export interface RunTotals {

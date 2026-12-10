@@ -34,7 +34,7 @@ import {
   type Workspace,
 } from '../core/index.js';
 import type { FailureInfo, JourneyResult, StepResult } from '../report/index.js';
-import type { VisualProvider } from '../visual/index.js';
+import type { CaptureJourney, VisualProvider } from '../visual/index.js';
 import { classify } from './classify.js';
 import type { Session } from './session.js';
 
@@ -89,6 +89,8 @@ class Execution implements StepContext {
   addressNotPage: string | undefined;
   /** Number of app errors seen when each step started. */
   readonly errorMarks: number[] = [];
+  /** The journey this execution runs, which its visual checks belong to. Unset for a login on its own. */
+  journey: CaptureJourney | undefined;
   private screen = '';
   private result: StepResult | undefined;
   private matched: FoundElement | undefined;
@@ -273,7 +275,15 @@ class Execution implements StepContext {
     this.pictures += 1;
     const name = `${String(this.pictures).padStart(2, '0')}-${slug(request.name) || 'screen'}.png`;
     const file = path.join(this.pictureFolder, name);
-    await this.options.visual.capture({ inpage: this.inpage, name: request.name, file, ignore, upload: request.upload && !this.options.noVisual });
+    const outcome = await this.options.visual.capture({
+      inpage: this.inpage,
+      name: request.name,
+      file,
+      ignore,
+      upload: request.upload && !this.options.noVisual,
+      ...(this.journey ? { journey: this.journey } : {}),
+    });
+    if (outcome?.remark) this.remark(outcome.remark);
     if (this.result) this.result.picture = path.relative(this.options.reportFolder, file).split(path.sep).join('/');
   }
 
@@ -506,6 +516,7 @@ export class JourneyRunner {
 
     const name = safeName(ref.id);
     const execution = new Execution(this.options, path.join(reportFolder, 'pictures', name));
+    execution.journey = { id: ref.id, file: ref.file, title: base.title, startedAt: base.startedAt };
     const errorsAtStart = session.appErrors.length;
     let tracing = false;
     let secretTyped = false;

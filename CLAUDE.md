@@ -18,7 +18,12 @@ AC, passed on 8 Dec 2026. Checkpoint B, the owner's crawl of one area of the ban
 (`docs/HUMAN_EFFORT.md`, section 8.2), is under way: its first round found four problems and
 the office proxy's password pop-up, fixed in B-42 (`docs/SITE_NOTES.md` section 6b); its second
 round stopped on the home page because the bank draws its top menu late, fixed in B-43; the
-owner reruns step 4 with `--fresh`. Push nothing to GitHub until the owner asks.** The owner approved the plan on 7 Dec
+owner reruns step 4 with `--fresh`, with B-45 (a dropdown list left open) also fixed. **On
+10 Dec 2026 the owner pulled part of Phase 9 (Applitools, to the team's standard,
+`docs/OPEN_QUESTIONS.md` Q-18 to Q-31) in between the phases. It is built (DECISIONS B-46;
+checked with a stand-in for Applitools, since the container cannot reach it); the owner tries
+it on the bank laptop with HUMAN_EFFORT 3.3. Then go back to Checkpoint B where it stopped:
+the owner's rerun of step 4 of HUMAN_EFFORT 8.2, then steps 5 to 7, then Phase 6.** Push nothing to GitHub until the owner asks.** The owner approved the plan on 7 Dec
 2026 after reviewing every document.
 `docs/PLAN.md` shows the current phase. Do not start a phase before the one before it meets
 its exit checks.
@@ -78,8 +83,10 @@ workspace with five hand-written journeys. The modules `guide` and `server` are 
    in the runner, and never on a blank page.
 10. **Never touch the real bank site.** Only its public login page was viewed, once, to learn the
     DOM. Never sign in to it, never automate it. The mock app uses neutral "Demo Bank" branding.
-11. **No secrets in git.** Passwords and API keys live in `secrets.local.yaml` or environment
-    variables, which are git-ignored and never logged. They are masked in every report, and a
+11. **No secrets in git.** Passwords live in `secrets.local.yaml`; the Applitools key, server
+    and proxy in environment variables, a workspace `.env` or `~/.netrc` (B-46). All are
+    git-ignored and never logged. `vendor/` (the bank's prebuilt `kerberos` file, whose name
+    carries the bank's name) is git-ignored too, never copied anywhere and never listed. They are masked in every report, and a
     trace is never recorded while a secret is typed (B-14). The one committed secrets file is
     the sample bank's, whose login is public (B-10).
 12. **Every step carries its own target.** `click: Next` is followed by
@@ -161,8 +168,9 @@ npm run e2e:habits     small apps that behave like the bank app at Checkpoints A
                        fix (B-44): last page after login, remembered tab, list headings, late code
                        dialog, requests to other sites, a top menu of tabs drawn late in a header
                        with no main part, code boxes, date fields, calendars, parking, the value
-                       ladder, doctor's hints, a dropdown list left open over a form; a few
-                       minutes. Ports 3294 to 3299, so it can run beside `npm run e2e`
+                       ladder, doctor's hints, a dropdown list left open over a form, and the
+                       Applitools upload with a stand-in for Applitools (B-46); a few
+                       minutes. Ports 3293 to 3299, so it can run beside `npm run e2e`
 npm run mock:e2e       browser check of the sample bank, in English and Chinese (uses installed Chrome)
 npm run ground-truth   rebuild apps/mock-bank/GROUND_TRUTH.md after changing a screen, flow or rule
 npm run mock:build     production build of the sample bank
@@ -229,7 +237,8 @@ npx autoexplore explore --area "Pay & transfer" --budget 30m
 - The owner's copy is the `AutoExplore` folder on the owner's laptop. A second copy sits in
   the project's shared files under `AutoExplore/`.
 - Code is written and tested in a cloud container, then the source is copied to both places.
-  `node_modules/` and `dist/` are never copied: the laptop runs its own `npm install`.
+  `node_modules/` and `dist/` are never copied: the laptop runs its own `npm install`. Nor
+  are `vendor/` and any `.env`: they exist only on the laptop.
 - Never run `npm install` inside the laptop folder from a Linux sandbox: it would put Linux
   builds of native packages into a macOS folder.
 - The laptop folder is a git clone of `github.com/Dhruval083/autoexplore` (hard rule 14). A

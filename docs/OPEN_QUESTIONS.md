@@ -30,6 +30,56 @@ Nothing open. Q-16 and Q-17 are answered (see "Answered" below).
 | Q-09 | How do today's Playwright tests on the bank laptop reach Applitools: which server URL, and is there a proxy (the photos show a search for "applitools with kerberos")? Do they use the Ultrafast Grid, as the owner expects (D-41)? **The owner will provide this later** (said 7 Dec 2026). Nothing before Phase 9 depends on it | Ultrafast Grid, with the same server URL and proxy settings as the existing tests, supplied by the owner |
 | Q-10 | What is the Applitools checkpoint quota? One test per journey means roughly 10,000 checkpoints per full run, many of them the same dashboard. **Owner's view on 7 Dec 2026:** keep it per journey, positive and negative alike, and go according to the quota, which will be confirmed later | One test per journey; add per-screen de-duplication only if the quota requires it |
 
+### Needed before Phase 9: the team's Applitools standard (asked 10 Dec 2026)
+
+The owner shared the design team's Applitools standard (photos of an internal page, 10 Dec
+2026). What it says, in short:
+- Comparison with the Figma designs happens in Applitools when the app's pictures are uploaded
+  with the same application name, test name, baseline environment name and branch name as
+  the designs, with the same server and team key. Batch and sequence names do not count for
+  the comparison; batch name, team and branch are used to filter.
+- Server URL: one constant for every project, `https://eyesapi.applitools.com`.
+- Team key: one per person per team, kept in `~/.netrc` as `machine applitools.<team> login
+  <team> password <key>`. Never committed. Teams: `playground` (developers try uploads; use
+  it for now) and the product team (final pictures, checked by the design testing team).
+- Application name: the module, camelCase, no spaces or special characters, starts with a
+  letter (`login`, `payOrTransfer`). Given by the design team.
+- Batch: one test scenario (one user journey, one or more pictures). Name from code: `FLOW
+  NAME_PLATFORM` (the team writes a Jira number first; the owner said to leave it out). Flow
+  name unique per module, no special characters; `_` only between the parts.
+- Test name: one per picture, camelCase, no spaces or special characters, unique per module
+  and per batch (`loginMorning`). Given by the design team.
+- Baseline environment name: camelCase, no spaces, one per combination of operating system,
+  window size and browser; predefined values only, with a default.
+- Sequence name: groups runs for Applitools' charts. Branch name: after the app's baseline is
+  approved against Figma it moves to a branch per platform, used for later regressions.
+- Filter properties: `Platform` and `Application Name`.
+
+| # | Question | Suggested answer |
+|---|---|---|
+| Q-18 | One batch per journey and one Applitools test per `snapshot`? | **Yes** (owner, 10 Dec 2026) |
+| Q-19 | The platform word for web | **`Web`**, no spaces: camelCase or `_` only |
+| Q-20 | The flow name in the batch name | **The journey's title with `_` instead of spaces**, special characters removed, no Jira number: `Pay_to_cards_happy_Web` |
+| Q-21 | The application name of each area | **accounts, payOrTransfer, wealth, services** for Accounts, Pay & transfer, Wealth and Services; a table in the config |
+| Q-22 | Test names | **The snapshot's name in camelCase** (`transferResultPayNow`), 2, 3 … for a repeat in one journey. Asked again as Q-31 |
+| Q-23 | Baseline environment name for web | **`chrome1440x900`** until the design team names it |
+| Q-24 | Branch and sequence names | Branch empty for Playground, a setting for later; sequence `autoExplore_<module>` (not objected to) |
+| Q-25 | Ultrafast Grid or classic? | **Both, as a setting.** The team's own tests use the Ultrafast Grid (`VisualGridRunner`, 5 at a time), so it stays the default (D-41) |
+| Q-26 | Where the key comes from | The team's tests read `APPLITOOLS_API_KEY` from the environment (a git-ignored `.env`); the standard page says `~/.netrc`. Both: the environment first, then `~/.netrc` `machine applitools.<team>` |
+| Q-27 | The office proxy | The team's tests send uploads through `HTTPS_PROXY` (`eyes.setProxy`) and log in to the proxy with Kerberos (`APPLITOOLS_PROXY_AUTH=negotiate`), through a patched `@applitools/req` and a prebuilt `kerberos` package for Apple Silicon, kept as two `.tgz` files in their repo because the bank's package mirror lacks them |
+
+The team's own test code (owner's photos of its pull request, 10 Dec 2026) also: checks with
+match level `Layout` and the full page; checks accessibility (WCAG 2.1, level AA); does not
+save a test with no baseline as a new baseline (the baseline comes from Figma); and closes the
+test without failing on a visual difference (as D-32).
+
+| # | Question | Suggested answer |
+|---|---|---|
+| Q-28 | Server URL | **Answered:** the bank's own host, from `APPLITOOLS_SERVER_URL` in the `.env` on the bank laptop; the committed default stays `https://eyesapi.applitools.com` (owner, 10 Dec 2026) |
+| Q-29 | Save new tests as baselines? | **Answered:** yes for Playground, with a setting to turn it off (`save new tests`) |
+| Q-30 | The two `.tgz` files | **Answered:** kept out of git, no extra command. Then found: Applitools' own package has Kerberos proxy login since 29 Nov 2026, so only the `kerberos` file is needed, copied once into `vendor/`; the tool unpacks it itself (B-46) |
+| Q-31 | Test names: journey and screen (`payToCardsHappy_transferResultPayNow`), or the screen alone as agreed in Q-22? Applitools keeps one baseline per application, test name and environment, so with the screen alone two journeys in one area with a same-named screen share a baseline | **Answered:** journey and screen (owner, 10 Dec 2026). `test names: screen only` keeps the first form |
+
 ### Can wait
 
 Nothing open. Q-12 to Q-14 are answered (see "Answered" below).

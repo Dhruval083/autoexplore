@@ -28,13 +28,22 @@ run:
   one at a time: yes
   reuse login across journeys: yes   # no = a fresh login for every journey, same as --fresh-login
   save a trace on failure: yes       # a trace can hold page content; it stays in reports/
-applitools:
+applitools:                  # only "autoexplore run" uploads; docs/ARCHITECTURE.md, section 12
   enabled: no
   mode: ultrafast grid       # or: classic (picture taken on the laptop)
-  browsers: [chrome 1440 x 900]
-  server url: https://eyes.applitools.com
-  app name: My app
-  match level: Strict
+  browsers: [chrome 1440 x 900]   # ultrafast grid only
+  server url: https://eyesapi.applitools.com   # APPLITOOLS_SERVER_URL in .env or the terminal wins
+  team: playground           # the key: APPLITOOLS_API_KEY, else ~/.netrc "machine applitools.playground"
+  platform: Web
+  app name: My app           # for journeys outside an area folder
+  app names: {}              # one line per area, like "Pay & transfer: payOrTransfer"
+  test names: journey and screen   # or: screen only
+  environment name: ''       # empty: the browser and its size, like chrome1440x900
+  branch: ''
+  match level: Layout
+  accessibility: WCAG 2.1 AA # or: no
+  save new tests: yes        # a test with no baseline becomes the baseline
+  at once: 5
 `;
 
 const SEED = `# Starting hints for the explorer. Explained in docs/ARCHITECTURE.md, section 15.
@@ -112,6 +121,7 @@ steps:
 
 const GITIGNORE = `# Secrets, reports and machine state stay on this machine.
 ${SECRETS_FILE}
+.env
 reports/
 .autoexplore/
 # The copy "autoexplore record" keeps of a journey file it replaced.

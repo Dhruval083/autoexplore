@@ -44,7 +44,7 @@ gets stuck, and then only reads reports.
 | Dropdowns that are only lists of data | `explore.seed.yaml`, `pick one at random` | From, To, Payee, Pay from |
 | One sample file for upload fields | `fixtures/sample-upload.pdf` | any small PDF |
 | The app's own loading spinner, if it has one the tool does not recognise | `autoexplore.config.yaml`, `busy indicators` | found with `probe` |
-| Applitools key, server address, proxy, quota, and whether the team uses the Ultrafast Grid | `secrets.local.yaml` and `autoexplore.config.yaml` | needed only before the Applitools phase |
+| Applitools key, server address and proxy, and the application name of each area | `.env` next to the config (never committed) and `autoexplore.config.yaml`, `applitools` | see 3.3 |
 
 `autoexplore init` creates all of these files with sensible defaults, so most lines only need
 checking, not writing.
@@ -59,6 +59,18 @@ checking, not writing.
 | 4 | Record the login | `autoexplore record --flow common/login` | Log in once by hand in the window that opens |
 | 5 | Record the way home | `autoexplore record --flow common/go-home --after common/login` | Click the home item of the top menu once |
 | 6 | Start the first crawl | `autoexplore explore --when-stuck ask` | See section 4 |
+
+### 3.3 Switching on Applitools (once per laptop)
+
+Only `autoexplore run` uploads. Names follow the team's standard (ARCHITECTURE 12).
+
+| # | Step | What the person does |
+|---|---|---|
+| 1 | The Kerberos file (bank laptop only) | Copy the team's prebuilt `kerberos-…-darwin-arm64.tgz` into a folder named `vendor` at the top of the AutoExplore folder. Only this one of the team's two files is needed. Git ignores the folder. Nothing to run: the tool unpacks it when a run needs it, also after an `npm install` |
+| 2 | Key, server and proxy | Create `.env` next to `autoexplore.config.yaml` with `APPLITOOLS_API_KEY=…` (or keep the key in `~/.netrc` as `machine applitools.playground login playground password …`), `APPLITOOLS_SERVER_URL=…` (the bank's Applitools host, as in the team's `.env`), `HTTPS_PROXY=…` and `APPLITOOLS_PROXY_AUTH=negotiate`. Values already set in the terminal win |
+| 3 | The config | In `autoexplore.config.yaml`: `applitools: enabled: yes`, and under `app names` one line per area, such as `Pay & transfer: payOrTransfer`. `team: playground` for now |
+| 4 | Check | `autoexplore doctor`: check 12 shows where the key came from and whether the connection works |
+| 5 | Try one journey | `autoexplore run <one journey file>`, then again: the first run saves the baselines, the second compares with them. The report's "Visual differences" section links to each test |
 
 ## 4. While the explorer is crawling
 
@@ -123,7 +135,7 @@ control center. The work for a person is in reading the result.
 | Checkpoint A, first trial on the bank machine. **This is the next step, and it is the owner's** | The eight steps of section 8.1: installs the tool; runs `doctor`; records the login, the way home and one journey and replays it; runs `probe --manual --popups` on a form page, a card page and a page with a date picker. About one to two hours | A photo or screenshot of the `doctor` output and of each `probe` report; whether the replay passed; a note of anything that failed or looked wrong |
 | Phases 4 and 5 | Nothing | |
 | Checkpoint B, one area of the bank app | The seven steps of section 8.2: runs the explorer on one area, helps with the forms it cannot pass, replays the journeys it wrote, and reviews the reports as in section 5. About two to three hours, most of it waiting | The numbers line the crawl prints at the end, the replay totals, and anything that looked wrong, in words |
-| Before Phase 9 | Provides the Applitools details listed in 3.1 | Server address, proxy, quota, and whether the existing tests use the Ultrafast Grid |
+| Applitools, pulled in between the phases on 10 Dec 2026 (DECISIONS B-46) | The details were given on 10 Dec 2026. Once it is built: the five steps of 3.3 on the bank laptop | The `doctor` check 12 lines, and whether the second run of one journey matched |
 | Checkpoint C, whole app | Runs the full crawl and a full regression run, which can be left unattended | Run time, number of journeys, and the reports |
 | When the initial code is done | Says where the code should be pushed on GitHub | Repository name |
 

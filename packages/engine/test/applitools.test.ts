@@ -1,0 +1,345 @@
+// B-46: Applitools names, settings, results, config and the doctor check, with a fake SDK. No browser, no network.
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { parseConfig, type Config } from '../src/core/config/config.js';
+import { readYaml } from '../src/core/yaml/read.js';
+import {
+  ApplitoolsScreenshots,
+  applicationName,
+  applitoolsSettings,
+  areaFolder,
+  batchName,
+  camelName,
+  checkApplitools,
+  checkBrowsers,
+  environmentName,
+  LocalScreenshots,
+  netrcPassword,
+  outcomeOf,
+  readEnvFile,
+  redactor,
+  TestNames,
+  visualProviderFor,
+  type EyesSdk,
+} from '../src/visual/index.js';
+
+const MINIMAL = `app:
+  base url: http://localhost:3000/
+  login page: /auth/
+  home page: /accounts
+`;
+const parse = (extra = '') => parseConfig(readYaml(`${MINIMAL}${extra}`, 'autoexplore.config.yaml'));
+const configOf = (extra = ''): Config => parse(extra).config as Config;
+
+const temp: string[] = [];
+function tempFolder(): string {
+  const folder = mkdtempSync(path.join(tmpdir(), 'autoexplore-b46-'));
+  temp.push(folder);
+  return folder;
+}
+afterEach(() => {
+  for (const folder of temp.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+describe('B-46 names', () => {
+  it('camelName', () => {
+    expect(camelName('Transfer result (PayNow)', 'x')).toBe('transferResultPayNow');
+    expect(camelName('OTP screen', 'x')).toBe('otpScreen');
+    expect(camelName('PayNow', 'x')).toBe('payNow');
+    expect(camelName('', 'fallback')).toBe('fallback');
+    expect(camelName('  --  ', 'fallback')).toBe('fallback');
+    expect(camelName('Step 2 of 3', 'x')).toBe('step2Of3');
+    expect(camelName('3 steps', 'x')).toBe('3Steps');
+  });
+
+  it('batchName', () => {
+    expect(batchName('Pay to cards – happy (PayNow)', 'Web')).toBe('Pay_to_cards_happy_PayNow_Web');
+  });
+
+  it('areaFolder', () => {
+    const root = path.join(path.sep, 'ws', 'journeys');
+    expect(areaFolder(path.join(root, 'generated', 'pay-and-transfer', 'paynow', 'x.yaml'), root)).toBe('pay-and-transfer');
+    expect(areaFolder(path.join(root, 'manual', 'wealth', 'x.yaml'), root)).toBe('wealth');
+    expect(areaFolder(path.join(root, 'generated', 'x.yaml'), root)).toBeNull();
+    expect(areaFolder(path.join(root, 'common', 'login.yaml'), root)).toBeNull();
+    expect(areaFolder(path.join(root, 'generated', '_retired', 'old', 'x.yaml'), root)).toBeNull();
+  });
+
+  it('applicationName', () => {
+    const config = { appName: 'AutoExplore', appNames: { 'Pay & transfer': 'payOrTransfer' } };
+    expect(applicationName('pay-and-transfer', config)).toBe('payOrTransfer');
+    expect(applicationName('pay-transfer', config)).toBe('payOrTransfer');
+    expect(applicationName('fixed-deposits', config)).toBe('fixedDeposits');
+    expect(applicationName(null, config)).toBe('AutoExplore');
+  });
+
+  it('environmentName and checkBrowsers in both modes', () => {
+    const grid = configOf('browser:\n  window size: 1280 x 800\napplitools:\n  browsers: [chrome 1440 x 900, firefox 1024 x 768]\n');
+    expect(checkBrowsers(grid)).toEqual([
+      { name: 'chrome', width: 1440, height: 900 },
+      { name: 'firefox', width: 1024, height: 768 },
+    ]);
+    expect(checkBrowsers(grid).map((browser) => environmentName(browser, ''))).toEqual(['chrome1440x900', 'firefox1024x768']);
+    expect(environmentName({ name: 'chrome', width: 1, height: 2 }, 'figmaDesktop')).toBe('figmaDesktop');
+    const classic = configOf('browser:\n  window size: 1280 x 800\napplitools:\n  mode: classic\n  browsers: [firefox 1024 x 768]\n');
+    expect(checkBrowsers(classic)).toEqual([{ name: 'chrome', width: 1280, height: 800 }]);
+    expect(environmentName(checkBrowsers(classic)[0]!, '')).toBe('chrome1280x800');
+  });
+
+  it('TestNames: journey and screen, with 2 and 3 for a repeat', () => {
+    const names = new TestNames('Pay to cards happy', 'journey and screen');
+    expect(names.next('Transfer result (PayNow)')).toBe('payToCardsHappy_transferResultPayNow');
+    expect(names.next('Transfer result (PayNow)')).toBe('payToCardsHappy_transferResultPayNow2');
+    expect(names.next('Transfer result (PayNow)')).toBe('payToCardsHappy_transferResultPayNow3');
+  });
+
+  it('TestNames: screen only', () => {
+    const names = new TestNames('Pay to cards happy', 'screen only');
+    expect(names.next('Transfer result (PayNow)')).toBe('transferResultPayNow');
+    expect(names.next('Transfer result (PayNow)')).toBe('transferResultPayNow2');
+  });
+
+  it('TestNames never gives a name twice, even when a snapshot is named like a counted one', () => {
+    const names = new TestNames('J', 'screen only');
+    const given = [names.next('Result'), names.next('Result'), names.next('Result 2'), names.next('Result'), names.next('result2')];
+    expect(given[0]).toBe('result');
+    expect(given[1]).toBe('result2');
+    expect(new Set(given).size).toBe(given.length);
+  });
+});
+
+describe('B-46 settings', () => {
+  it('readEnvFile reads only the known keys', () => {
+    const folder = tempFolder();
+    const file = path.join(folder, '.env');
+    writeFileSync(file, 'APPLITOOLS_API_KEY=abc123\nOTHER_SECRET=nope\nHTTPS_PROXY="http://proxy.example.test:8080"\nAPPLITOOLS_SERVER_URL=https://eyes.example.test\n# comment\nhttps_proxy=http://lower.example.test\n');
+    const found = readEnvFile(file);
+    expect(found).toEqual({
+      APPLITOOLS_API_KEY: 'abc123',
+      HTTPS_PROXY: 'http://proxy.example.test:8080',
+      APPLITOOLS_SERVER_URL: 'https://eyes.example.test',
+      https_proxy: 'http://lower.example.test',
+    });
+    expect(readEnvFile(path.join(folder, 'missing.env'))).toEqual({});
+  });
+
+  it('the environment wins over .env, and the netrc is the last place for the key', () => {
+    const workspace = tempFolder();
+    const home = tempFolder();
+    const settings = configOf().applitools;
+    writeFileSync(path.join(workspace, '.env'), 'APPLITOOLS_API_KEY=from-dotenv\nAPPLITOOLS_SERVER_URL=https://dotenv.example.test/\n');
+    writeFileSync(path.join(home, '.netrc'), 'machine applitools.playground login me password from-netrc\n');
+
+    const fromEnv = applitoolsSettings(settings, workspace, { env: { APPLITOOLS_API_KEY: 'from-env' }, home });
+    expect(fromEnv).toMatchObject({ apiKey: 'from-env', keyFrom: 'the environment', serverUrl: 'https://dotenv.example.test', serverFrom: '.env', negotiate: false });
+    expect(fromEnv.envFile).toBe(path.join(workspace, '.env'));
+
+    const fromDotenv = applitoolsSettings(settings, workspace, { env: {}, home });
+    expect(fromDotenv).toMatchObject({ apiKey: 'from-dotenv', keyFrom: '.env' });
+
+    const bare = tempFolder();
+    const fromNetrc = applitoolsSettings(settings, bare, { env: {}, home });
+    expect(fromNetrc).toMatchObject({ apiKey: 'from-netrc', keyFrom: '~/.netrc', serverUrl: 'https://eyesapi.applitools.com', serverFrom: 'the config' });
+    expect(fromNetrc.proxyUrl).toBeUndefined();
+
+    const other = applitoolsSettings(configOf('applitools:\n  team: designteam\n').applitools, bare, { env: {}, home });
+    expect(other.apiKey).toBeUndefined();
+    expect(other.keyFrom).toBeUndefined();
+  });
+
+  it('proxy: lower-case https_proxy counts, and negotiate is true for "Negotiate"', () => {
+    const workspace = tempFolder();
+    const home = tempFolder();
+    const settings = configOf().applitools;
+    const lower = applitoolsSettings(settings, workspace, { env: { https_proxy: 'http://p.example.test:3128', APPLITOOLS_PROXY_AUTH: 'Negotiate' }, home });
+    expect(lower).toMatchObject({ proxyUrl: 'http://p.example.test:3128', proxyFrom: 'the environment', negotiate: true });
+    writeFileSync(path.join(workspace, '.env'), 'HTTPS_PROXY=http://q.example.test:3128\n');
+    const fromFile = applitoolsSettings(settings, workspace, { env: {}, home });
+    expect(fromFile).toMatchObject({ proxyUrl: 'http://q.example.test:3128', proxyFrom: '.env', negotiate: false });
+  });
+
+  it('netrcPassword with several machines, default, comments and a macdef block', () => {
+    const text = `# my logins
+machine example.org login a password wrong
+default login anon password anon-pass
+
+macdef init
+machine applitools.playground password inside-macdef
+
+machine applitools.other
+  login boss
+  # a comment between lines
+  password other-pass
+machine applitools.playground
+  login me
+  password right-pass
+`;
+    expect(netrcPassword(text, 'applitools.playground')).toBe('right-pass');
+    expect(netrcPassword(text, 'applitools.other')).toBe('other-pass');
+    expect(netrcPassword(text, 'example.org')).toBe('wrong');
+    expect(netrcPassword(text, 'applitools.nobody')).toBeUndefined();
+  });
+
+  it('redactor hides the key, apiKey= values, the proxy and an environment server, not the config server', () => {
+    const base = { negotiate: false };
+    const settings = { ...base, apiKey: 'secret-key-9999', keyFrom: 'the environment' as const, serverUrl: 'https://eyes.bank.test', serverFrom: 'the environment' as const, proxyUrl: 'http://proxy.office.test:8080', proxyFrom: 'the environment' as const };
+    const hide = redactor(settings);
+    const out = hide('failed with secret-key-9999 at https://eyes.bank.test/api?apiKey=other-value&x=1 via http://proxy.office.test:8080 (proxy.office.test)');
+    expect(out).not.toContain('secret-key-9999');
+    expect(out).not.toContain('other-value');
+    expect(out).not.toContain('eyes.bank.test');
+    expect(out).not.toContain('proxy.office.test');
+    const fromConfig = redactor({ ...base, apiKey: 'secret-key-9999', serverUrl: 'https://eyesapi.applitools.com', serverFrom: 'the config' });
+    expect(fromConfig('see https://eyesapi.applitools.com/x')).toBe('see https://eyesapi.applitools.com/x');
+  });
+});
+
+describe('B-46 outcomeOf', () => {
+  it('maps what Applitools says', () => {
+    expect(outcomeOf({ isNew: true }, true).outcome).toBe('new baseline');
+    expect(outcomeOf({ isNew: true }, false).outcome).toBe('new, not saved');
+    expect(outcomeOf({ isDifferent: true }, true).outcome).toBe('different');
+    expect(outcomeOf({ status: 'Unresolved' }, true).outcome).toBe('different');
+    expect(outcomeOf({ isAborted: true }, true).outcome).toBe('not sent');
+    expect(outcomeOf({ status: 'Passed' }, true)).toEqual({ outcome: 'matched' });
+    expect(outcomeOf({ status: 'Passed', accessibilityStatus: { status: 'Failed' } }, true)).toEqual({ outcome: 'matched', accessibilityFailed: true });
+    expect(outcomeOf({ isDifferent: true, url: 'https://x.test/r/1' }, true)).toEqual({ outcome: 'different', url: 'https://x.test/r/1' });
+  });
+});
+
+describe('B-46 config', () => {
+  it('defaults', () => {
+    const { config, problems } = parse();
+    expect(problems).toEqual([]);
+    expect(config?.applitools).toMatchObject({
+      enabled: false,
+      mode: 'ultrafast grid',
+      matchLevel: 'Layout',
+      team: 'playground',
+      platform: 'Web',
+      accessibility: { level: 'AA', guidelinesVersion: 'WCAG_2_1' },
+      saveNewTests: true,
+      atOnce: 5,
+      serverUrl: 'https://eyesapi.applitools.com',
+      testNames: 'journey and screen',
+      environmentName: '',
+      branch: '',
+      browsers: [{ name: 'chrome', width: 1440, height: 900 }],
+    });
+  });
+
+  it('accessibility: no is null', () => {
+    expect(configOf('applitools:\n  accessibility: no\n').applitools.accessibility).toBeNull();
+  });
+
+  it('values written by people', () => {
+    const { applitools } = configOf('applitools:\n  enabled: yes\n  match level: Ignore colors\n  accessibility: WCAG 2.0 AAA\n  at once: 3\n  app names:\n    Pay & transfer: payOrTransfer\n  test names: screen only\n');
+    expect(applitools).toMatchObject({ enabled: true, matchLevel: 'IgnoreColors', accessibility: { level: 'AAA', guidelinesVersion: 'WCAG_2_0' }, atOnce: 3, appNames: { 'Pay & transfer': 'payOrTransfer' }, testNames: 'screen only' });
+  });
+
+  it.each([
+    ['a bad browser word', 'applitools:\n  browsers: [netscape 1440 x 900]\n'],
+    ['a bad match level', 'applitools:\n  match level: Fuzzy\n'],
+    ['at once 0', 'applitools:\n  at once: 0\n'],
+    ['a platform with a space', 'applitools:\n  platform: My Web\n'],
+    ['an environment name with two browsers in the grid', 'applitools:\n  environment name: figmaDesktop\n  browsers: [chrome 1440 x 900, firefox 1024 x 768]\n'],
+  ])('%s is an error', (_name, extra) => {
+    expect(parse(extra).problems.some((problem) => problem.severity === 'error')).toBe(true);
+  });
+
+  it('an environment name with one browser is fine, and with two in classic mode too', () => {
+    expect(parse('applitools:\n  environment name: figmaDesktop\n').problems).toEqual([]);
+    expect(parse('applitools:\n  mode: classic\n  environment name: figmaDesktop\n  browsers: [chrome 1440 x 900, firefox 1024 x 768]\n').problems).toEqual([]);
+  });
+});
+
+function fakeSdk(account: () => Promise<void>): EyesSdk & { accountCalls: Array<{ serverUrl: string; apiKey: string; proxyUrl?: string }> } {
+  const accountCalls: Array<{ serverUrl: string; apiKey: string; proxyUrl?: string }> = [];
+  return {
+    version: '9.9.9',
+    accountCalls,
+    makeRunner: () => ({ getAllTestResults: async () => undefined }),
+    makeTest: () => {
+      throw new Error('not used');
+    },
+    checkAccount: async (server) => {
+      accountCalls.push(server);
+      await account();
+    },
+  };
+}
+
+describe('B-46 checkApplitools', () => {
+  it('no key is a problem with a fix', async () => {
+    const workspace = tempFolder();
+    const home = tempFolder();
+    const result = await checkApplitools(configOf(), workspace, () => undefined, { sdk: () => fakeSdk(async () => undefined), sources: { env: {}, home } });
+    expect(result.status).toBe('problem');
+    expect(result.fix).toContain('APPLITOOLS_API_KEY');
+    expect(result.fix).toContain('applitools.playground');
+    expect(result.lines.join('\n')).toContain('No Applitools key');
+  });
+
+  it('a key and a working account: ok, and no line holds the key, the server or the proxy', async () => {
+    const workspace = tempFolder();
+    const home = tempFolder();
+    const sdk = fakeSdk(async () => undefined);
+    const env = { APPLITOOLS_API_KEY: 'key-value-abc-123', APPLITOOLS_SERVER_URL: 'https://eyes.bank.test', HTTPS_PROXY: 'http://proxy.office.test:8080' };
+    const result = await checkApplitools(configOf(), workspace, () => undefined, { sdk: () => sdk, sources: { env, home } });
+    expect(result.status).toBe('ok');
+    const text = result.lines.join('\n');
+    expect(text).not.toContain('key-value-abc-123');
+    expect(text).not.toContain('eyes.bank.test');
+    expect(text).not.toContain('proxy.office.test');
+    expect(text).toContain('9.9.9');
+    expect(sdk.accountCalls).toEqual([{ serverUrl: 'https://eyes.bank.test', apiKey: 'key-value-abc-123', proxyUrl: 'http://proxy.office.test:8080' }]);
+  });
+
+  it('a 401 is a problem whose fix mentions the key', async () => {
+    const workspace = tempFolder();
+    const home = tempFolder();
+    const sdk = fakeSdk(async () => {
+      throw new Error('Request failed with status 401 Unauthorized for key key-value-abc-123');
+    });
+    const result = await checkApplitools(configOf(), workspace, () => undefined, { sdk: () => sdk, sources: { env: { APPLITOOLS_API_KEY: 'key-value-abc-123' }, home } });
+    expect(result.status).toBe('problem');
+    expect(result.fix).toMatch(/key/i);
+    expect(result.lines.join('\n')).toContain('401');
+    expect(result.lines.join('\n')).not.toContain('key-value-abc-123');
+  });
+
+  it('negotiate uses the kerberos stand-in', async () => {
+    const workspace = tempFolder();
+    const home = tempFolder();
+    const env: NodeJS.ProcessEnv = { APPLITOOLS_API_KEY: 'k-1234', APPLITOOLS_PROXY_AUTH: 'negotiate', HTTPS_PROXY: 'http://proxy.office.test:8080' };
+    const ready = await checkApplitools(configOf(), workspace, () => undefined, {
+      sdk: () => fakeSdk(async () => undefined),
+      sources: { env, home },
+      kerberos: { state: () => ({ installed: true, runsInside: true, appleSilicon: false }), ensure: () => null, loads: () => null },
+    });
+    expect(ready.status).toBe('ok');
+    expect(ready.lines.join('\n')).toContain('Kerberos');
+
+    const missing = await checkApplitools(configOf(), workspace, () => undefined, {
+      sdk: () => fakeSdk(async () => undefined),
+      sources: { env, home },
+      kerberos: { state: () => ({ installed: false, runsInside: true, appleSilicon: false }), ensure: () => 'kerberos is not installed', loads: () => null },
+    });
+    expect(missing.status).toBe('problem');
+    expect(missing.fix).toBeTruthy();
+  });
+});
+
+describe('B-46 visualProviderFor', () => {
+  const base = { workspaceRoot: '/tmp/ws', journeysRoot: '/tmp/ws/journeys', log: () => undefined };
+  it('local screenshots when Applitools is off or --no-visual', () => {
+    expect(visualProviderFor({ ...base, config: configOf(), noVisual: false })).toBeInstanceOf(LocalScreenshots);
+    expect(visualProviderFor({ ...base, config: configOf('applitools:\n  enabled: yes\n'), noVisual: true })).toBeInstanceOf(LocalScreenshots);
+  });
+  it('Applitools when it is on', () => {
+    expect(visualProviderFor({ ...base, config: configOf('applitools:\n  enabled: yes\n'), noVisual: false })).toBeInstanceOf(ApplitoolsScreenshots);
+  });
+});
+

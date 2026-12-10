@@ -1,8 +1,10 @@
 // The local provider: saves a picture to disk and compares nothing.
 // It is what `snapshot` does while Applitools is switched off, and what `screenshot` always does.
+// The Applitools provider uses it too, for the local copy of every picture.
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import type { CaptureRequest, VisualDifference, VisualProvider } from './provider.js';
+import type { VisualRecord } from '../core/index.js';
+import type { CaptureRequest, VisualProvider } from './provider.js';
 
 export class LocalScreenshots implements VisualProvider {
   readonly name = 'local screenshots';
@@ -19,7 +21,7 @@ export class LocalScreenshots implements VisualProvider {
     }
   }
 
-  async finish(): Promise<VisualDifference[]> {
-    return [];
+  async finish(): Promise<VisualRecord> {
+    return { provider: this.name, results: [] };
   }
 }

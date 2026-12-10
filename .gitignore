@@ -2,6 +2,8 @@
 node_modules/
 dist/
 *.tsbuildinfo
+# the bank's prebuilt kerberos file for the Applitools proxy login (docs/DECISIONS.md, B-46)
+vendor/
 
 # secrets: never commit (hard rule 11)
 secrets.local.yaml

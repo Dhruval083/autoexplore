@@ -1,0 +1,115 @@
+// Every name a check carries in Applitools, worked out from the journey and the config, to the
+// team's standard (docs/ARCHITECTURE.md, section 12; DECISIONS B-46). No SDK here, so all of it
+// is unit-tested.
+import path from 'node:path';
+import type { ApplitoolsBrowser, Config } from '../../core/index.js';
+
+type ApplitoolsConfig = Config['applitools'];
+
+/** Words of a text: runs of letters and digits. */
+function words(text: string): string[] {
+  return text.split(/[^\p{L}\p{N}]+/u).filter((word) => word !== '');
+}
+
+/**
+ * camelCase, the way the standard writes test names: `Transfer result (PayNow)` becomes
+ * `transferResultPayNow`. The first word is lower case (`OTP` becomes `otp`, `PayNow` becomes
+ * `payNow`); every other word starts with a capital and keeps the rest as written.
+ */
+export function camelName(text: string, fallback: string): string {
+  const parts = words(text);
+  if (parts.length === 0) return fallback;
+  return parts
+    .map((word, index) => {
+      if (index > 0) return word.charAt(0).toUpperCase() + word.slice(1);
+      return word === word.toUpperCase() ? word.toLowerCase() : word.charAt(0).toLowerCase() + word.slice(1);
+    })
+    .join('');
+}
+
+/** `Pay to cards – happy (PayNow)` and `Web` become `Pay_to_cards_happy_PayNow_Web`. */
+export function batchName(title: string, platform: string): string {
+  const flow = words(title).join('_') || 'Journey';
+  return `${flow}_${platform}`;
+}
+
+/** How an area is compared: `Pay & transfer`, `pay-and-transfer` and `pay-transfer` are the same area. */
+function areaKey(text: string): string {
+  return text
+    .replace(/\([^)]*\)/g, ' ')
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word !== '' && word !== 'and')
+    .join('');
+}
+
+/**
+ * The journey's area: the first folder under `journeys/generated/` or `journeys/manual/`.
+ * `null` for a journey that sits directly in one of them, or anywhere else.
+ */
+export function areaFolder(journeyFile: string, journeysRoot: string): string | null {
+  const relative = path.relative(journeysRoot, journeyFile).split(path.sep);
+  if (relative.length < 3) return null;
+  const [top, area] = relative;
+  if ((top !== 'generated' && top !== 'manual') || !area || area.startsWith('_')) return null;
+  return area;
+}
+
+/**
+ * The application name: the area looked up in `app names`, else the area's words in camelCase,
+ * else (outside an area) `app name`.
+ */
+export function applicationName(area: string | null, config: Pick<ApplitoolsConfig, 'appName' | 'appNames'>): string {
+  if (area === null) return config.appName;
+  const wanted = areaKey(area);
+  for (const [label, name] of Object.entries(config.appNames)) {
+    if (areaKey(label) === wanted) return name;
+  }
+  return camelName(area, config.appName);
+}
+
+/** `chrome 1440 x 900` becomes `chrome1440x900`, unless the config names the environment. */
+export function environmentName(browser: ApplitoolsBrowser, configured: string): string {
+  return configured !== '' ? configured : `${browser.name}${browser.width}x${browser.height}`;
+}
+
+/** The browsers a check is drawn in: the configured list in the Ultrafast Grid, the laptop's browser in classic. */
+export function checkBrowsers(config: Pick<Config, 'applitools' | 'browser'>): ApplitoolsBrowser[] {
+  if (config.applitools.mode === 'ultrafast grid') return config.applitools.browsers;
+  // Classic takes the picture in the laptop's own browser: Chromium or Chrome, at the window size.
+  return [{ name: 'chrome', ...config.browser.windowSize }];
+}
+
+/** Gives each snapshot of one run of a journey its test name, with 2, 3 … for a repeat. */
+export class TestNames {
+  private readonly used = new Map<string, number>();
+  private readonly given = new Set<string>();
+
+  constructor(
+    private readonly journeyTitle: string,
+    private readonly style: ApplitoolsConfig['testNames'],
+  ) {}
+
+  next(snapshot: string): string {
+    const screen = camelName(snapshot, 'screen');
+    const base = this.style === 'screen only' ? screen : `${camelName(this.journeyTitle, 'journey')}_${screen}`;
+    let count = this.used.get(base) ?? 0;
+    let name: string;
+    do {
+      count += 1;
+      name = count === 1 ? base : `${base}${count}`;
+    } while (this.given.has(name));
+    this.used.set(base, count);
+    this.given.add(name);
+    return name;
+  }
+}
+
+/** The Ultrafast Grid's own word for a browser. */
+export function gridBrowserName(name: string): 'chrome' | 'firefox' | 'safari' | 'edgechromium' {
+  if (name === 'edge') return 'edgechromium';
+  if (name === 'firefox' || name === 'safari') return name;
+  return 'chrome';
+}

@@ -27,7 +27,7 @@ import {
   type Workspace,
 } from '../core/index.js';
 import type { FailureInfo } from '../report/index.js';
-import { LocalScreenshots } from '../visual/index.js';
+import { checkApplitools, LocalScreenshots } from '../visual/index.js';
 import { JourneyRunner } from './executor.js';
 import { launchBrowser, Session, type BrowserChoice } from './session.js';
 
@@ -370,9 +370,13 @@ export async function runDoctor(workspaceRoot: string, options: DoctorOptions, l
     skip('Upload sample file', 'the workspace settings could not be read.');
   }
 
-  // 12. Applitools
-  if (workspace?.config.applitools.enabled) add('Applitools', 'info', ['Applitools is switched on in the config. The connection check arrives with the Applitools phase of the tool.']);
-  else skip('Applitools', 'it is switched off in the config.');
+  // 12. Applitools: where the key, server and proxy come from (never their values), Kerberos, and the connection.
+  if (workspace?.config.applitools.enabled) {
+    const applitools = await checkApplitools(workspace.config, paths.root, log);
+    add('Applitools', applitools.status, applitools.lines, applitools.fix);
+  } else {
+    skip('Applitools', 'it is switched off in the config.');
+  }
 
   return { checks, healthy: checks.every((check) => check.status !== 'problem') };
 }

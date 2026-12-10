@@ -1,0 +1,384 @@
+// Check for B-46: Applitools uploads follow the team's naming standard. Run with "npm run e2e:habits".
+// A tiny app on 127.0.0.1:3293 and a fake of the Applitools package that records what it is asked
+// (nothing leaves this machine). Journeys run through runJourneys with an ApplitoolsScreenshots.
+//  1. names, settings, ignore regions, results and the report ("Visual differences")
+//  2. an upload error: the journey passes with a remark and nothing more is sent
+//  3. no key at all: nothing is sent
+//  4. the key never reaches the report or results.json
+//  5. classic mode
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { ElementHandle } from 'playwright';
+import { loadWorkspace } from '../../src/core/index.js';
+import { runJourneys, type RunOutcome } from '../../src/runner/index.js';
+import { ApplitoolsScreenshots, type EyesCheck, type EyesConfiguration, type EyesSdk, type EyesTestResult } from '../../src/visual/index.js';
+
+const PORT = 3293;
+const KEY = 'test-key-123';
+
+const nav = `<nav><button data-testid="nav-home" onclick="location.href='/home'">Home</button></nav>`;
+const page = (title: string, body: string): string => `<!doctype html><html><head><title>${title}</title></head><body>${nav}<main>${body}</main></body></html>`;
+const go = (id: string, label: string, to: string): string => `<button data-testid="${id}" onclick="location.href='${to}'">${label}</button>`;
+const pages: Record<string, string> = {
+  '/home': page('Home', `<h1>Home</h1>${go('nav-pay', 'Pay &amp; transfer', '/pay')}${go('nav-services', 'Services', '/services')}${go('nav-direct', 'Direct', '/direct')}`),
+  '/pay': page('Pay', `<h1>Pay &amp; transfer</h1>${go('choose-uen', 'Choose UEN', '/uen')}`),
+  '/uen': page('UEN', `<h1>UEN</h1><p data-testid="reference">Ref 1</p><p data-testid="clock">Now</p>${go('send', 'Send', '/result')}`),
+  '/result': page('Result', `<h1>Done</h1><p data-testid="reference">Ref 2</p>`),
+  '/services': page('Services', `<h1>Services</h1><p>Notifications are on.</p>`),
+  '/direct': page('Direct', `<h1>Direct</h1><p>A page.</p>`),
+};
+const server = http.createServer((request, response) => {
+  const pathname = new URL(request.url ?? '/', `http://localhost:${PORT}`).pathname;
+  if (pathname.startsWith('/auth')) {
+    response
+      .writeHead(200, { 'content-type': 'text/html' })
+      .end(`<!doctype html><html><head><title>Login</title></head><body><main><input id="username" aria-label="Username"><input id="password" type="password" aria-label="Password"><button id="loginButton" onclick="location.href='/home'">Log in</button></main></body></html>`);
+    return;
+  }
+  const html = pages[pathname];
+  if (!html) {
+    response.writeHead(404).end();
+    return;
+  }
+  response.writeHead(200, { 'content-type': 'text/html' }).end(html);
+});
+await new Promise<void>((resolve) => server.listen(PORT, '127.0.0.1', resolve));
+
+// ---- the fake Applitools package
+
+interface Recorded {
+  configuration: EyesConfiguration;
+  checks: Array<{ name: string; fully: boolean; matchLevel: string; ignoreCount: number; ignoreAreElements: boolean }>;
+  opened: boolean;
+}
+interface Fake {
+  sdk: EyesSdk;
+  tests: Recorded[];
+  accountCalls: number;
+  runnerModes: string[];
+}
+
+function fakeSdk(options: { openError?: string; results?: Record<string, EyesTestResult> } = {}): Fake {
+  const fake: Fake = { sdk: undefined as unknown as EyesSdk, tests: [], accountCalls: 0, runnerModes: [] };
+  fake.sdk = {
+    version: '0.0.0-fake',
+    makeRunner: (mode) => {
+      fake.runnerModes.push(mode);
+      return { getAllTestResults: async () => undefined };
+    },
+    checkAccount: async () => {
+      fake.accountCalls += 1;
+    },
+    makeTest: (_runner, configuration) => {
+      const record: Recorded = { configuration, checks: [], opened: false };
+      fake.tests.push(record);
+      return {
+        open: async () => {
+          if (options.openError) throw new Error(`${options.openError}\n    at somewhere`);
+          record.opened = true;
+        },
+        check: async (settings: EyesCheck) => {
+          const regions = settings.ignoreRegions as Array<ElementHandle<Element>>;
+          const areElements = await Promise.all(regions.map((handle) => handle.evaluate((node) => node instanceof Element).catch(() => false)));
+          record.checks.push({ name: settings.name, fully: settings.fully, matchLevel: settings.matchLevel, ignoreCount: regions.length, ignoreAreElements: areElements.every(Boolean) });
+        },
+        closeAsync: async () => undefined,
+        abortAsync: async () => undefined,
+        getResults: async () => [options.results?.[configuration.testName] ?? { status: 'Passed' }],
+      };
+    },
+  };
+  return fake;
+}
+
+// ---- a workspace for the app
+
+const roots: string[] = [];
+function workspaceFolder(applitools: string): string {
+  const root = mkdtempSync(path.join(tmpdir(), 'b46-applitools-'));
+  roots.push(root);
+  mkdirSync(path.join(root, 'journeys', 'common'), { recursive: true });
+  const put = (relative: string, text: string): void => {
+    mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
+    writeFileSync(path.join(root, relative), text);
+  };
+  put(
+    'autoexplore.config.yaml',
+    `app:
+  base url: http://localhost:${PORT}
+  login page: /auth/
+  home page: /home
+browser:
+  use: chrome
+  show window: no
+timeouts:
+  step: 5 seconds
+  first visit to an area: 6 seconds
+  settle quiet time: 200 ms
+applitools:
+  enabled: yes
+  app name: demoApp
+${applitools}`,
+  );
+  put('secrets.local.yaml', 'login:\n  username: demo.user\n  password: Demo@1234\n');
+  put(
+    'journeys/common/login.yaml',
+    `flow: Log in
+steps:
+  - open: /auth/
+  - fill: Username
+    target: id=username
+    with: \${login.username}
+  - fill: Password
+    target: id=password
+    with: \${login.password}
+  - click: Log in
+    target: id=loginButton
+  - on screen: Home
+    route: /home
+`,
+  );
+  put('journeys/common/go-home.yaml', `flow: Go to the home screen\nsteps:\n  - click: Home\n    target: testid=nav-home\n  - on screen: Home\n    route: /home\n`);
+  put(
+    'journeys/generated/pay-and-transfer/paynow/happy.yaml',
+    `journey: Pay to cards – happy (PayNow)
+use: common/login
+steps:
+  - on screen: Home
+    route: /home
+  - click: Pay & transfer
+    target: testid=nav-pay
+  - on screen: Pay & transfer
+    route: /pay
+  - snapshot
+  - snapshot
+  - click: Choose UEN
+    target: testid=choose-uen
+  - on screen: UEN
+    route: /uen
+  - snapshot: After choosing UEN
+    ignore:
+      - testid=reference
+      - testid=clock
+  - click: Send
+    target: testid=send
+  - on screen: Result
+    route: /result
+  - snapshot: Transfer result (PayNow)
+    ignore:
+      - testid=reference
+`,
+  );
+  put(
+    'journeys/manual/services/notifications.yaml',
+    `journey: Notification settings
+use: common/login
+steps:
+  - on screen: Home
+    route: /home
+  - click: Services
+    target: testid=nav-services
+  - on screen: Services home
+    route: /services
+  - snapshot
+`,
+  );
+  put(
+    'journeys/manual/direct.yaml',
+    `journey: Direct check
+use: common/login
+steps:
+  - on screen: Home
+    route: /home
+  - click: Direct
+    target: testid=nav-direct
+  - on screen: Direct page
+    route: /direct
+  - snapshot
+`,
+  );
+  return root;
+}
+
+interface Scenario {
+  root: string;
+  outcome: RunOutcome;
+  fake: Fake;
+  logs: string[];
+}
+async function scenario(applitools: string, fake: Fake, sources: { env: NodeJS.ProcessEnv; home?: string }): Promise<Scenario> {
+  const root = workspaceFolder(applitools);
+  const home = sources.home ?? mkdtempSync(path.join(tmpdir(), 'b46-home-'));
+  roots.push(home);
+  const workspace = loadWorkspace(root);
+  const logs: string[] = [];
+  const visual = new ApplitoolsScreenshots({
+    config: workspace.config,
+    workspaceRoot: workspace.paths.root,
+    journeysRoot: workspace.paths.journeys,
+    log: (line) => logs.push(line),
+    sdk: () => fake.sdk,
+    sources: { env: sources.env, home },
+    resultWaitMs: 5000,
+  });
+  const outcome = await runJourneys(
+    workspace,
+    { selection: [], all: true, failed: false, resume: false, freshLogin: false, noVisual: false, headless: true },
+    { pause: false, stop: false },
+    { log: (line) => logs.push(line) },
+    { visual },
+  );
+  return { root, outcome, fake, logs };
+}
+
+/** Every text file of the workspace's reports and state, as one string. */
+function allText(root: string): string {
+  const parts: string[] = [];
+  const walk = (folder: string): void => {
+    for (const name of readdirSync(folder)) {
+      const full = path.join(folder, name);
+      if (name === 'node_modules') continue;
+      if (statSync(full).isDirectory()) walk(full);
+      else if (!/\.(png|zip|webm)$/i.test(name)) parts.push(readFileSync(full, 'latin1'));
+    }
+  };
+  for (const sub of ['reports', '.autoexplore']) {
+    try {
+      walk(path.join(root, sub));
+    } catch {
+      // not there
+    }
+  }
+  return parts.join('\n');
+}
+
+const checks: Array<[string, boolean, string]> = [];
+const add = (name: string, passed: boolean, detail: string): void => void checks.push([`B-46 ${name}`, passed, detail]);
+const errText = (error: unknown): string => (error instanceof Error ? (error.stack ?? error.message) : String(error));
+const json = (value: unknown): string => JSON.stringify(value);
+
+const testsOf = (s: Scenario, batchName: string) => s.fake.tests.filter((test) => test.configuration.batch.name === batchName);
+
+try {
+  // 1. The standard: names, settings, ignore regions, results, report.
+  {
+    const fake = fakeSdk({
+      results: {
+        payToCardsHappyPayNow_transferResultPayNow: { status: 'Unresolved', isDifferent: true, url: 'https://applitools.example.test/r/different-1' },
+        payToCardsHappyPayNow_afterChoosingUEN: { isNew: true, url: 'https://applitools.example.test/r/new-1' },
+      },
+    });
+    const s = await scenario('  app names:\n    Pay & transfer: payOrTransfer\n', fake, { env: { APPLITOOLS_API_KEY: KEY } });
+    const run = s.outcome.run;
+    const happy = testsOf(s, 'Pay_to_cards_happy_PayNow_Web');
+    const services = testsOf(s, 'Notification_settings_Web');
+    const direct = testsOf(s, 'Direct_check_Web');
+    const statuses = Object.values(run.results).map((result) => `${result.title}:${result.status}`).join(', ');
+    add('journeys pass', Object.values(run.results).length === 3 && Object.values(run.results).every((result) => result.status === 'passed'), statuses);
+    add('one test per snapshot (4 + 1 + 1)', happy.length === 4 && services.length === 1 && direct.length === 1 && fake.tests.length === 6, `${happy.length} + ${services.length} + ${direct.length} = ${fake.tests.length}`);
+    const ids = new Set(fake.tests.map((test) => test.configuration.batch.id));
+    add('one batch per journey: same id inside a journey, different across', new Set(happy.map((test) => test.configuration.batch.id)).size === 1 && ids.size === 3, `${ids.size} batch ids`);
+    add('batch name <Title_words>_Web and sequence autoExplore_<app>',
+      happy[0]?.configuration.batch.name === 'Pay_to_cards_happy_PayNow_Web' && happy[0]?.configuration.batch.sequenceName === 'autoExplore_payOrTransfer' && services[0]?.configuration.batch.sequenceName === 'autoExplore_services' && direct[0]?.configuration.batch.sequenceName === 'autoExplore_demoApp',
+      json([happy[0]?.configuration.batch, services[0]?.configuration.batch.sequenceName, direct[0]?.configuration.batch.sequenceName]));
+    add('application names: payOrTransfer, services, and the config app name', happy[0]?.configuration.appName === 'payOrTransfer' && services[0]?.configuration.appName === 'services' && direct[0]?.configuration.appName === 'demoApp', json([happy[0]?.configuration.appName, services[0]?.configuration.appName, direct[0]?.configuration.appName]));
+    const happyNames = happy.map((test) => test.configuration.testName);
+    add('test names: journey and screen, 2 for the repeat', json(happyNames) === json(['payToCardsHappyPayNow_payTransfer', 'payToCardsHappyPayNow_payTransfer2', 'payToCardsHappyPayNow_afterChoosingUEN', 'payToCardsHappyPayNow_transferResultPayNow']) && services[0]?.configuration.testName === 'notificationSettings_servicesHome', json(happyNames));
+    const every = fake.tests.map((test) => test.configuration);
+    add('baseline environment chrome1440x900', every.every((c) => c.baselineEnvName === 'chrome1440x900'), json(every.map((c) => c.baselineEnvName)));
+    add('properties Platform=Web and Application Name', every.every((c) => c.properties.some((p) => p.name === 'Platform' && p.value === 'Web') && c.properties.some((p) => p.name === 'Application Name' && p.value === c.appName)), json(every[0]?.properties));
+    add('match level Layout, fully, save new tests, accessibility WCAG_2_1 AA, no branch',
+      every.every((c) => c.matchLevel === 'Layout' && c.saveNewTests && c.accessibilityValidation?.level === 'AA' && c.accessibilityValidation.guidelinesVersion === 'WCAG_2_1' && c.branchName === undefined) && fake.tests.every((test) => test.checks.length === 1 && test.checks[0]?.fully === true && test.checks[0].matchLevel === 'Layout'),
+      json({ match: every[0]?.matchLevel, accessibility: every[0]?.accessibilityValidation, checks: fake.tests[0]?.checks }));
+    add('browsersInfo in the Ultrafast Grid, runner mode ultrafast grid', every.every((c) => json(c.browsersInfo) === json([{ name: 'chrome', width: 1440, height: 900 }])) && json(fake.runnerModes) === json(['ultrafast grid']), json([every[0]?.browsersInfo, fake.runnerModes]));
+    const counts = happy.map((test) => test.checks[0]?.ignoreCount);
+    add('ignore regions: element handles, 0, 0, 2, 1', json(counts) === json([0, 0, 2, 1]) && happy.every((test) => test.checks[0]?.ignoreAreElements), json(counts));
+    add('check names: the snapshot name, or the screen name', json(happy.map((test) => test.checks[0]?.name)) === json(['Pay & transfer', 'Pay & transfer', 'After choosing UEN', 'Transfer result (PayNow)']), json(happy.map((test) => test.checks[0]?.name)));
+
+    const results = run.visual?.results ?? [];
+    const outcomeOfTest = (test: string): string | undefined => results.find((result) => result.test === test)?.outcome;
+    add('run.visual has one result per snapshot', run.visual?.provider === 'Applitools' && results.length === 6, `${run.visual?.provider}, ${results.length} results`);
+    add('outcomes: different with url, new baseline, the rest matched',
+      outcomeOfTest('payToCardsHappyPayNow_transferResultPayNow') === 'different' && results.find((r) => r.outcome === 'different')?.url === 'https://applitools.example.test/r/different-1' && outcomeOfTest('payToCardsHappyPayNow_afterChoosingUEN') === 'new baseline' && results.filter((r) => r.outcome === 'matched').length === 4,
+      json(results.map((r) => `${r.test}=${r.outcome}`)));
+    add('results carry app and environment', results.every((r) => r.app !== '' && r.environment === 'chrome1440x900'), json(results[0]));
+
+    const html = readFileSync(s.outcome.report.html, 'utf8');
+    const section = html.slice(html.indexOf('Visual differences'));
+    add('report: "Visual differences" lists the different one with its link and the new baseline',
+      html.includes('Visual differences') && section.includes('different') && section.includes('https://applitools.example.test/r/different-1') && section.includes('payToCardsHappyPayNow_transferResultPayNow') && section.includes('saved as the baseline') && section.includes('2 matched') === false && /4 matched, 1 different, 1 saved as new baselines/.test(section),
+      (/\d+ visual checks?:[^<]*/.exec(section)?.[0] ?? 'no summary line'));
+    add('the key is not in the report or results.json', !allText(s.root).includes(KEY) && !html.includes(KEY), 'searched reports/ and .autoexplore/');
+  }
+
+  // 2. An upload error: the journey passes, a remark, nothing more is sent.
+  {
+    const fake = fakeSdk({ openError: `Request failed with status 401 Unauthorized (apiKey=${KEY})` });
+    const s = await scenario('  app names:\n    Pay & transfer: payOrTransfer\n', fake, { env: { APPLITOOLS_API_KEY: KEY } });
+    const run = s.outcome.run;
+    // The journeys run in the order of their ids: the one directly in manual/ goes first, so it meets the error.
+    const remarks = Object.values(run.results).flatMap((result) => result.steps.flatMap((step) => step.remarks));
+    const results = run.visual?.results ?? [];
+    add('error: every journey still passes', Object.values(run.results).length === 3 && Object.values(run.results).every((result) => result.status === 'passed') && s.outcome.exitCode === 0, Object.values(run.results).map((result) => `${result.title}:${result.status}`).join(', '));
+    add('error: a remark names the check and the 401', remarks.some((remark) => remark.includes('could not be sent') && remark.includes('401')), json(remarks));
+    add('error: the result is "not sent", just one', results.length === 1 && results[0]?.outcome === 'not sent' && results[0].test === 'directCheck_directPage', json(results));
+    add('error: nothing more is sent, later snapshots make no test', fake.tests.length === 1, `${fake.tests.length} tests were made`);
+    add('error: run.visual.note says why', Boolean(run.visual?.note?.includes('401')) && Boolean(run.visual?.note?.includes('stopped')), run.visual?.note ?? 'no note');
+    const html = readFileSync(s.outcome.report.html, 'utf8');
+    add('error: the report shows it and the key is nowhere (even when the error text held it)', html.includes('not sent') && !allText(s.root).includes(KEY) && !s.logs.join('\n').includes(KEY), `key in files: ${allText(s.root).includes(KEY)}, in log: ${s.logs.join('\n').includes(KEY)}`);
+  }
+
+  // 3. No key at all.
+  {
+    const fake = fakeSdk();
+    const home = mkdtempSync(path.join(tmpdir(), 'b46-empty-home-'));
+    const s = await scenario('', fake, { env: {}, home });
+    const run = s.outcome.run;
+    add('no key: nothing is sent', fake.tests.length === 0 && fake.accountCalls === 0 && fake.runnerModes.length === 0, `${fake.tests.length} tests, ${fake.accountCalls} account calls`);
+    add('no key: journeys pass', Object.values(run.results).length === 3 && Object.values(run.results).every((result) => result.status === 'passed'), Object.values(run.results).map((result) => `${result.title}:${result.status}`).join(', '));
+    add('no key: the note says no key was found', Boolean(run.visual?.note?.includes('no Applitools key was found')), run.visual?.note ?? 'no note');
+    const remarks = Object.values(run.results).flatMap((result) => result.steps.flatMap((step) => step.remarks));
+    add('no key: a remark on the first journey', remarks.some((remark) => remark.includes('was not sent to Applitools')), json(remarks));
+  }
+
+  // 4. A key in ~/.netrc only (temp home), and in a .env of the workspace, still works.
+  {
+    const fake = fakeSdk();
+    const home = mkdtempSync(path.join(tmpdir(), 'b46-netrc-home-'));
+    writeFileSync(path.join(home, '.netrc'), `machine applitools.playground login me password ${KEY}\n`);
+    const s = await scenario('', fake, { env: {}, home });
+    add('key from ~/.netrc: tests are made and the key is not in the files', fake.tests.length === 6 && fake.tests.every((test) => test.configuration.apiKey === KEY) && !allText(s.root).includes(KEY), `${fake.tests.length} tests; 6 expected`);
+  }
+
+  // 5. Classic mode.
+  {
+    const fake = fakeSdk();
+    const s = await scenario('  mode: classic\n  environment name: \n', fake, { env: { APPLITOOLS_API_KEY: KEY } });
+    const tests = fake.tests.map((test) => test.configuration);
+    add('classic: no browsersInfo, runner mode classic', tests.length === 6 && tests.every((c) => c.browsersInfo === undefined) && json(fake.runnerModes) === json(['classic']), json([tests.length, fake.runnerModes, tests[0]?.browsersInfo]));
+    add('classic: environment name from the window size', tests.every((c) => c.baselineEnvName === 'chrome1440x900') && (s.outcome.run.visual?.results ?? []).every((r) => r.environment === 'chrome1440x900'), json(tests.map((c) => c.baselineEnvName)));
+  }
+  {
+    const fake = fakeSdk();
+    const s = await scenario('  mode: classic\n  team: designTeam\n  environment name: figmaDesktop\n  branch: webBranch\n  match level: Strict\n  accessibility: no\n  save new tests: no\n', fake, { env: { APPLITOOLS_API_KEY: KEY } });
+    const tests = fake.tests.map((test) => test.configuration);
+    add('classic: environment name, branch, match level, no accessibility, new tests not saved', tests.length === 6 && tests.every((c) => c.baselineEnvName === 'figmaDesktop' && c.branchName === 'webBranch' && c.matchLevel === 'Strict' && c.accessibilityValidation === undefined && !c.saveNewTests), json(tests[0]));
+    void s;
+  }
+} catch (error) {
+  add('the check ran', false, errText(error));
+} finally {
+  server.close();
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+}
+
+let ok = true;
+for (const [name, passed, detail] of checks) {
+  console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}: ${detail}`);
+  if (!passed) ok = false;
+}
+console.log(`${checks.filter(([, passed]) => passed).length} of ${checks.length} passed`);
+console.log(ok ? 'B46 APPLITOOLS CHECK PASSED' : 'B46 APPLITOOLS CHECK FAILED');
+process.exit(ok ? 0 : 1);

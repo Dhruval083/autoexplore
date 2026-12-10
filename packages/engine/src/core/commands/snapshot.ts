@@ -11,7 +11,7 @@ export const snapshot: CommandDef = {
       group: 'Capturing',
       shownAs: '`snapshot`',
       example: ['- snapshot'],
-      text: 'Saves a screenshot and, when Applitools is switched on, sends a visual check named after the current screen. Skipped on a blank page',
+      text: "Saves a screenshot and, when Applitools is switched on, sends a visual check: an Applitools test named after the journey and the current screen, in the journey's own batch. Skipped on a blank page",
     },
     {
       group: 'Capturing',
