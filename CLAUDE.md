@@ -16,7 +16,8 @@ full run, on Node 24, passed every check on 8 Dec 2026. Phase 5 (forms, journeys
 from a person; `docs/ARCHITECTURE.md` 7.14, B-36 to B-40) is done: all 29 exit checks, A to
 AC, passed on 8 Dec 2026. Checkpoint B, the owner's crawl of one area of the bank app
 (`docs/HUMAN_EFFORT.md`, section 8.2), is under way: its first round found four problems and
-the office proxy's password pop-up, fixed in B-42 (`docs/SITE_NOTES.md` section 6b); the
+the office proxy's password pop-up, fixed in B-42 (`docs/SITE_NOTES.md` section 6b); its second
+round stopped on the home page because the bank draws its top menu late, fixed in B-43; the
 owner reruns step 4 with `--fresh`. Push nothing to GitHub until the owner asks.** The owner approved the plan on 7 Dec
 2026 after reviewing every document.
 `docs/PLAN.md` shows the current phase. Do not start a phase before the one before it meets
@@ -156,9 +157,12 @@ npm run e2e            the exit checks of Phases 2 to 5 in a real Chrome, about 
                        journeys and help from a person; S replays what O and P recorded; Z to AB
                        read the crawl of V when they run in the same command). Stop any `vite preview` of the sample bank first: Vite
                        allows one preview per project. `npm run mock` (the dev server) is fine
-npm run e2e:habits     two small apps that behave like the bank app at Checkpoint B (last page after
-                       login, remembered tab, list headings, late code dialog, requests to other
-                       sites); a minute. Ports 3298 and 3299, so it can run beside `npm run e2e`
+npm run e2e:habits     small apps that behave like the bank app at Checkpoints A and B, one check per
+                       fix (B-44): last page after login, remembered tab, list headings, late code
+                       dialog, requests to other sites, a top menu of tabs drawn late in a header
+                       with no main part, code boxes, date fields, calendars, parking, the value
+                       ladder, doctor's hints, a dropdown list left open over a form; a few
+                       minutes. Ports 3294 to 3299, so it can run beside `npm run e2e`
 npm run mock:e2e       browser check of the sample bank, in English and Chinese (uses installed Chrome)
 npm run ground-truth   rebuild apps/mock-bank/GROUND_TRUTH.md after changing a screen, flow or rule
 npm run mock:build     production build of the sample bank
@@ -240,6 +244,18 @@ npx autoexplore explore --area "Pay & transfer" --budget 30m
   with `device_stage_files` and commit it with the `mtimeMs` that returns as
   `expectedMtimeMs` (never `force`). Then compare one combined checksum of the source file
   list on both sides. A Haiku helper does all of this (D-45).
+
+## Every fix keeps its own check (owner's rule, 10 Dec 2026)
+
+Keep this for the whole project; the owner should never have to repeat it.
+
+- Every bug fixed gets a check that fails without the fix: a unit test, an exit check, or an
+  `e2e:habits` check built like the bank app. It names its DECISIONS entry (B-xx).
+- Before any copy to the laptop: `npm run check` and `npm run e2e:habits` pass (Sonnet).
+  These take minutes. Then the copy goes to the laptop at once.
+- The full `npm run e2e` (about an hour and a half) runs after the copy, in a separate test
+  thread (see below). When it finds something, it is fixed, checked the same way and copied
+  again, with a short note to the owner on what changed.
 
 ## Which model does what (owner's rule, D-45)
 

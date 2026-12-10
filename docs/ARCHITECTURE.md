@@ -739,7 +739,11 @@ reason.
 
 **The loop.**
 
-1. Fresh login (`common/login`). The page after it is the home state.
+1. Fresh login (`common/login`). The page after it is the home state. Until the crawl knows
+   a top menu, it looks again every half second until the menu shows (the header's items
+   named in `entry points`, or the area) and stays the same for one more look, for up to the
+   first-visit time, once per run: an app can draw its header after the rest of the page
+   (B-43).
 2. Pick the next action: an untried action that the current state shows, main content first
    and shell last; on the screen, its form first, then its main button, then the rest in
    page order, so a review screen is confirmed before Go back is tried (B-42). Otherwise the
@@ -828,6 +832,14 @@ button's key and the sorted keys of the form's fields. So the four tabs of PayNo
 other fields, give four form actions, and a form that only gained a success message keeps
 the one it had. A variant (below) is another form action: the same key with the option it
 picks.
+
+**Errors.** No error in one action ends a crawl; only a failed login or a closed browser
+does (B-45). An error while a form is filled closes any dropdown list or menu left open and
+fills the form once more; a second error makes it a form the tool cannot pass (a person is
+asked in ask mode, otherwise it is parked). An error in a click marks that action failed.
+Either way the crawl goes on from home. Before a dropdown is opened to count its options, a
+list left open by another field is closed (Escape, then a click on its backdrop), because
+its invisible backdrop takes every click.
 
 **Filling, in order.** A form is filled only where its state's own way leads (the path the
 state was first reached by), because its journey is written along that way. Dialogs that look

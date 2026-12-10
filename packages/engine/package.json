@@ -10,7 +10,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "e2e": "tsx e2e/exit-checks.ts",
-    "e2e:habits": "tsx e2e/habits/login-and-sites.ts && tsx e2e/habits/remembering-app.ts"
+    "e2e:habits": "tsx e2e/habits/login-and-sites.ts && tsx e2e/habits/remembering-app.ts && tsx e2e/habits/menu-in-header.ts && tsx e2e/habits/page-reading.ts && tsx e2e/habits/crawl-habits.ts && tsx e2e/habits/open-menu.ts"
   },
   "dependencies": {
     "commander": "15.1.0",

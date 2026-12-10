@@ -22,6 +22,7 @@ import {
   type Workspace,
   type WrittenStep,
 } from '../core/index.js';
+import type { ElementHandle, JSHandle } from 'playwright';
 import type { JourneyRunner, Session } from '../runner/index.js';
 import { discoverMain, type PageLook } from './actions/inpage.js';
 import { forbiddenRoute } from './actions/rules.js';
@@ -77,6 +78,12 @@ const FORM = asPageScript(formMain);
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 /** How long the crawl looks again after a main button changed nothing: a dialog can open once the app has answered. */
 const LATE_CHANGE_MS = 2000;
+/** A dropdown's list or a menu that Material UI shows over the page, with an invisible backdrop that takes every click (B-45). */
+const OPEN_MENU = '.MuiPopover-root, .MuiMenu-root';
+/** The first line of an error, for the terminal and a note. */
+const firstLine = (error: unknown): string => (error instanceof Error ? error.message : String(error)).split('\n')[0]?.trim() ?? '';
+/** Errors that end the crawl: the login failed, or the browser is gone. Every other error stops only the action it happened in (B-45). */
+const endsTheCrawl = (error: unknown): boolean => error instanceof LoginFailed || /has been closed|Browser closed|browser has disconnected/i.test(firstLine(error));
 
 type Discover = { __autoexploreDiscover?: (rowsPerList?: number) => PageLook | null };
 type Form = { __autoexploreForm?: () => FormLook | null };
@@ -181,17 +188,75 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     if (found.info.kind === 'radio') return counted((await inpage.call('radioGroup', found.ref)).map((radio) => radio.enabled));
     const handle = await inpage.handle(found.ref);
     try {
-      await handle.click({ timeout: config.timeouts.step });
+      // A list left open by another field covers the page: close it first (B-45).
+      if (!(await closeOpenMenu(handle))) return null;
+      await handle.click({ timeout: Math.min(config.timeouts.step, 5000) });
       const options = await poll(async () => {
         const list = await inpage.call('listboxOptions', found.ref);
         return list && list.length > 0 ? list : null;
       }, 3000);
       await page.keyboard.press('Escape');
       await poll(async () => ((await inpage.call('listboxOptions', found.ref)) === null ? true : null), 2000);
+      await closeOpenMenu(handle);
       return options ? counted(options.map((option) => option.enabled)) : null;
+    } catch (error) {
+      // The count is not known; the field is still filled the usual way.
+      if (endsTheCrawl(error)) throw error;
+      await closeOpenMenu(handle).catch(() => false);
+      return null;
     } finally {
-      await handle.dispose();
+      await handle.dispose().catch(() => undefined);
     }
+  }
+
+  /**
+   * The dropdown lists or menus open over the page, last opened last. One that holds `inside`
+   * (the field about to be clicked) is the field's own popup, not one left open.
+   */
+  async function openMenus(inside: ElementHandle<Element> | null = null): Promise<JSHandle<Element[]>> {
+    return session.current.page.evaluateHandle(
+      ({ selector, field }) =>
+        Array.from(document.querySelectorAll(selector)).filter((element) => {
+          if (field && element.contains(field)) return false;
+          const box = element.getBoundingClientRect();
+          return box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== 'hidden';
+        }),
+      { selector: OPEN_MENU, field: inside },
+    );
+  }
+
+  async function countOpenMenus(inside: ElementHandle<Element> | null = null): Promise<number> {
+    const menus = await openMenus(inside);
+    try {
+      return await menus.evaluate((list) => list.length);
+    } finally {
+      await menus.dispose();
+    }
+  }
+
+  /**
+   * Closes a dropdown list or menu left open, whose invisible backdrop would take the next
+   * click (B-45): Escape twice, then a click on the corner of its backdrop. True when none is
+   * open, other than the popup that holds `inside`.
+   */
+  async function closeOpenMenu(inside: ElementHandle<Element> | null = null): Promise<boolean> {
+    const { page } = session.current;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if ((await countOpenMenus(inside)) === 0) return true;
+      if (attempt < 2) {
+        await page.keyboard.press('Escape');
+      } else {
+        const menus = await openMenus(inside);
+        const backdrop = (await menus.evaluateHandle((list) => list[list.length - 1]?.querySelector(':scope > .MuiBackdrop-root') ?? null)).asElement();
+        await menus.dispose();
+        if (backdrop) {
+          await backdrop.click({ timeout: 2000, force: true, position: { x: 2, y: 2 } }).catch(() => undefined);
+          await backdrop.dispose().catch(() => undefined);
+        }
+      }
+      await poll(async () => ((await countOpenMenus(inside)) === 0 ? true : null), 1000);
+    }
+    return (await countOpenMenus(inside)) === 0;
   }
 
   const fillDeps: FillDeps = {
@@ -244,8 +309,48 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     const result = await runner.tryFlows([LOGIN_FLOW], true);
     if (!result.ok) throw new LoginFailed(result.failure);
     loggedIn = true;
-    const { note } = await observeHere([]);
+    const { note } = await observeHere([], await lookForMenu());
     crawl.home ??= note.state.id;
+  }
+
+  /** Set once the crawl waited for the top menu in this run, so an app with none costs the wait once. */
+  let menuWaited = false;
+
+  /**
+   * The page right after a login. An app can draw its top menu after the rest of the page
+   * (B-43). Until the crawl knows a top menu, the page is looked at again every half second
+   * until the menu shows and stays the same for one more look, for up to the first-visit
+   * time, once per run. The menu is the header's items named in "entry points" (or the
+   * area); with no entry points, any header, nav or footer item that stays in the app.
+   */
+  async function lookForMenu(): Promise<{ look: PageLook; title: string }> {
+    let seen = await lookAtPage();
+    const known = Object.keys(crawl.screens[SHELL_SCREEN]?.actions ?? {}).length > 0;
+    if (known || menuWaited) return seen;
+    menuWaited = true;
+    const plain = (text: string): string => text.trim().replace(/\s+/g, ' ').toLowerCase();
+    const wanted = new Set([...seed.entryPoints, ...(crawl.area !== null ? [crawl.area] : [])].map(plain));
+    const inMenu = (look: PageLook): number =>
+      observe(look, config.targets.writeFallbacks).items.filter(
+        (item) => item.region === 'shell' && (wanted.size > 0 ? wanted.has(plain(item.label)) : !(item.link?.newTab || item.link?.external)),
+      ).length;
+    const started = Date.now();
+    let count = inMenu(seen.look);
+    const shownAtOnce = count > 0;
+    while (Date.now() - started < config.timeouts.firstVisit) {
+      await sleep(500);
+      seen = await lookAtPage();
+      const now = inMenu(seen.look);
+      if (now > 0 && now === count) break;
+      count = now;
+    }
+    const waited = `${((Date.now() - started) / 1000).toFixed(1)} s`;
+    if (inMenu(seen.look) === 0) {
+      log(`       no top menu showed on the page after login in ${waited}${wanted.size > 0 ? ': none of the entry points is in its header, nav or navigation part' : ''}`);
+    } else if (!shownAtOnce) {
+      log(`       the top menu showed after the rest of the page, so the crawl waited ${waited} for it`);
+    }
+    return seen;
   }
 
   /** Leaves a dialog or menu with Escape. True when nothing is open any more. */
@@ -554,7 +659,17 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       return null;
     }
     const filler = new FormFiller(fillDeps, fillSettings(action, fromScreen));
-    if (!(await filler.fill())) {
+    let readable: boolean;
+    try {
+      readable = await filler.fill();
+    } catch (error) {
+      // The tool's own filling failed; the person can still fill the form (B-45).
+      if (endsTheCrawl(error)) throw error;
+      log(`       the tool could not fill the form by itself (${firstLine(error)}), so the person fills what is missing`);
+      await closeOpenMenu().catch(() => false);
+      readable = (await readForm().catch(() => null)) !== null;
+    }
+    if (!readable) {
       log(`       the form could not be read again, so it is parked`);
       return null;
     }
@@ -632,8 +747,28 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
    * the ladder when the app refuses the values. Records where it led, or puts it in the stuck queue.
    */
   async function doForm(action: Action, fromState: State, fromScreen: Screen, errorsBefore: number): Promise<string> {
+    // An error in the form never ends the crawl (B-45): the menu left open is closed and the
+    // form is tried once more; then it is handled like any form the tool cannot pass: a person
+    // is asked (ask mode), or it is parked, and the crawl goes on from home.
+    for (let attempt = 0; ; attempt += 1) {
+      const filler = new FormFiller(fillDeps, fillSettings(action, fromScreen));
+      try {
+        return await fillAndPress(action, fromState, fromScreen, errorsBefore, filler);
+      } catch (error) {
+        if (endsTheCrawl(error)) throw error;
+        await closeOpenMenu().catch(() => false);
+        if (attempt === 0) {
+          log(`       ${fromScreen.name}: the form stopped on an error (${firstLine(error)}); any open menu is closed and it is tried once more`);
+          continue;
+        }
+        current = null;
+        return stuck(action, fromState, fromScreen, filler, `The form stopped on an error twice: ${firstLine(error)}`);
+      }
+    }
+  }
+
+  async function fillAndPress(action: Action, fromState: State, fromScreen: Screen, errorsBefore: number, filler: FormFiller): Promise<string> {
     const cameBy = here;
-    const filler = new FormFiller(fillDeps, fillSettings(action, fromScreen));
     if (!(await filler.fill())) return stuck(action, fromState, fromScreen, filler, 'The form could not be read.');
     if (filler.look?.breadcrumb) fromScreen.breadcrumb ??= filler.look.breadcrumb;
     if (filler.newDecisions.length > 0) {
@@ -791,17 +926,26 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     crawl.counters.actions += 1;
     const number = crawl.counters.actions;
     let outcome: string;
-    if (action.form) {
-      outcome = await doForm(action, fromState, fromScreen, errorsBefore);
-    } else {
-      const step: PathStep = { label: action.label, targets: action.targets, on: fromScreen.name };
-      const before = screen.id === SHELL_SCREEN ? [] : fromState.path;
-      // The way the page came here this time: a form passed on it may have changed what it holds.
-      const cameBy = screen.id === SHELL_SCREEN ? [] : here;
-      const clicked = await runner.trySteps(stepsFile([writtenStep(step)]), false);
-      outcome =
-        (await leftTheScreen(clicked, before, step, errorsBefore, action)) ??
-        (await afterClick(clicked, fromState, [...before, step], action, [...cameBy, step]));
+    try {
+      if (action.form) {
+        outcome = await doForm(action, fromState, fromScreen, errorsBefore);
+      } else {
+        const step: PathStep = { label: action.label, targets: action.targets, on: fromScreen.name };
+        const before = screen.id === SHELL_SCREEN ? [] : fromState.path;
+        // The way the page came here this time: a form passed on it may have changed what it holds.
+        const cameBy = screen.id === SHELL_SCREEN ? [] : here;
+        const clicked = await runner.trySteps(stepsFile([writtenStep(step)]), false);
+        outcome =
+          (await leftTheScreen(clicked, before, step, errorsBefore, action)) ??
+          (await afterClick(clicked, fromState, [...before, step], action, [...cameBy, step]));
+      }
+    } catch (error) {
+      // An error stops this action, not the crawl: the next one starts from home (B-45).
+      if (endsTheCrawl(error)) throw error;
+      current = null;
+      action.status = 'failed';
+      action.note = `It stopped on an error: ${firstLine(error)}`;
+      outcome = 'failed: it stopped on an error';
     }
     if (session.extraPagesClosed > tabsBefore) action.note = `${action.note ? `${action.note} ` : ''}It opened another tab, which was closed.`;
 

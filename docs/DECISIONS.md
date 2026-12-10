@@ -898,6 +898,68 @@ one question. What each was and what changed:
   - After parking, the crawl goes home by clicking first and logs in afresh only when that
     fails.
 
+### B-43 The top menu can be drawn after the rest of the page (Checkpoint B, 10 Dec 2026)
+
+The second area crawl on the bank app, after B-42, stopped on the home page again with no
+top menu and 0 clicks, although probe showed the four tabs inside the header. B-41 still
+held: a page built like the bank's home page with its header drawn at once was crawled
+well. The same page with its header drawn 2.5 seconds after the rest gave exactly the
+owner's result. The crawl looked at the home page once, right after login, before the menu
+was there. Before B-42 the office proxy's password pop-up held up every page for a few
+seconds, which most likely gave the menu time to appear; with other sites blocked the crawl
+looks sooner. Now, until the crawl knows a top menu, the page after login is looked at again
+every half second until the menu shows and stays the same for one more look, for up to the
+first-visit time (`first visit to an area`, 60 seconds by default), once per run. The menu
+is the header's items named in `entry points` (or the area); with no entry points, any
+header, nav or footer item that stays in the app. A footer link alone is not a menu: the
+bank's footer links were there at once. The terminal says how long the crawl waited, or
+that no menu showed. `npm run e2e:habits` crawls a page built like the bank's home page
+twice, with the header drawn at once (B-41) and late (B-43).
+
+### B-44 Every fix keeps a check of its own (10 Dec 2026)
+
+The owner asked that no fix be broken again unnoticed. An audit of the 45 fixes of B-34,
+B-35 and B-41 to B-43 found 21 with a check that fails when the fix is undone, 10 covered in
+part and 14 with none: the page scripts have no unit tests (they need a browser), and the
+sample bank does not have most of the bank app's habits. Two `e2e:habits` checks were added,
+each check named after its entry and each shown to fail when its fix is undone in a copy:
+`page-reading.ts` (code boxes and what is not one, date fields by icon, by a real button and
+by `inputmode=none`, the adornment that is not a card, the hidden twin input in probe,
+read-only options and list headings, calendar days from React props three levels up, in
+list boxes, grid cells and grid buttons, what is not a calendar, months reached by the
+arrows) and `crawl-habits.ts` (going home by clicking after a park, the value ladder for a
+box the app refuses silently, the ask-mode line for a form that cannot be read again,
+doctor's hint for a blank login page and its count of stopped requests). `menu-in-header.ts`
+also covers an app with no top menu (one wait per run) and the menu without entry points.
+Still covered in part only: a same-tab link to another site in the recorder, probe's
+description of an unknown list, the year grid of the calendar (used only when tomorrow is
+in the next year), the exceptions of the side-step rewrite, the late dialog during travel,
+and doctor counting test ids after the page is quiet. `npm run check` and `npm run
+e2e:habits` run before every copy to the laptop (CLAUDE.md).
+
+### B-45 A dropdown list left open never stops the crawl (Checkpoint B, 10 Dec 2026)
+
+The owner's crawl of "Pay & transfer" stopped at action 91, on "Enter payee's details": the
+click on a dropdown waited the whole step time and failed, because a Material UI menu
+(`role=presentation`, `MuiPopover-root MuiMenu-root`, with an invisible backdrop over the
+whole page) was still open from the dropdown counted before it. The error came from the
+count of a dropdown's options, which clicks the page directly, outside the step runner, and
+nothing caught it, so the whole crawl ended. Now:
+- Before a dropdown is opened to count its options, and after its options are counted, a
+  list or menu left open (`.MuiPopover-root`, `.MuiMenu-root` that does not hold the field)
+  is closed: Escape twice, then a click on the corner of its backdrop. A failed click there
+  leaves the count unknown; it never throws.
+- An error while a form is filled closes any open menu and fills the form once more. A second
+  error makes it a form the tool cannot pass: in ask mode a person is asked, otherwise it is
+  parked, and the crawl goes on from home. In ask mode, when the tool's own filling fails,
+  the person is still asked and fills what is missing.
+- Any other error in one action marks that action failed, with the error's first line as its
+  note, and the crawl goes on from home. Only a failed login or a closed browser ends a crawl.
+`e2e/habits/open-menu.ts` builds the bank's menu (Escape hides its list but leaves the
+backdrop): it fails on the old code and passes now, in three modes: a menu that a click on
+its backdrop closes (the form passes), one that never closes (the form is parked and the
+crawl goes on), and the same in ask mode (a person is asked).
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |
