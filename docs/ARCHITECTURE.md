@@ -974,6 +974,21 @@ paused), the journeys are planned from the crawl state.
 - A generated file renamed by hand is not recognised (owner's choice, B-50): the next writing
   puts the journey back under the name in the index. To change a journey, copy it to the same
   place under `manual/`, with the same name.
+- **Ways back and the end of a flow (B-52).** A move that is not a commit and leads to a
+  screen the journey already showed earlier (Go back, Cancel, a link to the page before) is a
+  way back. When the journey comes back later to the screen it left that way, the part in
+  between is cut out and the journey goes on from its first visit of that screen, if the next
+  move is shown there; otherwise the journey is not written (D-34). A journey that went
+  through a form and would end on a state whose screen goes on elsewhere (a form action or a
+  main button shown here, done from another state of the same screen, that led to another
+  screen) takes that move and goes on down the tree to the end, so a review screen always
+  leads on to Confirm, the password and the result. Ways back are never taken this way.
+- **Filled forms (B-52).** A form hop with at least one value is written as its value steps,
+  then `snapshot: <screen name> (filled)`, then the click of its main button. Its checkpoint
+  is marked `filled`: the replay does not compare it with the crawl's first visit (the empty
+  form), and gives it the date and time lines and the ignore lines of the snapshot of the same
+  state on arrival. Ignore lines kept from an earlier file are matched among plain and among
+  filled snapshots separately.
 - **Verification (7.11).** With `verify new journeys: yes`, a journey whose text differs from
   its file on disk is replayed once from a fresh login, through the runner's own steps, in
   the crawl's browser before it closes. Passed: it is written to `generated/`. Failed: to

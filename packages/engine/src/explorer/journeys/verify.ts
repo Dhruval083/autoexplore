@@ -72,13 +72,22 @@ export function makeVerifier(options: { workspace: Workspace; session: Session; 
       return mask(`${failure.reason}${at}: ${failure.message}`);
     };
     const ignores = new Map<number, string[]>();
+    /** What changed at the last snapshot of each state, for the snapshot of its form filled in. */
+    const onArrival = new Map<string, string[]>();
     let start = 0;
     for (const checkpoint of journey.checkpoints) {
       const failed = await run(journey.steps.slice(start, checkpoint.step));
       if (failed) return { ok: false, reason: failed };
       const marks = (await readTexts(session).catch(() => null)) ?? [];
-      const before = crawl.states[checkpoint.state]?.texts ?? {};
-      const changed = marks.filter((mark) => mark.dated || (before[mark.target] !== undefined && before[mark.target] !== mark.hash)).map((mark) => mark.target);
+      let changed: string[];
+      if (checkpoint.filled) {
+        // The crawl saw this form empty, so its texts are not compared with that visit (B-52).
+        changed = Array.from(new Set([...marks.filter((mark) => mark.dated).map((mark) => mark.target), ...(onArrival.get(checkpoint.state) ?? [])]));
+      } else {
+        const before = crawl.states[checkpoint.state]?.texts ?? {};
+        changed = marks.filter((mark) => mark.dated || (before[mark.target] !== undefined && before[mark.target] !== mark.hash)).map((mark) => mark.target);
+        onArrival.set(checkpoint.state, changed);
+      }
       ignores.set(checkpoint.step, changed);
       start = checkpoint.step + 1;
     }

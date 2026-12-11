@@ -10,7 +10,9 @@ the owner pulled the Applitools upload (part of Phase 9) in between the phases; 
 owner's rerun of step 4. That rerun found error screens the crawl kept going back to, now
 recorded once and not explored (B-49), and the owner asked for journey names without
 "-happy" (B-50). On 11 Dec 2026 `init` got the owner's defaults and a sample `.env` (B-51),
-and the README was rewritten for first-time users; the owner then reruns step 4 again.**
+and the README was rewritten for first-time users. Journeys that went back from the review
+screen and never confirmed are fixed (B-52: ways back cut out, every form journey goes on to
+the end of its flow, filled forms are photographed); the owner then reruns step 4 again.**
 Each later phase starts only when the one before it meets its exit criteria.
 
 Sizes are relative (S, M, L, XL), not dates.

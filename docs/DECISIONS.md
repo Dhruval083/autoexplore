@@ -1203,6 +1203,59 @@ lint does not complain, so a new workspace still lints clean. Unit checks (B-51)
 `test/config.test.ts` (the files init writes and their defaults; the secrets placeholders)
 and `test/applitools.test.ts` (the `.env` placeholders are skipped and named).
 
+### B-52 A journey through a form goes on to the end of its flow, and snapshots the filled form (11 Dec 2026)
+
+The owner saw generated journeys that fill a form, press Next, reach the review screen, press
+Go back, press Next again, and end on the review screen without Confirm, the one-time password
+or the result. They asked that every such journey end on the final screen, with or without
+Go back, and that a form be photographed filled in, before its main button is pressed.
+
+**Root cause.** Actions belong to the screen, not to the state (6.4 in ARCHITECTURE, 7.13).
+Confirm is clicked once, from the first review state the crawl meets. Go back from that review
+leads to the form again, and the filled form is often a new state (a field shown only after a
+choice, a button enabled only once the form is valid), so its own form action is new and is
+tried: Next leads to the review screen a second time. Either the review is a new state, whose
+Confirm counts as done already, so the state looks like a dead end and a journey ends there
+(form, Next, review, Go back, Next, review); or it is the first review state, which is on the
+journey's own way, so the form action counts as a commit that "ends back where it came from".
+Both write the way back as a journey, against D-34, and neither goes on to Confirm. The same
+gap ends a journey at the review screen when a second variant of a form (another tab) reaches
+a review state of its own: Confirm was done from the first variant's review.
+
+**What changed.** Two rules in planning (`explorer/journeys/plan.ts`), and one in writing:
+
+- **A way back is cut out.** A move that is not a commit and leads to a screen the journey
+  already showed earlier (not the one it is on) is a way back: Go back, Cancel, a link to the
+  page before, "Make another payment". When the journey later comes back to the screen it
+  left that way, the part in between is left out and the journey goes on from its first visit
+  of that screen, if the next move is shown there. Form, Next, review, Go back, Next, review,
+  Confirm, password, result becomes form, Next, review, Confirm, password, result. When it
+  never comes back, or nothing follows, the journey is not written: it is a way back (D-34),
+  and the forward journey is written from the first visit.
+- **A journey after a form goes on to the end of the flow.** When a journey that went through
+  a form would end on a state whose screen goes on elsewhere (a form action or a main button
+  shown in this state, done from another state of the same screen, that led to another
+  screen), it takes that move and goes on down the tree to the end, as a commit to a known
+  review screen already did. So a second variant's review state confirms, enters the
+  password and reaches the result too. Ways back are never taken this way.
+- **The filled form is photographed.** In a generated journey, a form's fill steps are
+  followed by `snapshot: <screen name> (filled)` before the click of its main button, when the
+  form had at least one value to fill. The snapshot on arrival stays. In Applitools the name
+  becomes its own test, such as `payNowMobile_payNowFilled`. When
+  the journey is replayed before it is saved, this snapshot is not compared with the crawl's
+  first visit (that was the empty form): it gets the date and time lines and the ignore lines
+  of the snapshot of the same state on arrival. Ignore lines kept from an earlier file are
+  matched among plain snapshots and among filled snapshots separately, so adding the filled
+  snapshot moves no ignore line to the wrong picture.
+
+The crawl itself is unchanged: it still presses Confirm before Go back (B-42) and still tries
+Go back once, so coverage lists where it leads. `record` is unchanged: a recorded journey
+snapshots each new screen, as before. Unit checks (B-52) in `test/journeys.test.ts`: the
+owner's case in both forms (a new review state and the first review state), a second
+variant's review that goes on to the result, a way back with nothing after it written as no
+journey, and the filled snapshot with its ignore lines. The owner's "back and continue"
+observation, on hold since Checkpoint B, is this case.
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import path from 'node:path';
 import { formatJourney, LOGIN_FLOW, readJourneyFile, toWrittenSteps, type Workspace, type WrittenStep } from '../../core/index.js';
 import { ERROR_KIND_WORDS, type CrawlState, type JourneyOutcome } from '../graph/model.js';
-import type { PlannedJourney } from './plan.js';
+import { isFilledSnapshot, type PlannedJourney } from './plan.js';
 import type { Verifier } from './verify.js';
 
 /** Which file each journey signature is written to, relative to journeys/generated/, with `/`. */
@@ -54,23 +54,43 @@ export function nameWithoutHappy(relative: string): string | null {
   return match ? `${match[1]}${match[2] ?? ''}.yaml` : null;
 }
 
-/** The ignore lines of each snapshot of a journey file that was written before, in order. */
-function keptIgnores(file: string | null): string[][] {
-  if (file === null || !existsSync(file)) return [];
-  const parsed = readJourneyFile(file).journey;
-  if (!parsed) return [];
-  return toWrittenSteps(parsed)
-    .filter((step) => step.command === 'snapshot')
-    .map((step) => step.ignore ?? []);
+/**
+ * The ignore lines of the snapshots of a journey file that was written before, in order: the
+ * plain ones, and apart from them those of filled forms, so that adding the filled snapshots
+ * moves no line to another picture (B-52).
+ */
+interface KeptIgnores {
+  plain: string[][];
+  filled: string[][];
 }
 
-/** The journey's steps with extra ignore lines on its snapshots (the n-th snapshot gets `extra[n]`, step `byStep`). */
-function withIgnores(steps: readonly WrittenStep[], extra: readonly string[][], byStep: ReadonlyMap<number, string[]> = new Map()): WrittenStep[] {
-  let snapshot = 0;
+function keptIgnores(file: string | null): KeptIgnores {
+  const kept: KeptIgnores = { plain: [], filled: [] };
+  if (file === null || !existsSync(file)) return kept;
+  const parsed = readJourneyFile(file).journey;
+  if (!parsed) return kept;
+  for (const step of toWrittenSteps(parsed)) {
+    if (step.command !== 'snapshot') continue;
+    (isFilledSnapshot(step) ? kept.filled : kept.plain).push(step.ignore ?? []);
+  }
+  return kept;
+}
+
+/** The journey's steps with extra ignore lines on its snapshots (the n-th plain or filled snapshot gets its entry of `extra`, step `byStep`). */
+function withIgnores(steps: readonly WrittenStep[], extra: KeptIgnores, byStep: ReadonlyMap<number, string[]> = new Map()): WrittenStep[] {
+  let plain = 0;
+  let filled = 0;
   return steps.map((step, index) => {
     if (step.command !== 'snapshot') return step;
-    const all = new Set([...(step.ignore ?? []), ...(extra[snapshot] ?? []), ...(byStep.get(index) ?? [])]);
-    snapshot += 1;
+    let kept: string[] | undefined;
+    if (isFilledSnapshot(step)) {
+      kept = extra.filled[filled];
+      filled += 1;
+    } else {
+      kept = extra.plain[plain];
+      plain += 1;
+    }
+    const all = new Set([...(step.ignore ?? []), ...(kept ?? []), ...(byStep.get(index) ?? [])]);
     const ignore = Array.from(all).sort();
     const rest: WrittenStep = { ...step };
     delete rest.ignore;
@@ -204,7 +224,7 @@ export async function writeJourneys(options: WriteJourneysOptions): Promise<Jour
         log(`    did not pass: ${result.reason}`);
         continue;
       }
-      put(file, textOf(journey, withIgnores(steps, [], result.ignores)));
+      put(file, textOf(journey, withIgnores(steps, { plain: [], filled: [] }, result.ignores)));
     } else {
       put(file, text);
     }

@@ -310,6 +310,12 @@ Lower case, words joined with `-`, `&` written as `and`. So PayNow to a mobile n
 `journeys/generated/pay-and-transfer/paynow/mobile.yaml`. Two journeys with the same name get
 `-2`, `-3`.
 
+**What a form journey looks like.** A journey through a form always goes on to the end of
+the flow: fill the form, `snapshot: <screen> (filled)`, Next, the review screen, Confirm, the
+one-time password, and the result screen. The crawl tries Go back once, to see where it
+leads, but a journey never keeps it: if a path went back and came forward again, the detour
+is cut out (B-52).
+
 **Errors.** An error screen is one that shows an error instead of its content: a dialog or a
 page message with one of the `error words` of the seed ("Something went wrong", "Unable to",
 ...), the app crashing, or a white page. The crawl lists each one once in the coverage report

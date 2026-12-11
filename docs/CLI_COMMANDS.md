@@ -374,6 +374,11 @@ and where it led. Those lines show the app's text, like the output of `record`.
   errors"), or a white page. The crawl lists each one once in the coverage report and does
   not click inside it, so it never keeps going back. Messages under a field are form
   validation and never count.
+- A journey through a form goes on to the end of its flow: Next, the review screen, Confirm,
+  the one-time password and the result. A way back (Go back, Cancel) is tried once by the
+  crawl but never kept in a journey: the part between going back and coming back is left out
+  (B-52). Each form is photographed twice, on arrival and filled in
+  (`snapshot: <screen> (filled)`, just before its main button).
 - It moves only by clicking. It never uses the browser's back button, never reloads and
   never types an address after login, because that logs the session out.
 - On a white page it records the page, logs in again and continues. It does not go back.

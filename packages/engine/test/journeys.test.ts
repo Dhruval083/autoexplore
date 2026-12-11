@@ -6,11 +6,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Workspace } from '../src/core/config/workspace.js';
+import { readJourneyFile, toWrittenSteps } from '../src/core/index.js';
 import { parseJourneyText } from '../src/core/yaml/parse.js';
 import { emptyCrawl, SHELL_SCREEN, type Action, type CrawlState, type PathStep, type Screen } from '../src/explorer/graph/model.js';
 import { planJourneys, routeForStep, slug, type PlannedJourney } from '../src/explorer/journeys/plan.js';
 import { journeyIndexFile, loadJourneyIndex, nameWithoutHappy, writeJourneys } from '../src/explorer/journeys/write.js';
-import type { Verifier } from '../src/explorer/journeys/verify.js';
+import { makeVerifier, type Verifier } from '../src/explorer/journeys/verify.js';
+import type { TextMark } from '../src/explorer/journeys/inpage.js';
+import type { JourneyRunner, Session } from '../src/runner/index.js';
 
 // ---------------------------------------------------------------- a crawl kept in memory
 
@@ -130,6 +133,7 @@ describe('planning journeys from the crawl', () => {
       'on screen Transfer to other account /other',
       'snapshot',
       'fill Amount testid=amount 25.00',
+      'snapshot Transfer to other account (filled)',
       'click Next testid=next',
       'on screen Review and confirm /review/*',
       'snapshot ignore testid=review-date',
@@ -137,11 +141,12 @@ describe('planning journeys from the crawl', () => {
       'on screen Verify yourself dialog',
       'snapshot',
       'fill One-time password dialog > otp[1] 123456',
+      'snapshot Verify yourself (filled)',
       'click Submit testid=otp-submit',
       'on screen Successful /result',
       'snapshot ignore testid=time',
     ]);
-    expect(main!.checkpoints.map((checkpoint) => checkpoint.state)).toEqual(['s1', 's2', 's3', 's4', 's5']);
+    expect(main!.checkpoints.map((checkpoint) => checkpoint.state)).toEqual(['s1', 's2', 's2', 's3', 's4', 's4', 's5']);
     expect(main!.title).toBe('Transfer to other account, Family');
   });
 
@@ -154,7 +159,7 @@ describe('planning journeys from the crawl', () => {
     expect(other.title).toBe('Transfer to other account, Other');
 
     const save = journeys[3]!;
-    expect(lines(save).slice(-5)).toEqual(['fill Name testid=name Test', 'click Save testid=save', 'on screen Pay & transfer /pay', 'expect visible Success message testid=payee-saved', 'snapshot']);
+    expect(lines(save).slice(-5)).toEqual(['snapshot Edit payee (filled)', 'click Save testid=save', 'on screen Pay & transfer /pay', 'expect visible Success message testid=payee-saved', 'snapshot']);
   });
 
   it('writes no journey to a page whose form is stuck or not tried', () => {
@@ -454,5 +459,244 @@ describe('B-49 B-50 writing journey files', () => {
     expect(existsSync(path.join(ws.paths.generated, 'pay-and-transfer', 'transfer-to-other-account', 'x-happy.yaml'))).toBe(true);
     expect(readFileSync(taken, 'utf8')).toContain('journey: Other');
     expect(loadJourneyIndex(journeyIndexFile(ws.paths.state)).journeys[planned[0]!.signature]).toBe('pay-and-transfer/transfer-to-other-account/x-happy.yaml');
+  });
+});
+
+// ---------------------------------------------------------------- the end of a flow, ways back, filled forms (B-52)
+
+const FORWARD = [
+  'click Pay & transfer testid=nav-pay',
+  'on screen Pay & transfer /pay',
+  'snapshot',
+  'click To other account testid=card-other',
+  'on screen Transfer to other account /other',
+  'snapshot',
+  'fill Amount testid=amount 25.00',
+  'snapshot Transfer to other account (filled)',
+  'click Next testid=next',
+  'on screen Review and confirm /review/*',
+  'snapshot ignore testid=review-date',
+  'click Confirm testid=confirm',
+  'on screen Verify yourself dialog',
+  'snapshot',
+  'fill One-time password dialog > otp[1] 123456',
+  'snapshot Verify yourself (filled)',
+  'click Submit testid=otp-submit',
+  'on screen Successful /result',
+  'snapshot ignore testid=time',
+];
+
+const toPayStep = click('Pay & transfer', 'testid=nav-pay', 'Home');
+const amountSteps = [fill('Amount', 'testid=amount', '25.00', 'Transfer to other account'), click('Next', 'testid=next', 'Transfer to other account')];
+const goBackStep = click('Go back', 'testid=go-back', 'Review and confirm');
+const confirmStep = click('Confirm', 'testid=confirm', 'Review and confirm');
+const otpStepsB52 = [fill('One-time password', 'dialog > otp[1]', '123456', 'Verify yourself'), click('Submit', 'testid=otp-submit', 'Verify yourself')];
+
+/** Adds a state to a crawl kept in memory. */
+function addState(crawl: CrawlState, id: string, screenId: string, pathSteps: PathStep[], extra: Partial<CrawlState['states'][string]> = {}): void {
+  order += 1;
+  crawl.states[id] = { id, screen: screenId, path: pathSteps, order, ...extra };
+  crawl.screens[screenId]!.states.push(id);
+}
+
+const FORM = 'page:/other';
+const REVIEW = 'page:/review/{digits(6)}';
+
+/** s3 (review) has a Go back to a new filled form state s2b, whose Next leads to the state `to`. */
+function withGoBack(crawl: CrawlState, to: 's3' | 's3b'): void {
+  const form = crawl.screens[FORM]!;
+  const review = crawl.screens[REVIEW]!;
+  const s3 = crawl.states['s3']!;
+  addState(crawl, 's2b', FORM, [...s3.path, goBackStep]);
+  action(review, 'testid=go-back', 'Go back', { from: 's3', to: 's2b', seenIn: ['s3', 's3b'] });
+  if (to === 's3b') {
+    addState(crawl, 's3b', REVIEW, [...crawl.states['s2b']!.path, ...amountSteps], { dated: ['testid=review-date'] });
+    review.actions['testid=confirm']!.seenIn = ['s3', 's3b'];
+  }
+  action(form, 'form: testid=next [bbbb]', 'Next', { kind: 'form', targets: ['testid=next'], from: 's2b', to, seenIn: ['s2b'], form: { fields: [], steps: amountSteps } });
+}
+
+const stepNames = (journey: PlannedJourney): string[] => journey.steps.map((step) => step.name);
+
+describe('B-52 the end of a flow and the ways back', () => {
+  it('B-52 Go back to a new form state and a new review state: no journey goes back or stops at the review', () => {
+    const crawl = sampleCrawl();
+    withGoBack(crawl, 's3b');
+    const journeys = planJourneys(crawl);
+    expect(journeys.some((journey) => stepNames(journey).includes('Go back'))).toBe(false);
+    expect(journeys.some((journey) => journey.endState === 's3b' || journey.endState === 's2b')).toBe(false);
+    const family = journeys.find((journey) => journey.title === 'Transfer to other account, Family')!;
+    expect(family.endState).toBe('s5');
+    expect(lines(family)).toContain('click Confirm testid=confirm');
+    expect(lines(family)).toContain('fill One-time password dialog > otp[1] 123456');
+    const toResult = journeys.filter((journey) => journey.checkpoints.at(-1)?.state === 's5');
+    expect(toResult.length).toBeGreaterThan(0);
+    for (const journey of toResult) expect(lines(journey)).toContain('click Confirm testid=confirm');
+  });
+
+  it('B-52 Go back to a new form state whose Next leads to the first review: the way back is no journey', () => {
+    const crawl = sampleCrawl();
+    withGoBack(crawl, 's3');
+    const journeys = planJourneys(crawl);
+    expect(journeys.some((journey) => stepNames(journey).includes('Go back'))).toBe(false);
+    expect(journeys.some((journey) => journey.endState === 's3' || journey.endState === 's2b')).toBe(false);
+  });
+
+  it('B-52 Go back tried before Confirm: the journey to the result is the forward way, without Go back', () => {
+    const crawl = sampleCrawl();
+    withGoBack(crawl, 's3b');
+    const confirm = crawl.screens[REVIEW]!.actions['testid=confirm']!;
+    confirm.from = 's3b';
+    confirm.seenIn = ['s3', 's3b'];
+    const back = crawl.states['s3b']!.path;
+    crawl.states['s4']!.path = [...back, confirmStep];
+    crawl.states['s5']!.path = [...back, confirmStep, ...otpStepsB52];
+    const journeys = planJourneys(crawl);
+    const toResult = journeys.filter((journey) => journey.endState === 's5' && journey.title === 'Transfer to other account, Family');
+    expect(toResult.length).toBeGreaterThan(0);
+    for (const journey of toResult) {
+      expect(lines(journey)).toEqual(FORWARD);
+      expect(stepNames(journey)).not.toContain('Go back');
+    }
+    expect(journeys.some((journey) => stepNames(journey).includes('Go back'))).toBe(false);
+  });
+
+  it('B-52 a second variant that reaches its own review state goes on to Confirm, the password and the result', () => {
+    const crawl = sampleCrawl();
+    const pay = crawl.screens['page:/pay']!;
+    const form = crawl.screens[FORM]!;
+    const toOwn = click('To own account', 'testid=card-own', 'Pay & transfer');
+    const ownSteps = [fill('Amount', 'testid=amount', '30.00', 'Transfer to other account'), click('Next', 'testid=next', 'Transfer to other account')];
+    addState(crawl, 's2u', FORM, [toPayStep, toOwn]);
+    addState(crawl, 's3u', REVIEW, [toPayStep, toOwn, ...ownSteps], { dated: ['testid=review-date'] });
+    action(pay, 'testid=card-own', 'To own account', { kind: 'card', from: 's1', to: 's2u', seenIn: ['s1'] });
+    action(form, 'form: testid=next [uuuu]', 'Next', { kind: 'form', targets: ['testid=next'], from: 's2u', to: 's3u', seenIn: ['s2u'], form: { fields: [], steps: ownSteps } });
+    crawl.screens[REVIEW]!.actions['testid=confirm']!.seenIn = ['s3', 's3u'];
+    const journeys = planJourneys(crawl);
+    expect(journeys.some((journey) => journey.endState === 's3u')).toBe(false);
+    const own = journeys.filter((journey) => lines(journey).includes('click To own account testid=card-own'));
+    expect(own.length).toBeGreaterThan(0);
+    for (const journey of own) {
+      expect(journey.endState).toBe('s5');
+      expect(lines(journey)).toContain('fill Amount testid=amount 30.00');
+      expect(lines(journey)).toContain('click Confirm testid=confirm');
+      expect(lines(journey)).toContain('fill One-time password dialog > otp[1] 123456');
+    }
+  });
+
+  it('B-52 a way back with nothing after it is no journey', () => {
+    const crawl = sampleCrawl();
+    const details = crawl.screens['page:/details']!;
+    addState(crawl, 's1b', 'page:/pay', [...crawl.states['s6']!.path, click('Back', 'testid=details-back', 'Payee details')]);
+    action(details, 'testid=details-back', 'Back', { kind: 'link', from: 's6', to: 's1b', seenIn: ['s6'] });
+    const journeys = planJourneys(crawl);
+    expect(journeys.some((journey) => journey.endState === 's1b')).toBe(false);
+    expect(journeys.some((journey) => stepNames(journey).includes('Back'))).toBe(false);
+  });
+});
+
+describe('B-52 the filled form is photographed', () => {
+  it('B-52 a hop with values then a click gets a filled snapshot before the click; a hop of one click gets none', () => {
+    const crawl = sampleCrawl();
+    crawl.states['s2']!.dated = ['testid=banner'];
+    const journeys = planJourneys(crawl);
+    const [family] = journeys;
+    // The state's dated lines go on its arrival snapshot and on its filled one.
+    let seenForm = false;
+    expect(lines(family!)).toEqual(
+      FORWARD.map((line, at) => {
+        if (line === 'snapshot Transfer to other account (filled)') return `${line} ignore testid=banner`;
+        if (line === 'snapshot' && FORWARD[at - 1] === 'on screen Transfer to other account /other' && !seenForm) {
+          seenForm = true;
+          return 'snapshot ignore testid=banner';
+        }
+        return line;
+      }),
+    );
+    const filled = family!.checkpoints.filter((checkpoint) => checkpoint.filled);
+    expect(filled.map((checkpoint) => checkpoint.state)).toEqual(['s2', 's4']);
+    expect(family!.steps[filled[0]!.step]!.name).toBe('Transfer to other account (filled)');
+    expect(family!.steps[filled[0]!.step + 1]!.name).toBe('Next');
+    expect(family!.checkpoints.filter((checkpoint) => !checkpoint.filled).every((checkpoint) => family!.steps[checkpoint.step]!.name === '')).toBe(true);
+    // No filled snapshot for a click alone: Pay & transfer, To other account, Confirm, Details.
+    for (const journey of journeys) {
+      for (const [at, step] of journey.steps.entries()) {
+        if (step.command === 'snapshot' && step.name.endsWith(' (filled)')) expect(journey.steps[at + 1]!.command).toBe('click');
+      }
+    }
+    expect(journeys.find((journey) => journey.endState === 's6')!.checkpoints.some((checkpoint) => checkpoint.filled)).toBe(false);
+    const save = journeys.find((journey) => journey.title === 'Edit payee')!;
+    expect(lines(save)).toContain('snapshot Edit payee (filled)');
+    expect(save.checkpoints.find((checkpoint) => checkpoint.filled)!.state).toBe('s7');
+  });
+});
+
+describe('B-52 ignore lines are kept among plain and filled snapshots apart', () => {
+  let folder = '';
+  afterEach(() => {
+    if (folder) rmSync(folder, { recursive: true, force: true });
+  });
+
+  it('B-52 a file written before the filled snapshots keeps its ignore lines on the same plain snapshots', async () => {
+    folder = mkdtempSync(path.join(tmpdir(), 'autoexplore-filled-'));
+    const journeys = path.join(folder, 'journeys');
+    mkdirSync(path.join(journeys, 'manual'), { recursive: true });
+    const ws = { paths: { root: folder, journeys, generated: path.join(journeys, 'generated'), manual: path.join(journeys, 'manual'), state: path.join(folder, '.autoexplore') } } as unknown as Workspace;
+    const write = (planned: PlannedJourney[]) => writeJourneys({ workspace: ws, crawl: sampleCrawl(), journeys: planned, verify: null, retire: false, log: () => undefined });
+    const [family] = planJourneys(sampleCrawl());
+    // As the file was before B-52: no filled snapshot, and an ignore line on the review and the result.
+    let plain = -1;
+    const oldSteps = family!.steps
+      .filter((step) => !(step.command === 'snapshot' && step.name.endsWith(' (filled)')))
+      .map((step) => {
+        if (step.command !== 'snapshot') return step;
+        plain += 1;
+        if (plain === 2) return { ...step, ignore: ['testid=banner', 'testid=review-date'] };
+        if (plain === 4) return { ...step, ignore: ['testid=reference', 'testid=time'] };
+        return step;
+      });
+    const first = await write([{ ...family!, steps: oldSteps }]);
+    const file = path.join(folder, first[0]!.file);
+    expect(readFileSync(file, 'utf8')).not.toContain('(filled)');
+
+    const again = await write([family!]);
+    expect(again[0]!.status).toBe('changed');
+    const steps = toWrittenSteps(readJourneyFile(file).journey!).filter((step) => step.command === 'snapshot');
+    expect(steps.map((step) => `${step.name}|${(step.ignore ?? []).join(',')}`)).toEqual([
+      '|',
+      '|',
+      'Transfer to other account (filled)|',
+      '|testid=banner,testid=review-date',
+      '|',
+      'Verify yourself (filled)|',
+      '|testid=reference,testid=time',
+    ]);
+  });
+});
+
+describe('B-52 replaying a filled snapshot', () => {
+  it('B-52 a filled checkpoint gets the dated lines and those of its arrival, and is not compared with the first visit', async () => {
+    const crawl = sampleCrawl();
+    crawl.states['s2']!.texts = { 'testid=title': 'h1', 'testid=hint': 'h2' };
+    const [family] = planJourneys(crawl);
+    const mark = (target: string, hash: string, dated = false): TextMark => ({ target, hash, dated });
+    // What the page shows at each snapshot, in order.
+    const seen = family!.checkpoints.map((checkpoint) => {
+      if (checkpoint.state === 's2' && !checkpoint.filled) return [mark('testid=title', 'changed'), mark('testid=hint', 'h2')];
+      if (checkpoint.state === 's2' && checkpoint.filled) return [mark('testid=title', 'changed'), mark('testid=hint', 'other-now'), mark('testid=clock', 'x', true)];
+      return [];
+    });
+    const queue = [...seen];
+    const session = { current: { page: { evaluate: async () => queue.shift() ?? [] } } } as unknown as Session;
+    const runner = { tryFlows: async () => ({ ok: true }), trySteps: async () => ({ ok: true }) } as unknown as JourneyRunner;
+    const workspace = { values: { mask: (text: string) => text }, paths: { journeys: '/tmp/autoexplore-verify-none' } } as unknown as Workspace;
+    const result = await makeVerifier({ workspace, session, runner, crawl })(family!);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const arrival = family!.checkpoints.find((checkpoint) => checkpoint.state === 's2' && !checkpoint.filled)!;
+    const filled = family!.checkpoints.find((checkpoint) => checkpoint.filled && checkpoint.state === 's2')!;
+    expect(result.ignores.get(arrival.step)).toEqual(['testid=title']);
+    // Dated, and what changed on arrival; the hint differs from the empty first visit but is not compared.
+    expect([...result.ignores.get(filled.step)!].sort()).toEqual(['testid=clock', 'testid=title']);
   });
 });
