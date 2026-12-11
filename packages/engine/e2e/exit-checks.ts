@@ -1030,6 +1030,10 @@ const checks: Check[] = [
       expectIncludes(init.out, 'created  autoexplore.config.yaml', 'init lists what it created');
       const lint = await cli(folder, ['lint']);
       expectEqual(lint.code, 0, `the starter files must pass lint:\n${lint.out}`);
+      expect(existsSync(path.join(folder, '.env.example')), 'init writes the sample .env.example (B-51)');
+      const doctor = await cli(folder, ['doctor', '--headless']);
+      expectEqual(doctor.code, 2, `doctor must answer 2 while the secrets hold their sample values (B-51):\n${doctor.out}`);
+      expectIncludes(doctor.out, 'secrets.local.yaml: login.username still holds its sample value.', 'doctor names the secret still at its sample value');
       const second = await cli(scratch, ['init', folder]);
       expectIncludes(second.out, 'kept     autoexplore.config.yaml (it was already there)', 'init never overwrites');
 
@@ -1692,7 +1696,7 @@ const checks: Check[] = [
 
       const lint = await cli(workspace, ['lint', 'journeys/generated']);
       expectEqual(lint.code, 0, `lint must find nothing wrong in the written journeys:\n${lint.out}`);
-      const files = filesUnder(path.join(workspace, 'journeys', 'generated')).filter((file) => file.endsWith('.yaml') && !/[\\/]_(retired|unverified)[\\/]/.test(file));
+      const files = filesUnder(path.join(workspace, 'journeys', 'generated')).filter((file) => file.endsWith('.yaml') && !/[\\/]_(retired|unverified|errors)[\\/]/.test(file));
       expectEqual(files.length, written.length, 'one file per written journey');
       for (const file of files.filter((entry) => readFileSync(entry, 'utf8').includes('route: /transferResult/'))) {
         const text = readFileSync(file, 'utf8');
@@ -1715,7 +1719,7 @@ const checks: Check[] = [
       const workspace = await crawledWorkspace(notes);
       const journeysFolder = path.join(workspace, 'journeys');
       const generated = path.join(journeysFolder, 'generated');
-      const first = filesUnder(generated).filter((file) => file.endsWith('.yaml') && !/[\\/]_(retired|unverified)[\\/]/.test(file));
+      const first = filesUnder(generated).filter((file) => file.endsWith('.yaml') && !/[\\/]_(retired|unverified|errors)[\\/]/.test(file));
       expect(first.length > 0, 'the first crawl must have written journeys');
       // A person takes one journey over.
       const moved = first[0] as string;

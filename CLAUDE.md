@@ -20,10 +20,17 @@ the office proxy's password pop-up, fixed in B-42 (`docs/SITE_NOTES.md` section 
 round stopped on the home page because the bank draws its top menu late, fixed in B-43; the
 owner reruns step 4 with `--fresh`, with B-45 (a dropdown list left open) also fixed. **On
 10 Dec 2026 the owner pulled part of Phase 9 (Applitools, to the team's standard,
-`docs/OPEN_QUESTIONS.md` Q-18 to Q-31) in between the phases. It is built (DECISIONS B-46;
-checked with a stand-in for Applitools, since the container cannot reach it); the owner tries
-it on the bank laptop with HUMAN_EFFORT 3.3. Then go back to Checkpoint B where it stopped:
-the owner's rerun of step 4 of HUMAN_EFFORT 8.2, then steps 5 to 7, then Phase 6.** Push nothing to GitHub until the owner asks.** The owner approved the plan on 7 Dec
+`docs/OPEN_QUESTIONS.md` Q-18 to Q-31) in between the phases. It is built (DECISIONS B-46 to
+B-48) and worked on the bank laptop on 10 Dec 2026: `doctor` green through the office proxy
+with Kerberos, a recorded journey uploaded in classic mode to Playground, and its second run
+matched all 6 checks. Still open for Phase 9's exit: a deliberate style change being flagged,
+and the quota (Q-10). Back at Checkpoint B, the owner's rerun of step 4 (10 Dec) found error
+screens the crawl kept going back to (B-49: recorded once, not explored, their journeys in
+`journeys/generated/_errors/`) and asked for names without "-happy" (B-50). On 11 Dec 2026
+the owner asked that `init` write their own defaults and a sample `.env` (B-51) and that the
+README be rewritten in their order for first-time users. After those, the owner reruns step 4
+again, then steps 5 to 7, then Phase 6. A "back and continue" observation
+is on hold until the owner comes back to it.** Push nothing to GitHub until the owner asks.** The owner approved the plan on 7 Dec
 2026 after reviewing every document.
 `docs/PLAN.md` shows the current phase. Do not start a phase before the one before it meets
 its exit checks.
@@ -169,8 +176,9 @@ npm run e2e:habits     small apps that behave like the bank app at Checkpoints A
                        dialog, requests to other sites, a top menu of tabs drawn late in a header
                        with no main part, code boxes, date fields, calendars, parking, the value
                        ladder, doctor's hints, a dropdown list left open over a form, and the
-                       Applitools upload with a stand-in for Applitools (B-46); a few
-                       minutes. Ports 3293 to 3299, so it can run beside `npm run e2e`
+                       Applitools upload with a stand-in for Applitools (B-46), and error
+                       screens (B-49); a few minutes. Ports 3292 to 3299, so it can run
+                       beside `npm run e2e`
 npm run mock:e2e       browser check of the sample bank, in English and Chinese (uses installed Chrome)
 npm run ground-truth   rebuild apps/mock-bank/GROUND_TRUTH.md after changing a screen, flow or rule
 npm run mock:build     production build of the sample bank
@@ -238,7 +246,8 @@ npx autoexplore explore --area "Pay & transfer" --budget 30m
   the project's shared files under `AutoExplore/`.
 - Code is written and tested in a cloud container, then the source is copied to both places.
   `node_modules/` and `dist/` are never copied: the laptop runs its own `npm install`. Nor
-  are `vendor/` and any `.env`: they exist only on the laptop.
+  are `vendor/` and any `.env`: they exist only on the laptop. `.env.example` is not a `.env`:
+  it holds placeholders only, is committed and is copied like any other source file (B-51).
 - Never run `npm install` inside the laptop folder from a Linux sandbox: it would put Linux
   builds of native packages into a macOS folder.
 - The laptop folder is a git clone of `github.com/Dhruval083/autoexplore` (hard rule 14). A

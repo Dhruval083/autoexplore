@@ -11,6 +11,7 @@ import path from 'node:path';
 import {
   CONFIG_FILE,
   DATA_RULES_FILE,
+  envNameFor,
   flowFile,
   formatProblem,
   HOME_FLOW,
@@ -174,6 +175,10 @@ export async function runDoctor(workspaceRoot: string, options: DoctorOptions, l
     }
     if (existsSync(paths.secretsFile)) lines.push(`${SECRETS_FILE}: found.`);
     else lines.push(`${SECRETS_FILE}: not there. The login must then come from AUTOEXPLORE_LOGIN_USERNAME and AUTOEXPLORE_LOGIN_PASSWORD.`);
+    // A sample value that init wrote and nobody replaced (B-51). Only the name is printed.
+    for (const key of workspace.values.placeholders()) {
+      trouble.push(`${SECRETS_FILE}: ${key} still holds its sample value. Put the real one there, or set ${envNameFor(key)}.`);
+    }
     for (const name of [LOGIN_FLOW, HOME_FLOW]) {
       const file = flowFile(paths, name);
       if (!existsSync(file)) {

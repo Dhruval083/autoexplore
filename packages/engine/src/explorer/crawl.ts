@@ -32,8 +32,8 @@ import type { ChoiceDecision } from './forms/shapes.js';
 import { mergePersonSteps, rulesFromAnswer, type PersonHelper } from './forms/stuck.js';
 import { observe, routePattern, whiteScreenId, type Observation } from './graph/fingerprint.js';
 import { openActions, pickNext } from './graph/frontier.js';
-import { SHELL_SCREEN, pathText, samePath, type Action, type CrawlState, type PathStep, type Screen, type State } from './graph/model.js';
-import { appendLog, saveCrawl, type CrawlFiles } from './graph/store.js';
+import { ERROR_KIND_WORDS, SHELL_SCREEN, pathText, samePath, usableState, type Action, type CrawlState, type ErrorMark, type PathStep, type Screen, type State } from './graph/model.js';
+import { appendLog, repairLog, saveCrawl, type CrawlFiles } from './graph/store.js';
 import { areaOf, recordState, type StateNote, type UpdateOptions } from './graph/update.js';
 import { planJourneys } from './journeys/plan.js';
 import { readTexts, textsOfVisit } from './journeys/verify.js';
@@ -85,7 +85,7 @@ const firstLine = (error: unknown): string => (error instanceof Error ? error.me
 /** Errors that end the crawl: the login failed, or the browser is gone. Every other error stops only the action it happened in (B-45). */
 const endsTheCrawl = (error: unknown): boolean => error instanceof LoginFailed || /has been closed|Browser closed|browser has disconnected/i.test(firstLine(error));
 
-type Discover = { __autoexploreDiscover?: (rowsPerList?: number) => PageLook | null };
+type Discover = { __autoexploreDiscover?: (rowsPerList?: number, errorWords?: readonly string[]) => PageLook | null };
 type Form = { __autoexploreForm?: () => FormLook | null };
 
 /** A step of a path as the runner takes it. A step without a command is a click. */
@@ -115,6 +115,7 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
   const origin = new URL(config.app.baseUrl).origin;
   const startedAt = Date.now();
   const elapsedBefore = crawl.elapsedMs;
+  repairLog(files, crawl);
   const mask = (text: string): string => workspace.values.mask(text);
 
   /** The state the page shows, or null when that is not known (after a failure, a white page or a fresh start). */
@@ -272,11 +273,12 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       const { page, inpage } = session.current;
       try {
         const screen = await inpage.call('screen');
-        const discover = (rows: number): PageLook | null => (window as unknown as Discover).__autoexploreDiscover?.(rows) ?? null;
-        let look = await page.evaluate(discover, seed.limits.rowsPerList);
+        const discover = ({ rows, words }: { rows: number; words: string[] }): PageLook | null => (window as unknown as Discover).__autoexploreDiscover?.(rows, words) ?? null;
+        const settings = { rows: seed.limits.rowsPerList, words: seed.errorWords };
+        let look = await page.evaluate(discover, settings);
         if (look === null) {
           await page.evaluate(DISCOVER);
-          look = await page.evaluate(discover, seed.limits.rowsPerList);
+          look = await page.evaluate(discover, settings);
         }
         if (look === null) throw new Error('The explorer page script could not be loaded into the page.');
         return { look, title: screen.title };
@@ -300,7 +302,65 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       if (marks) Object.assign(note.state, textsOfVisit(marks));
     }
     if (note.newScreen) log(`       new screen: ${note.screen.name} (${note.screen.kind === 'page' ? note.screen.route : `${note.screen.kind} on ${note.screen.route}`})`);
+    if (observation.error) {
+      const mark: ErrorMark = { kind: observation.error.kind, phrase: observation.error.phrase, text: mask(observation.error.text) };
+      // The home page after login is never a dead end: an error there is only listed (B-49).
+      const atHome = note.state.path.length === 0 || (crawl.home !== null && crawl.states[crawl.home]?.screen === note.screen.id);
+      if (!atHome) note.state.error ??= mark;
+      noteErrorScreen(note.state, note.screen, mark);
+      // The development overlay covers the page and its menu: the next move is a fresh login.
+      if (mark.kind === 'crash') loggedIn = false;
+    }
     return { observation, note };
+  }
+
+  /** Lists an error screen once, by route, kind and word (7.15, B-49), and says so once. */
+  function noteErrorScreen(state: State, screen: Screen, mark: ErrorMark): void {
+    const list = (crawl.errorScreens ??= []);
+    if (list.some((entry) => entry.route === screen.route && entry.kind === mark.kind && entry.phrase === mark.phrase)) return;
+    list.push({ ...mark, route: screen.route, path: [...state.path], state: state.id });
+    log(`       error screen: ${ERROR_KIND_WORDS[mark.kind]} on ${screen.route} ("${mark.phrase}"); nothing on it is clicked`);
+  }
+
+  /**
+   * A state the crawl knew as working turned into an error screen by itself (a dialog that
+   * opens a moment after the page): it is given up, with every untried action only given-up
+   * or error states show, so the crawl does not keep going back (B-49). Never the home state.
+   */
+  function giveUpState(stateId: string, errorState: string): void {
+    const state = crawl.states[stateId];
+    if (!state || state.id === errorState || state.path.length === 0 || state.id === crawl.home || !usableState(state)) return;
+    state.brokenBy = errorState;
+    const screen = crawl.screens[state.screen];
+    const word = crawl.states[errorState]?.error?.phrase;
+    const unusable = (id: string): boolean => !usableState(crawl.states[id]);
+    let count = 0;
+    for (const owner of [screen, crawl.screens[SHELL_SCREEN]]) {
+      for (const action of Object.values(owner?.actions ?? {})) {
+        if (action.status !== 'untried' || action.seenIn.length === 0 || !action.seenIn.every(unusable)) continue;
+        action.status = 'error screen';
+        action.note = `${screen?.name ?? 'Its screen'} turned into an error screen by itself${word ? ` ("${word}")` : ''}.`;
+        count += 1;
+      }
+    }
+    log(`       ${screen?.name ?? 'a screen'} turned into an error screen by itself, so ${count === 1 ? '1 thing' : `${count} things`} on it ${count === 1 ? 'is' : 'are'} not clicked`);
+  }
+
+  /**
+   * After a way could not be replayed to its end: when the page shows an error screen, it is
+   * recorded where it came, and the states it stands in for are given up (B-49).
+   */
+  async function errorOnTheWay(to: string, done: readonly PathStep[]): Promise<void> {
+    try {
+      const seen = await lookAtPage();
+      if (!seen.look.error) return;
+      const { note } = await observeHere([...done], seen);
+      if (!note.state.error) return;
+      for (const state of Object.values(crawl.states)) if (state.path.length > 0 && samePath(state.path, done)) giveUpState(state.id, note.state.id);
+      giveUpState(to, note.state.id);
+    } catch {
+      current = null;
+    }
   }
 
   async function freshLogin(): Promise<void> {
@@ -440,9 +500,10 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
 
   /**
    * Replays a path one step at a time. A step that cannot be done is done again after a side
-   * step to the state its path expects there (B-42). False when a step failed.
+   * step to the state its path expects there (B-42). The number of steps done: all of them, or
+   * those before the step that failed.
    */
-  async function replay(steps: readonly PathStep[]): Promise<boolean> {
+  async function replay(steps: readonly PathStep[]): Promise<number> {
     let sideSteps = 0;
     for (let index = 0; index < steps.length; index += 1) {
       const step = writtenStep(steps[index] as PathStep);
@@ -457,9 +518,9 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
           done = await runner.trySteps(stepsFile([step]), false);
         }
       }
-      if (!done.ok) return false;
+      if (!done.ok) return index;
     }
-    return true;
+    return steps.length;
   }
 
   /**
@@ -474,8 +535,11 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     const atHome = current !== null && current === crawl.home && !again;
     if (!atHome && !(await goHome())) await freshLogin();
     if (current === to) return true;
-    if (!(await replay(target.path))) {
+    const stepsDone = await replay(target.path);
+    if (stepsDone < target.path.length) {
       current = null;
+      // An error screen part way there stops every later trip the same way (B-49).
+      await errorOnTheWay(to, target.path.slice(0, stepsDone));
       return false;
     }
     await observeHere(target.path);
@@ -485,13 +549,16 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       const later = await lateChange(current);
       if (later) await observeHere(target.path, later);
     }
-    if (!shows()) {
+    if (!shows() && !crawl.states[current ?? '']?.error) {
       const side = await sideStep([to]);
       if (side) {
         addToWay(side.state, side.click);
         await observeHere(target.path);
       }
     }
+    // The way there ends on an error screen (a dialog that opens a moment after the page): every
+    // trip would, so the state is given up now, not once per action (B-49).
+    if (!shows() && current !== null && current !== to && crawl.states[current]?.error) giveUpState(to, current);
     return shows();
   }
 
@@ -568,7 +635,9 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       current = null;
       // Find out where the page is now, so the crawl can go on from there.
       try {
-        await observeHere(fromState.path, undefined, before);
+        const { note } = await observeHere(fromState.path, undefined, before);
+        // The click failed under an error screen that came by itself on the same route (B-49).
+        if (note.state.error && note.screen.route === crawl.screens[fromState.screen]?.route) giveUpState(fromState.id, note.state.id);
       } catch {
         current = null;
       }
@@ -580,7 +649,8 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     const { note } = await observeHere(reachedBy, seen, actual);
     action.status = 'done';
     action.to = note.state.id;
-    return note.state.id === fromState.id ? 'no change' : `${note.screen.name}${note.newState ? ' (new)' : ''}`;
+    if (note.state.id === fromState.id) return 'no change';
+    return `${note.screen.name}${note.newState ? ' (new)' : ''}${note.state.error ? ', an error screen' : ''}`;
   }
 
   /** Puts a form into the stuck queue (7.10): the person helps with it later, or in ask mode now. */
@@ -817,11 +887,23 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
           formAfter = await readForm();
         }
       }
+      const flagged = formAfter?.fields.some((field) => field.invalid) ?? false;
+      // A message under a field is validation: the ladder goes on. An error dialog, a crash, or
+      // an error word on the page with no field flagged is an error screen (B-49).
+      if (after.error && (after.error.kind === 'crash' || !flagged)) {
+        const { note } = await observeHere([...fromState.path, ...done], seenAfter, [...cameBy, ...done]);
+        if (note.state.error) {
+          action.status = 'done';
+          action.to = note.state.id;
+          action.form = { ...(action.form ?? { fields: [] }), steps: done };
+          delete action.alert;
+          return `${note.screen.name}${note.newState ? ' (new)' : ''}, an error screen`;
+        }
+      }
       const successes = formAfter?.alerts.filter((alert) => alert.severity === 'success') ?? [];
       const success = successes[successes.length - 1] ?? null;
       const newSuccess = count(formAfter, 'success') > count(form, 'success');
       const newError = count(formAfter, 'error') > count(form, 'error');
-      const flagged = formAfter?.fields.some((field) => field.invalid) ?? false;
       const passed = !newError && !flagged && (after.stateId !== stateBefore || newSuccess);
       if (passed) {
         const { note } = await observeHere([...fromState.path, ...done], seenAfter, [...cameBy, ...done]);
@@ -904,6 +986,11 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     const elsewhere = action.form !== undefined && current === next.from && !samePath(here, crawl.states[current]?.path ?? []);
     if (current !== next.from || elsewhere) {
       const arrived = await travel(next.from, action, elsewhere);
+      // Given up on the way because the state turned into an error screen (B-49): nothing more to do.
+      if (!arrived && action.status === 'error screen') {
+        save();
+        continue;
+      }
       if (!arrived) {
         action.seenIn = action.seenIn.filter((id) => id !== next.from);
         if (action.seenIn.length === 0) {
@@ -950,9 +1037,9 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     if (session.extraPagesClosed > tabsBefore) action.note = `${action.note ? `${action.note} ` : ''}It opened another tab, which was closed.`;
 
     log(`${String(number).padStart(5)}  ${fromScreen.name}: ${action.label}  ->  ${outcome}`);
-    // The state first: a crawl stopped between the two never does a finished action again.
-    save();
-    appendLog(files, {
+    // The state first, with the log line in it: a crawl stopped between the two never does a
+    // finished action again, and gets the line back when it resumes (B-48).
+    const line = {
       at: new Date().toISOString(),
       number,
       screen: screen.id,
@@ -960,7 +1047,10 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       from: fromState.id,
       outcome: action.status,
       ...(action.to !== undefined ? { to: action.to } : {}),
-    });
+    };
+    crawl.lastLog = line;
+    save();
+    appendLog(files, line);
   }
 
   save();

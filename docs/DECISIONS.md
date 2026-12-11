@@ -610,7 +610,8 @@ The full description is `docs/ARCHITECTURE.md`, section 7.13. The choices, and w
 - **The action being done is saved before the click.** After a crash it is done again on
   `--resume`, before anything else; nothing finished is redone. After the click the state is
   saved first and the action log line written second, so a crash between the two can lose a
-  log line but never redo a click. The action log has one line per action, which is how the
+  log line but never redo a click (since B-48 the line is saved in the state too and put back
+  on resume). The action log has one line per action, which is how the
   exit check proves it. The first Ctrl+C pauses after the click in progress; a second one
   ends at once, like a kill.
 - **The crawl writes the test-id worklist from every element it met**, so it is longer than
@@ -1043,6 +1044,164 @@ one batch per run". The work was pulled in between the phases; Checkpoint B goes
 - **`doctor`** says whether the key was found and where (never the key), whether the server
   and the proxy come from the environment (never the addresses), whether Kerberos is ready,
   and checks the connection through the same path the uploads take.
+
+### B-47 The kerberos file is unpacked the way npm does (10 Dec 2026)
+
+On the owner's first `doctor` with Applitools switched on, macOS refused to load
+`kerberos.node` ("Apple could not verify ... is free of malware"). The team's prebuilt file
+had come to the laptop as a download, so it carries macOS's quarantine mark; the Mac's own
+`tar`, which B-46 used to unpack it, passes that mark on to every file it unpacks, and macOS
+refuses to load a marked native module that Apple has not notarised. npm unpacks packages
+itself and never sets the mark, which is why the team's own setup does not see this. Now:
+- The tool unpacks the file itself, the way npm does (gzip, then the tar entries: files and
+  folders only; a path that would land outside the target folder stops the unpacking). No
+  `tar` command, so no mark is passed on.
+- If loading the native part is refused anyway (a message with "system policy", "not valid
+  for use in process", "code signature" or "quarantine"), `doctor` and the run say so and
+  print the commands that clear the mark, to run in the AutoExplore folder:
+  `xattr -d com.apple.quarantine vendor/kerberos-*.tgz` and
+  `xattr -dr com.apple.quarantine node_modules/kerberos`. The tool never clears the mark
+  itself: that is the owner's decision about the team's file.
+- The run loads the native part before the first upload, so a refusal is reported once,
+  with the commands, instead of as a failed upload.
+Unit checks (`test/applitools.test.ts`, B-47): a `.tgz` made for the test is unpacked file for
+file; an entry with `../` stops the unpacking; long names in pax and GNU headers; the refusal
+message gives the commands. The quarantine mark itself exists only on a Mac and is not
+checked in the container.
+
+### B-48 A crawl killed between its state and its log line gets the line back (10 Dec 2026)
+
+The full e2e run of 10 Dec 2026 failed check X once ("the action log must have one line per
+click. expected: 135, found: 134") and passed when it was run again. X kills the crawl at a
+random moment. The kill landed after the state was saved (so the click counts as done and is
+rightly not done again on resume) but before its line reached `actions.log`. Nothing was
+clicked twice; the log was one line short. Now the last action's log line is saved inside the
+state as well (`lastLog`), and a crawl that starts from a saved state appends it to the log
+when the log's last line has a lower number. A unit check in `test/explorer.test.ts` (B-48)
+saves a state with a line that is missing from the log and shows that it is put back once,
+and not twice.
+
+### B-49 Error screens are recorded once and not explored (Checkpoint B, 10 Dec 2026)
+
+The owner's rerun of Pay & transfer showed two things. Manage GIRO opens `/giro/landing`,
+whose page says "Unable to retrieve your GIRO arrangements", and a "Something went wrong /
+Try again later" dialog opens over it a moment later. The crawl went back there again and
+again. And Update transfer limits led to `/manageTransferLimit`, where the app threw and the
+webpack "Uncaught runtime errors" overlay covered the page: the crawl took it for a normal
+page and wrote a journey for it. Why it kept going back: the dialog opens after the crawl has
+looked at the page, so the page's buttons were recorded as untried. Each one cost a fresh trip
+there, and each trip ended on the dialog that covers them.
+
+What counts as an error screen (agreed with the owner):
+
+- **an error dialog**: an open dialog whose text holds one of the error words;
+- **an error message on the page**: no dialog open, and the page's own text holds one of the
+  error words ("Unable to retrieve your GIRO arrangements");
+- **an app crash**: the development overlay of webpack (`iframe#webpack-dev-server-client-overlay`,
+  "Uncaught runtime errors" or "Compiled with problems") or of Vite (`vite-error-overlay`)
+  covers the page;
+- **a white page** (6.6), as before.
+
+The error words are a list in `explore.seed.yaml`, `error words`. Left out, the defaults are:
+Something went wrong, Try again later, Unable to, An error occurred, An error has occurred,
+Service unavailable, Temporarily unavailable, Page not found. When the list is written, it
+replaces the defaults; an empty list leaves only crashes and white pages. Case does not matter,
+a word matches only whole words (in languages written with spaces), and a trailing "…" or "..."
+is ignored. Words are matched in the language the app shows, so a workspace in another
+language adds its own. Text that never counts: messages under a field (that is form
+validation), labels, the fields themselves, buttons and links ("Try again" on a button is not
+an error), and the header, menu and footer.
+
+What the crawl does:
+
+- It records each error screen once, in the saved state (`errorScreens`): what it is, the
+  route, the clicks that led there, the line of text that holds the word (masked like any
+  value) and the word that matched. The terminal says so once.
+- An error screen is a dead end: its buttons are recorded for the test-id worklist but never
+  tried (status `error screen`). The click that led there counts as done.
+- A state that turns into an error screen by itself is given up at once, with every button
+  only it shows: when a click on it fails and the page then shows an error screen on the same
+  route, or when a trip to it ends on an error screen (the dialog that opens late). That
+  costs one trip, not one per button. States found beyond it are given up the same way when a
+  trip to them ends on the error. The home page after login is never given up: an error there
+  is listed and the crawl goes on.
+- After a crash the crawl logs in afresh, as after a white page, because the overlay covers
+  the whole page.
+- After a form's main button: a message under a field is validation, so the value ladder goes
+  on as before (7.14). An error dialog, a crash, or error words on the page while no field is
+  flagged, is an error screen: the form counts as done, and its journey ends there.
+
+Journeys: a journey that ends on an error screen, or goes through a state given up as above,
+is written to `journeys/generated/_errors/` under the name it would have had, without the
+replay (7.11) because it cannot pass. `autoexplore run` skips `_errors/` like `_retired/` and
+`_unverified/`; naming the folder or the file runs it anyway. When a later crawl finds the same
+journey without the error, it is written back to `journeys/generated/` and its `_errors/` copy
+is removed. A finished crawl of the whole app retires `_errors/` files like the others.
+
+The coverage report's "White pages" section becomes "Error screens", with white pages in it,
+and the totals count them. The numbers line (passed on with no app text) gains the count.
+
+Checks: `e2e/habits/error-screens.ts` (B-49, port 3292), a small app with a page whose error
+dialog opens late over buttons, an error dialog opened by a button, a page with an error
+message, a crash with the webpack overlay, a white page, and a form whose field message holds
+an error word. Unit checks for the seed list, the identity of error states, the dead end and
+the give-up, the plan and the `_errors/` folder, `run` skipping it, and the coverage section.
+
+### B-50 Generated journeys are named without "-happy" (10 Dec 2026)
+
+The owner asked to drop "happy" from the names of generated journeys. A journey is now
+`generated/<area>/<flow>/<variant>.yaml` (`-2`, `-3` for duplicates, as before). Negative
+journeys, when they come (7.9), keep their `neg-` part.
+
+The files already written move on the next writing of journeys: every entry of
+`.autoexplore/journeys.json` whose file ends in `-happy.yaml` or `-happy-<n>.yaml` is renamed in
+place (in `generated/` and `_unverified/`) and the index follows, so the same journey keeps
+its file and nothing is written twice or retired. Two cases keep the old name: a copy a person
+put in `journeys/manual/` under the old name (it would no longer stand in for the generated
+file, and both would run), and a new name that is already taken. `_retired/` is left as it is.
+
+Renames by hand are not recognised, by the owner's choice (10 Dec 2026): a generated file
+renamed by hand is written again under the name in the index, and both run. To change a
+journey, copy it to the same place under `journeys/manual/` with the same name. Unit checks
+in `test/journeys.test.ts` (B-50): new names, the rename of old files and of the index, and
+the two cases that keep the old name.
+
+### B-51 init writes the owner's defaults and a sample .env (11 Dec 2026)
+
+The owner sent photos of the four files as they set them up for their own app and asked that
+`autoexplore init` write the same defaults, plus a sample `.env`. What changed in the starter
+files:
+
+- `autoexplore.config.yaml`: `login page: /`, `first visit to an area: 10 seconds`,
+  `accessibility: no` (the comment lists the WCAG levels). The starter login flow opens `/`
+  and checks the route `/` to match.
+- `explore.seed.yaml`: `entry points: [Accounts, Pay & transfer, Wealth, Services]`,
+  `pick one at random: [From, To, Payee, Pay from]`, `try every option: [Choose a card]`. The
+  `error words` list of B-49 stays.
+- `data-rules.yaml`: the three general rules (amount with invalid values, mobile, email), and
+  a commented example of a rule for one screen with neutral values. The screen rules in the
+  owner's own file are left out on purpose: they hold the bank's SWIFT code and values from
+  the owner's accounts, and the repo never carries the bank's name or data.
+- `secrets.local.yaml`: `YOUR_USERNAME` and `YOUR_PASSWORD` in place of empty strings, so it
+  is plain what to fill in.
+- New `.env.example`, never overwritten, with the lines the owner's team uses:
+  `APPLITOOLS_API_KEY=YOUR_API_KEY`, `APPLITOOLS_SERVER_URL=SERVER_URL`,
+  `APPLITOOLS_READ_API_KEY=YOUR_API_KEY` (AutoExplore does not read this one today; the
+  comment says so), `HTTPS_PROXY=PROXY_URL`, `APPLITOOLS_PROXY_AUTH=negotiate`. The person
+  copies it to `.env`. The workspace's `.gitignore` names `.env`, which does not match
+  `.env.example`, and the repository's `.gitignore` lets `.env.example` through its `.env.*`
+  line, so the sample is committed and the real file is not. `workspaces/mock-bank` gets the
+  same file.
+
+A sample value left in place counts as not filled in. A value of the form `YOUR_<WORDS>`, or
+exactly `SERVER_URL` or `PROXY_URL`, in a `.env` is skipped, as if the line were not there, so
+a copied but half-filled `.env` never sends `SERVER_URL` as a server address. The doctor's
+Applitools check names the keys it skipped, never the values. In `secrets.local.yaml`, a
+`YOUR_<WORDS>` value (when no `AUTOEXPLORE_...` variable replaces it) makes the doctor's
+"Workspace files" check a problem that names the key and the variable that can replace it.
+lint does not complain, so a new workspace still lints clean. Unit checks (B-51) in
+`test/config.test.ts` (the files init writes and their defaults; the secrets placeholders)
+and `test/applitools.test.ts` (the `.env` placeholders are skipped and named).
 
 ## Alternatives looked at and not chosen
 

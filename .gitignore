@@ -9,6 +9,8 @@ vendor/
 secrets.local.yaml
 .env
 .env.*
+# the sample .env that init writes holds placeholders only (docs/DECISIONS.md, B-51)
+!.env.example
 # the one exception: the sample bank's login is public (docs/DECISIONS.md, B-06 and B-10)
 !workspaces/mock-bank/secrets.local.yaml
 

@@ -1,5 +1,5 @@
 // Picks the next action of the crawl (docs/ARCHITECTURE.md, 7.13, step 2). Plain logic.
-import { SHELL_SCREEN, type Action, type CrawlState, type Screen } from './model.js';
+import { SHELL_SCREEN, usableState, type Action, type CrawlState, type Screen } from './model.js';
 
 export interface NextAction {
   screen: Screen;
@@ -24,14 +24,14 @@ function forwardFirst(a: Action, b: Action): number {
   return forwardRank(a) - forwardRank(b) || a.order - b.order;
 }
 
-/** The state that shows the action and is nearest to home. */
+/** The state that shows the action and is nearest to home. Never an error screen, nor a state that turned into one (B-49). */
 export function nearestState(crawl: CrawlState, action: Action): string | null {
   let best: string | null = null;
   let bestDepth = Number.POSITIVE_INFINITY;
   let bestOrder = Number.POSITIVE_INFINITY;
   for (const id of action.seenIn) {
     const state = crawl.states[id];
-    if (!state) continue;
+    if (!state || !usableState(state)) continue;
     const depth = state.path.length;
     if (depth < bestDepth || (depth === bestDepth && state.order < bestOrder)) {
       best = id;
@@ -52,7 +52,8 @@ export function pickNext(crawl: CrawlState, current: string | null): NextAction 
   if (current !== null) {
     const state = crawl.states[current];
     const screen = state ? crawl.screens[state.screen] : undefined;
-    if (state && screen) {
+    // Nothing is done from an error screen (B-49): the next action is picked as from anywhere else.
+    if (state && screen && usableState(state)) {
       // Forward first: a review screen is confirmed before its way back is tried, so the
       // journey that commits is found while the way there is still fresh.
       const here = Object.values(screen.actions).filter((action) => open(action) && action.seenIn.includes(current)).sort(forwardFirst)[0];

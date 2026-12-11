@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
-import type { Config } from '../../core/index.js';
+import { isPlaceholder, type Config } from '../../core/index.js';
 
 /** The only keys read from a `.env`. Anything else in it is left alone. */
 export const ENV_KEYS = ['APPLITOOLS_API_KEY', 'APPLITOOLS_SERVER_URL', 'APPLITOOLS_PROXY_AUTH', 'HTTPS_PROXY', 'https_proxy'] as const;
@@ -26,23 +26,40 @@ export interface ApplitoolsSettings {
   negotiate: boolean;
   /** The `.env` that was read, if there is one. */
   envFile?: string;
+  /** Keys of the `.env` skipped because they still hold the sample value of `.env.example` (B-51). */
+  envPlaceholders?: string[];
 }
 
-/** The known keys of a `.env` file. A file that cannot be read gives nothing. */
-export function readEnvFile(file: string): Partial<Record<(typeof ENV_KEYS)[number], string>> {
+function parseEnvFile(file: string): Record<string, string> {
   if (!existsSync(file)) return {};
-  let parsed: Record<string, string>;
   try {
-    parsed = parseEnv(readFileSync(file, 'utf8')) as Record<string, string>;
+    return parseEnv(readFileSync(file, 'utf8')) as Record<string, string>;
   } catch {
     return {};
   }
+}
+
+/**
+ * The known keys of a `.env` file. A file that cannot be read gives nothing. A line that still
+ * holds the sample value of `.env.example`, like `SERVER_URL`, is skipped (B-51).
+ */
+export function readEnvFile(file: string): Partial<Record<(typeof ENV_KEYS)[number], string>> {
+  const parsed = parseEnvFile(file);
   const known: Partial<Record<(typeof ENV_KEYS)[number], string>> = {};
   for (const key of ENV_KEYS) {
     const value = parsed[key]?.trim();
-    if (value) known[key] = value;
+    if (value && !isPlaceholder(value)) known[key] = value;
   }
   return known;
+}
+
+/** The known keys of a `.env` file that still hold a sample value. Names only. */
+export function envPlaceholders(file: string): string[] {
+  const parsed = parseEnvFile(file);
+  return ENV_KEYS.filter((key) => {
+    const value = parsed[key]?.trim();
+    return value !== undefined && isPlaceholder(value);
+  });
 }
 
 /** The password of `machine <name>` in a netrc file, or undefined. */
@@ -81,6 +98,7 @@ export function applitoolsSettings(config: Config['applitools'], workspaceRoot: 
   const env = sources.env ?? process.env;
   const envFile = path.join(workspaceRoot, '.env');
   const file = readEnvFile(envFile);
+  const skipped = envPlaceholders(envFile);
   const pick = (...keys: Array<(typeof ENV_KEYS)[number]>): { value?: string; from?: Source } => {
     for (const key of keys) {
       const value = env[key]?.trim();
@@ -117,6 +135,7 @@ export function applitoolsSettings(config: Config['applitools'], workspaceRoot: 
     ...(proxy.value ? { proxyUrl: proxy.value, proxyFrom: proxy.from } : {}),
     negotiate: auth.value?.toLowerCase() === 'negotiate',
     ...(existsSync(envFile) ? { envFile } : {}),
+    ...(skipped.length > 0 ? { envPlaceholders: skipped } : {}),
   };
 }
 

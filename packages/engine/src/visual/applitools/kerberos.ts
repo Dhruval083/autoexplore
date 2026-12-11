@@ -6,11 +6,75 @@
 // (git-ignored), and is unpacked into `node_modules/kerberos` when it is needed. An
 // `npm install` removes it again; the next run puts it back. The file's name and version carry
 // the bank's name, so neither is ever printed.
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
+
+/** The commands that clear macOS's quarantine mark, to run in the AutoExplore folder (B-47). */
+export const CLEAR_QUARANTINE = 'xattr -d com.apple.quarantine vendor/kerberos-*.tgz && xattr -dr com.apple.quarantine node_modules/kerberos';
+
+/** True when macOS refused to load the native part (Gatekeeper), not when it is simply broken. */
+export function blockedByMacOs(message: string): boolean {
+  return /system policy|not valid for use in process|code signature|quarantine|could not verify/i.test(message);
+}
+
+/** Why the native part cannot be loaded, in words, with the commands when macOS blocked it. */
+export function kerberosLoadProblem(message: string, appleSilicon: boolean): string {
+  if (blockedByMacOs(message)) {
+    return `macOS refused to load the kerberos package ("Apple could not verify" it): the team's file carries the quarantine mark of a download. If you trust the team's file, run this in the AutoExplore folder: ${CLEAR_QUARANTINE}`;
+  }
+  return `The kerberos package is there but cannot be loaded on this computer${appleSilicon ? '' : " (the team's file is built for Apple Silicon Macs)"}: ${message}`;
+}
+
+/**
+ * Unpacks a .tgz the way npm does: gzip, then the tar entries, files and folders only, so no
+ * macOS quarantine mark is passed on (B-47). An entry that would land outside `into` stops it.
+ */
+export function unpackTgz(file: string, into: string): void {
+  const data = gunzipSync(readFileSync(file));
+  const root = path.resolve(into);
+  let offset = 0;
+  let nextName: string | undefined;
+  while (offset + 512 <= data.length) {
+    const header = data.subarray(offset, offset + 512);
+    if (header.every((byte) => byte === 0)) break;
+    const text = (start: number, length: number): string => {
+      const raw = header.subarray(start, start + length);
+      const end = raw.indexOf(0);
+      return raw.subarray(0, end === -1 ? raw.length : end).toString('utf8');
+    };
+    const size = parseInt(text(124, 12).trim() || '0', 8);
+    const type = text(156, 1) || '0';
+    const prefix = text(345, 155);
+    const body = data.subarray(offset + 512, offset + 512 + size);
+    offset += 512 + Math.ceil(size / 512) * 512;
+    if (type === 'x') {
+      // A pax header: "<length> path=<name>" sets the name of the next entry.
+      const found = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(body.toString('utf8'));
+      if (found) nextName = found[1];
+      continue;
+    }
+    if (type === 'L') {
+      nextName = body.toString('utf8').replace(/\0+$/, '');
+      continue;
+    }
+    if (type === 'g') continue;
+    const name = nextName ?? (prefix ? `${prefix}/${text(0, 100)}` : text(0, 100));
+    nextName = undefined;
+    const target = path.resolve(root, name);
+    if (target !== root && !target.startsWith(`${root}${path.sep}`)) throw new Error(`the file holds an entry outside its folder (${name})`);
+    if (type === '5') {
+      mkdirSync(target, { recursive: true });
+    } else if (type === '0' || type === '7') {
+      mkdirSync(path.dirname(target), { recursive: true });
+      const mode = parseInt(text(100, 8).trim() || '644', 8);
+      writeFileSync(target, body, { mode: (mode & 0o777) | 0o600 });
+    }
+    // Links and other entry kinds are not needed by a package and are left out.
+  }
+}
 
 /** The AutoExplore folder: the one that holds `packages/engine`. */
 export function projectRoot(): string {
@@ -72,7 +136,7 @@ export function ensureKerberos(log: (line: string) => void, root = projectRoot()
   const target = path.join(root, 'node_modules', 'kerberos');
   const scratch = mkdtempSync(path.join(root, 'node_modules', '.kerberos-'));
   try {
-    execFileSync('tar', ['-xzf', state.vendorFile, '-C', scratch], { stdio: 'ignore' });
+    unpackTgz(state.vendorFile, scratch);
     const top = readdirSync(scratch);
     const unpacked = top.length === 1 ? path.join(scratch, top[0] as string) : scratch;
     const manifest = JSON.parse(readFileSync(path.join(unpacked, 'package.json'), 'utf8')) as { name?: string };

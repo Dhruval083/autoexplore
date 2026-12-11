@@ -3,7 +3,7 @@
 // steps, its name and its signature. Plain logic: no browser, no files, so unit tests cover it.
 import { createHash } from 'node:crypto';
 import type { WrittenStep } from '../../core/index.js';
-import { SHELL_SCREEN, type Action, type CrawlState, type PathStep, type Screen, type State } from '../graph/model.js';
+import { SHELL_SCREEN, type Action, type CrawlState, type ErrorKind, type PathStep, type Screen, type State } from '../graph/model.js';
 
 /** A snapshot step of a journey and the state it shows, so a replay can be compared with the crawl. */
 export interface Checkpoint {
@@ -15,7 +15,7 @@ export interface Checkpoint {
 export interface PlannedJourney {
   /** Hash of the text-free path: screen ids and action keys. The same journey keeps it from crawl to crawl. */
   signature: string;
-  /** Parts of the file name: `<area>/<flow>/<variant>-happy.yaml`, before duplicates get -2. */
+  /** Parts of the file name: `<area>/<flow>/<variant>.yaml`, before duplicates get -2 (B-50). */
   area: string;
   flow: string;
   variant: string;
@@ -27,6 +27,8 @@ export interface PlannedJourney {
   ends: 'leaf' | 'commit';
   /** The state the journey ends on. */
   endState: string;
+  /** Set when it ends on an error screen or goes through a state that turned into one: it is written to `_errors/` (B-49). */
+  error?: { kind: ErrorKind; phrase: string; route: string };
 }
 
 /** Lower case words joined by `-`. Text in brackets and characters other than letters and digits are dropped. */
@@ -182,7 +184,8 @@ function isLeaf(crawl: CrawlState, tree: StateTree, state: State, committers: Se
   if (!screen || (screen.kind !== 'page' && screen.kind !== 'dialog')) return false;
   for (const action of shownIn(crawl, state)) {
     if (OPEN.has(action.status)) return false;
-    if (action.form && action.status !== 'done') return false;
+    // A form not passed is no end, unless the screen is an error screen (B-49).
+    if (action.form && action.status !== 'done' && action.status !== 'error screen') return false;
   }
   return true;
 }
@@ -252,6 +255,18 @@ function nameOf(crawl: CrawlState, hops: readonly Hop[]): Pick<PlannedJourney, '
   };
 }
 
+/** The error screen a journey ends on or goes through, if any (7.15, B-49). */
+function errorOnWay(crawl: CrawlState, hops: readonly Hop[]): PlannedJourney['error'] {
+  for (const hop of hops) {
+    const state = crawl.states[hop.to];
+    if (!state || (state.error === undefined && state.brokenBy === undefined)) continue;
+    const shown = state.error !== undefined ? state : crawl.states[state.brokenBy ?? ''];
+    const mark = shown?.error;
+    return { kind: mark?.kind ?? 'page', phrase: mark?.phrase ?? '', route: crawl.screens[(shown ?? state).screen]?.route ?? '' };
+  }
+  return undefined;
+}
+
 /** The ignore lines a snapshot of a state gets from the crawl: elements that show a date or a time. */
 export function datedIgnores(crawl: CrawlState, state: string): string[] {
   return [...(crawl.states[state]?.dated ?? [])].sort();
@@ -278,7 +293,8 @@ export function planJourneys(crawl: CrawlState): PlannedJourney[] {
     const last = hops[hops.length - 1];
     if (!last || hops.every((hop) => hop.steps.length === 0)) return null;
     const { steps, checkpoints } = stepsOf(crawl, hops, (state) => datedIgnores(crawl, state));
-    return { signature: signatureOf(crawl, hops), ...nameOf(crawl, hops), steps, checkpoints, ends, endState: last.to };
+    const error = errorOnWay(crawl, hops);
+    return { signature: signatureOf(crawl, hops), ...nameOf(crawl, hops), steps, checkpoints, ends, endState: last.to, ...(error ? { error } : {}) };
   };
 
   const commits = commitsOf(crawl, tree);

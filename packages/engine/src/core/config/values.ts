@@ -28,6 +28,14 @@ export function envNameFor(key: string): string {
 const REFERENCE = /\$\{([^}]+)\}/g;
 export const MASK = '********';
 
+/**
+ * The sample values that init writes into `secrets.local.yaml` and `.env.example` (B-51):
+ * `YOUR_USERNAME`, `YOUR_API_KEY`, `SERVER_URL`, `PROXY_URL`. Such a value was never filled in.
+ */
+export function isPlaceholder(text: string): boolean {
+  return /^(YOUR_[A-Z0-9_]+|SERVER_URL|PROXY_URL)$/.test(text.trim());
+}
+
 export class Values {
   private readonly secrets: Tree;
   private readonly settings: Tree;
@@ -57,6 +65,17 @@ export class Values {
     if (fromSecrets !== undefined) return { text: fromSecrets, secret: true };
     const fromSettings = lookup(this.settings, path);
     return fromSettings === undefined ? undefined : { text: fromSettings, secret: false };
+  }
+
+  /**
+   * The secrets that still hold init's sample value, such as `login.username` while it is
+   * `YOUR_USERNAME`, and that no environment variable replaces (B-51). Names only.
+   */
+  placeholders(): string[] {
+    return leafPaths(this.secrets).filter((key) => {
+      const value = this.find(key);
+      return value !== undefined && isPlaceholder(value.text);
+    });
   }
 
   /** The ${...} names used in a text. */

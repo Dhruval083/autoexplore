@@ -20,3 +20,14 @@ verify new journeys: yes
 otp: "123456"
 upload file: fixtures/sample-upload.pdf
 random seed: 20261206
+# A dialog or page message with one of these words is an error screen: listed once in the
+# coverage report and not explored (docs/ARCHITECTURE.md 7.15, B-49).
+error words:
+  - Something went wrong
+  - Try again later
+  - Unable to
+  - An error occurred
+  - An error has occurred
+  - Service unavailable
+  - Temporarily unavailable
+  - Page not found

@@ -49,9 +49,10 @@ const screensOf = (crawl: CrawlState): number => Object.values(crawl.screens).fi
 
 /** "3 new, 1 unverified": what the journey writing did, for the closing lines. */
 function journeyWords(outcomes: readonly JourneyOutcome[]): string {
-  const order: JourneyOutcome['status'][] = ['new', 'changed', 'unchanged', 'unverified', 'kept in manual', 'retired'];
+  const order: JourneyOutcome['status'][] = ['new', 'changed', 'unchanged', 'unverified', 'kept in manual', 'retired', 'error screen'];
   const parts = order.map((status) => [status, outcomes.filter((outcome) => outcome.status === status).length] as const).filter(([, count]) => count > 0);
-  return parts.length === 0 ? 'none' : parts.map(([status, count]) => `${count} ${status}`).join(', ');
+  const words = (status: JourneyOutcome['status'], count: number): string => (status === 'error screen' ? `${count} in _errors/ (they reach an error screen)` : `${count} ${status}`);
+  return parts.length === 0 ? 'none' : parts.map(([status, count]) => words(status, count)).join(', ');
 }
 
 export async function exploreCommand(options: ExploreCliOptions): Promise<number> {
@@ -206,6 +207,8 @@ export async function exploreCommand(options: ExploreCliOptions): Promise<number
   say();
   say(`Coverage report: ${shortPath(process.cwd(), written.coverage)}`);
   say(`Elements that need a test id: ${shortPath(process.cwd(), written.worklist)}`);
+  const errorCount = (crawl.errorScreens?.length ?? 0) + crawl.whitePages.length;
+  if (errorCount > 0) say(`Error screens: ${errorCount}, white pages included. Each is listed once in the coverage report, under "Error screens", and nothing on it was clicked.`);
   say(`In numbers, with no text of the app: ${numbersLine(crawl)}.`);
   const outside = areaProblem(crawl);
   if (outside) say(outside);

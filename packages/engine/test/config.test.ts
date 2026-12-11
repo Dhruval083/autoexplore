@@ -4,7 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseConfig } from '../src/core/config/config.js';
-import { createWorkspace } from '../src/core/config/init.js';
+import { createWorkspace, ENV_EXAMPLE_FILE } from '../src/core/config/init.js';
+import { loadSeed } from '../src/core/config/seed.js';
+import { isPlaceholder } from '../src/core/config/values.js';
 import { loadWorkspace, workspacePaths } from '../src/core/config/workspace.js';
 import { formatProblem, SetupError } from '../src/core/problems.js';
 import { collectJourneys, listYamlFiles } from '../src/core/yaml/files.js';
@@ -128,6 +130,43 @@ describe('a workspace on disk', () => {
     const second = createWorkspace(folder);
     expect(second.created).toEqual([]);
     expect(readFileSync(path.join(folder, 'autoexplore.config.yaml'), 'utf8')).toBe(MINIMAL);
+  });
+
+  it('B-51 init writes the owner\'s defaults and a sample .env, and names the secrets still at their sample value', () => {
+    const folder = tempFolder();
+    const first = createWorkspace(folder);
+    expect(ENV_EXAMPLE_FILE).toBe('.env.example');
+    expect(first.created).toContain('.env.example');
+    const example = readFileSync(path.join(folder, '.env.example'), 'utf8');
+    for (const line of ['APPLITOOLS_API_KEY=YOUR_API_KEY', 'APPLITOOLS_SERVER_URL=SERVER_URL', 'APPLITOOLS_READ_API_KEY=YOUR_API_KEY', 'HTTPS_PROXY=PROXY_URL', 'APPLITOOLS_PROXY_AUTH=negotiate']) {
+      expect(example).toContain(line);
+    }
+
+    const workspace = loadWorkspace(folder, {});
+    expect(workspace.config.app.loginPage).toBe('/');
+    expect(workspace.config.timeouts.firstVisit).toBe(10000);
+    expect(workspace.config.applitools.accessibility).toBeNull();
+    const seed = loadSeed(workspace.paths.seedFile);
+    expect(seed.entryPoints).toEqual(['Accounts', 'Pay & transfer', 'Wealth', 'Services']);
+    expect(seed.dropdowns.pickOneAtRandom).toEqual(['From', 'To', 'Payee', 'Pay from']);
+    expect(seed.dropdowns.tryEveryOption).toEqual(['Choose a card']);
+    for (const file of listYamlFiles(workspace.paths.journeys)) {
+      expect(lintFile(file, workspace).problems.filter((problem) => problem.severity === 'error')).toEqual([]);
+    }
+
+    expect(workspace.values.placeholders()).toEqual(['login.username', 'login.password']);
+    expect(loadWorkspace(folder, { AUTOEXPLORE_LOGIN_USERNAME: 'demo.user' }).values.placeholders()).toEqual(['login.password']);
+
+    writeFileSync(path.join(folder, '.env.example'), 'MINE=1\n', 'utf8');
+    const second = createWorkspace(folder);
+    expect(second.created).toEqual([]);
+    expect(second.kept).toContain('.env.example');
+    expect(readFileSync(path.join(folder, '.env.example'), 'utf8')).toBe('MINE=1\n');
+  });
+
+  it('B-51 isPlaceholder recognises the sample values and nothing else', () => {
+    for (const text of ['YOUR_API_KEY', 'SERVER_URL', 'PROXY_URL', ' YOUR_USERNAME ']) expect(isPlaceholder(text)).toBe(true);
+    for (const text of ['', 'demo.user', 'https://x.example', 'your_key', 'negotiate']) expect(isPlaceholder(text)).toBe(false);
   });
 
   it('explains a folder that is not a workspace', () => {

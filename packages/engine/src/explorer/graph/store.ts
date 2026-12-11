@@ -3,7 +3,9 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { SetupError } from '../../core/index.js';
-import type { CrawlState } from './model.js';
+import type { CrawlState, LogLine } from './model.js';
+
+export type { LogLine } from './model.js';
 
 export interface CrawlFiles {
   folder: string;
@@ -50,17 +52,6 @@ export function setAside(files: CrawlFiles): void {
   renameSync(files.folder, files.previous);
 }
 
-/** One line per action tried: what the exit checks read to prove nothing finished was done twice. */
-export interface LogLine {
-  at: string;
-  number: number;
-  screen: string;
-  action: string;
-  from: string;
-  outcome: string;
-  to?: string;
-}
-
 export function appendLog(files: CrawlFiles, line: LogLine): void {
   mkdirSync(files.folder, { recursive: true });
   appendFileSync(files.log, `${JSON.stringify(line)}\n`, 'utf8');
@@ -72,4 +63,26 @@ export function readLog(files: CrawlFiles): LogLine[] {
     .split('\n')
     .filter((line) => line.trim() !== '')
     .map((line) => JSON.parse(line) as LogLine);
+}
+
+/**
+ * Puts back the log line of the last action when the crawl stopped between saving its state and
+ * writing that line (a kill at that moment). The state is saved first, so the action counts as
+ * done and is not done again; without this its line would be missing from the log (B-48).
+ */
+export function repairLog(files: CrawlFiles, crawl: CrawlState): boolean {
+  const last = crawl.lastLog;
+  if (!last) return false;
+  let top = 0;
+  if (existsSync(files.log)) {
+    const lines = readFileSync(files.log, 'utf8').split('\n').filter((line) => line.trim() !== '');
+    try {
+      top = (JSON.parse(lines[lines.length - 1] ?? '{"number":0}') as LogLine).number;
+    } catch {
+      top = 0;
+    }
+  }
+  if (top >= last.number) return false;
+  appendLog(files, last);
+  return true;
 }

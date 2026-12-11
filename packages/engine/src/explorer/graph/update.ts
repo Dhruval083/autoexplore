@@ -190,8 +190,12 @@ export function recordState(crawl: CrawlState, observation: Observation, title: 
   for (const item of observation.items) if (counted(item)) fieldCounts.set(item.kind, (fieldCounts.get(item.kind) ?? 0) + 1);
   const form = formOf(observation);
 
+  // An error screen is a dead end: what it shows is recorded, never tried (7.15, B-49). The
+  // home page after login never is one: an error there is listed, and the crawl goes on.
+  const onError = (observation.error ?? null) !== null && !isHome;
   const statusFor = (item: Item): Action['status'] => {
     if (item.region === 'shell') return options.area !== null && plain(item.label) !== plain(options.area) ? 'outside area' : 'untried';
+    if (onError) return 'error screen';
     if (deep) return 'too deep';
     if (options.area !== null && isHome) return 'outside area';
     return 'untried';

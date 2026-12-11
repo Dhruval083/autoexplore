@@ -28,11 +28,25 @@ export interface PageItem {
   limits?: string;
 }
 
+/**
+ * An error the screen shows instead of its content (7.15, B-49): an open dialog or the page's
+ * own text holding an error word, or the development overlay of a crash. Page text.
+ */
+export interface PageError {
+  kind: 'dialog' | 'page' | 'crash';
+  /** The error word that matched, as given; for a crash, the overlay's heading. */
+  phrase: string;
+  /** The line of text that holds it, 200 characters at most. */
+  text: string;
+}
+
 export interface PageLook {
   /** Path of the address, without parameters. */
   path: string;
   /** What is open on top of the page, if anything. */
   overlay: 'dialog' | 'menu' | null;
+  /** The error the screen shows, if any. Not looked for under an open menu. Left out by looks made before B-49. */
+  error?: PageError | null;
   /** True when the page shows a shell (header, top menu). */
   shell: boolean;
   items: PageItem[];
@@ -44,7 +58,7 @@ export function discoverMain(): void {
   const host = window as unknown as {
     __autoexplore?: InPageApi;
     __autoexploreTools?: InPageTools;
-    __autoexploreDiscover?: (rowsPerList?: number) => PageLook | null;
+    __autoexploreDiscover?: (rowsPerList?: number, errorWords?: readonly string[]) => PageLook | null;
     __autoexploreRegion?: () => { element: Element; region: 'overlay' | 'main' } | null;
   };
 
@@ -56,6 +70,17 @@ export function discoverMain(): void {
   const NOT_A_LIST = 'nav, [role="navigation"], [role="menu"], [role="menubar"], [role="tablist"], [role="listbox"], [role="tree"]';
   const NEVER_LISTED = new Set(['menu item', 'tab']);
   const SKIPPED = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'PATH']);
+  /** The development overlays that cover the page when the app threw or did not build (B-49). */
+  const CRASH_OVERLAYS = '#webpack-dev-server-client-overlay, vite-error-overlay';
+  /** Text inside these never makes an error screen: fields, their labels and messages (validation), buttons and links (B-49). */
+  const NOT_ERROR_TEXT = [
+    'label', 'legend', 'input', 'textarea', 'select', 'option', 'button', 'a[href]',
+    '[role="button"]', '[role="link"]', '[role="tab"]', '[role="option"]', '[role="listbox"]', '[role="combobox"]', '[role="menuitem"]',
+    '.MuiFormHelperText-root', '.MuiFormControl-root', '.MuiInputBase-root', '.MuiAutocomplete-root', '.MuiFormLabel-root', '.MuiInputLabel-root',
+  ].join(', ');
+  const MOST_TEXT = 200;
+  /** Parts of a line of text: their words count with the block around them. */
+  const INLINE_TAGS = new Set(['B', 'STRONG', 'EM', 'I', 'U', 'S', 'SPAN', 'SMALL', 'CODE', 'MARK', 'SUB', 'SUP', 'ABBR', 'CITE', 'Q', 'TIME', 'FONT']);
 
   /** The dialog or menu on top of the page, if one is open. A dropdown list or a calendar is not one. */
   function overlayOf(tools: InPageTools): { element: Element; kind: 'dialog' | 'menu' } | null {
@@ -176,6 +201,101 @@ export function discoverMain(): void {
     return element.tagName === 'BUTTON' && (element.getAttribute('type') ?? '').toLowerCase() === 'submit';
   }
 
+  /** The error word in a text, or null. Case does not matter; a word of letters or digits matches whole words only. */
+  function errorWordIn(text: string, words: readonly string[]): string | null {
+    const plain = text.replace(/\s+/g, ' ').toLowerCase();
+    const edge = /[a-z0-9]/;
+    for (const word of words) {
+      const wanted = word.replace(/\s+/g, ' ').trim().toLowerCase();
+      if (wanted === '') continue;
+      for (let at = plain.indexOf(wanted); at >= 0; at = plain.indexOf(wanted, at + 1)) {
+        const before = at > 0 ? plain[at - 1]! : '';
+        const after = plain[at + wanted.length] ?? '';
+        const startOk = before === '' || !edge.test(wanted[0]!) || !edge.test(before);
+        const endOk = after === '' || !edge.test(wanted[wanted.length - 1]!) || !edge.test(after);
+        if (startOk && endOk) return word;
+      }
+    }
+    return null;
+  }
+
+  /** A text tidied and cut to 200 characters. */
+  function shortText(text: string): string {
+    const tidy = text.replace(/\s+/g, ' ').trim();
+    return tidy.length > MOST_TEXT ? `${tidy.slice(0, MOST_TEXT - 1)}\u2026` : tidy;
+  }
+
+  /** The development overlay of a crash, when one covers the page: its heading and its first message. */
+  function crashOf(tools: InPageTools): PageError | null {
+    for (const element of Array.from(document.querySelectorAll(CRASH_OVERLAYS))) {
+      if (!tools.isVisible(element)) continue;
+      let text: string;
+      try {
+        const inner = element instanceof HTMLIFrameElement ? element.contentDocument?.body : null;
+        text = (inner as HTMLElement | null | undefined)?.innerText ?? element.shadowRoot?.textContent ?? element.textContent ?? '';
+      } catch {
+        text = '';
+      }
+      const lines = text.split(/\n+/).map((line) => line.replace(/\s+/g, ' ').trim()).filter((line) => line !== '' && line !== '\u00d7');
+      const heading = lines.find((line) => /^(uncaught runtime errors|compiled with problems)/i.test(line));
+      const message = lines.find((line) => line !== heading && !/^(error|warning)s?:?$/i.test(line) && !/^(uncaught runtime errors|compiled with problems)/i.test(line)) ?? '';
+      return {
+        kind: 'crash',
+        phrase: heading ? heading.replace(/:\s*$/, '') : 'Development error overlay',
+        text: shortText(message),
+      };
+    }
+    return null;
+  }
+
+  /**
+   * The first error word in the text of a part of the page, block by block (a paragraph, a
+   * heading, an alert; bold or other inline parts count with their block). Fields, their
+   * labels and messages, buttons and links, and for the page the header, menu and footer, are
+   * left out (B-49).
+   */
+  function errorTextIn(tools: InPageTools, scope: Element, words: readonly string[], skipShell: boolean): { phrase: string; text: string } | null {
+    const squeeze = (text: string): string => text.replace(/\s+/g, '').toLowerCase();
+    const everything = squeeze(scope.textContent ?? '');
+    if (!words.some((word) => squeeze(word) !== '' && everything.includes(squeeze(word)))) return null;
+    const blocks = new Map<Element, string>();
+    const visible = new Map<Element, boolean>();
+    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      const text = node.textContent ?? '';
+      if (!parent || text.trim() === '' || SKIPPED.has(parent.tagName.toUpperCase())) continue;
+      if (parent.closest(NOT_ERROR_TEXT) || (skipShell && parent.closest(SHELL))) continue;
+      let shown = visible.get(parent);
+      if (shown === undefined) {
+        shown = tools.isVisible(parent);
+        visible.set(parent, shown);
+      }
+      if (!shown) continue;
+      let block: Element = parent;
+      while (INLINE_TAGS.has(block.tagName.toUpperCase()) && block !== scope && block.parentElement) block = block.parentElement;
+      blocks.set(block, `${blocks.get(block) ?? ''}${text}`);
+    }
+    for (const text of blocks.values()) {
+      const phrase = errorWordIn(text, words);
+      if (phrase !== null) return { phrase, text: shortText(text) };
+    }
+    return null;
+  }
+
+  /** The error the screen shows: a crash first, then the open dialog, then the page itself. Nothing under an open menu. */
+  function errorOf(tools: InPageTools, overlay: { element: Element; kind: 'dialog' | 'menu' } | null, root: Element, words: readonly string[]): PageError | null {
+    const crash = crashOf(tools);
+    if (crash) return crash;
+    if (overlay?.kind === 'menu') return null;
+    if (overlay) {
+      const found = errorTextIn(tools, overlay.element, words, false);
+      return found ? { kind: 'dialog', ...found } : null;
+    }
+    const found = errorTextIn(tools, root, words, true);
+    return found ? { kind: 'page', ...found } : null;
+  }
+
   /** The part of the page a form lives in: the open dialog, otherwise the content of the page. */
   host.__autoexploreRegion = () => {
     const tools = host.__autoexploreTools;
@@ -185,7 +305,7 @@ export function discoverMain(): void {
     return { element: tools.contentRoot() ?? document.body, region: 'main' };
   };
 
-  host.__autoexploreDiscover = (rowsPerList = 1) => {
+  host.__autoexploreDiscover = (rowsPerList = 1, errorWords = []) => {
     const tools = host.__autoexploreTools;
     const api = host.__autoexplore;
     if (!tools || !api) return null;
@@ -258,6 +378,6 @@ export function discoverMain(): void {
         });
       }
     }
-    return { path, overlay: overlay ? overlay.kind : null, shell, items, listed };
+    return { path, overlay: overlay ? overlay.kind : null, error: errorOf(tools, overlay, root, errorWords), shell, items, listed };
   };
 }

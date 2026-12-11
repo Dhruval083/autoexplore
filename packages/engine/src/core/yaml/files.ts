@@ -5,8 +5,11 @@ import path from 'node:path';
 import type { WorkspacePaths } from '../config/workspace.js';
 import { parseJourneyText, type ParsedFile } from './parse.js';
 
-/** Folders whose files are never run: journeys the last crawl could no longer reach, and journeys whose replay failed. */
-const SKIPPED_FOLDERS = new Set(['_retired', '_unverified', 'node_modules']);
+/**
+ * Folders whose files are never run unless named: journeys the last crawl could no longer
+ * reach, journeys whose replay failed, and journeys that reach an error screen (B-49).
+ */
+const SKIPPED_FOLDERS = new Set(['_retired', '_unverified', '_errors', 'node_modules']);
 
 export function isYamlFile(file: string): boolean {
   return /\.ya?ml$/i.test(file);
@@ -105,7 +108,7 @@ export interface NamedFile {
 
 /**
  * Finds a journey or a shared flow by the name a person gives it: `common/login`,
- * `pay-and-transfer/paynow/mobile-happy`, the same with `manual/` or `generated/` in front,
+ * `pay-and-transfer/paynow/mobile`, the same with `manual/` or `generated/` in front,
  * or a path to the file. A manual journey wins over the generated one of the same name.
  */
 export function findByName(paths: WorkspacePaths, name: string): NamedFile | undefined {

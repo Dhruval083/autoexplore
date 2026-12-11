@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { Config, VisualRecord, VisualResult } from '../../core/index.js';
 import { LocalScreenshots } from '../local.js';
 import type { CaptureJourney, CaptureOutcome, CaptureRequest, VisualProvider } from '../provider.js';
-import { ensureKerberos } from './kerberos.js';
+import { ensureKerberos, kerberosLoadProblem, kerberosLoads } from './kerberos.js';
 import { applicationName, areaFolder, batchName, checkBrowsers, environmentName, gridBrowserName, TestNames } from './names.js';
 import { loadEyesSdk, type EyesConfiguration, type EyesRunner, type EyesSdk, type EyesTestResult } from './sdk.js';
 import { applitoolsSettings, exportProxyAuth, redactor, type ApplitoolsSettings, type SettingsSources } from './settings.js';
@@ -238,7 +238,16 @@ export class ApplitoolsScreenshots implements VisualProvider {
     }
     if (settings.negotiate) {
       exportProxyAuth(settings, this.options.sources?.env);
-      const problem = (this.options.kerberos ?? ((say) => ensureKerberos(say)))(log);
+      const problem = (
+        this.options.kerberos ??
+        ((say) => {
+          const why = ensureKerberos(say);
+          if (why) return why;
+          // Loaded once here, so a refusal by macOS is reported with its fix, not as a failed upload (B-47).
+          const loadError = kerberosLoads();
+          return loadError ? kerberosLoadProblem(loadError, process.platform === 'darwin' && process.arch === 'arm64') : null;
+        })
+      )(log);
       if (problem) throw new Error(problem);
     }
     const sdk = (this.options.sdk ?? loadEyesSdk)();

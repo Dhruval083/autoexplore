@@ -4,10 +4,13 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { CONFIG_FILE, DATA_RULES_FILE, SECRETS_FILE, SEED_FILE, workspacePaths } from './workspace.js';
 
+/** The sample `.env` that init writes (B-51). The person copies it to `.env`. */
+export const ENV_EXAMPLE_FILE = '.env.example';
+
 const CONFIG = `# Settings for one app. Explained in docs/ARCHITECTURE.md, section 15.
 app:
   base url: http://localhost:3000
-  login page: /auth/
+  login page: /
   home page: /accountsDashboard
   back and reload log out: yes   # the tool then moves only by clicking after login
 browser:
@@ -21,7 +24,7 @@ targets:
   write fallbacks: when weak   # or: always
 timeouts:
   step: 15 seconds
-  first visit to an area: 60 seconds   # lazy-loaded parts of the app
+  first visit to an area: 10 seconds   # lazy-loaded parts of the app
   settle quiet time: 300 ms
 busy indicators: []          # extra targets that mean "still loading", e.g. [testid=page-loader]
 run:
@@ -41,21 +44,21 @@ applitools:                  # only "autoexplore run" uploads; docs/ARCHITECTURE
   environment name: ''       # empty: the browser and its size, like chrome1440x900
   branch: ''
   match level: Layout
-  accessibility: WCAG 2.1 AA # or: no
+  accessibility: no          # or: WCAG 2.1 AA, WCAG 2.1 AAA, WCAG 2.0 AA, WCAG 2.0 AAA
   save new tests: yes        # a test with no baseline becomes the baseline
   at once: 5
 `;
 
 const SEED = `# Starting hints for the explorer. Explained in docs/ARCHITECTURE.md, section 15.
-entry points: []
+entry points: [Accounts, Pay & transfer, Wealth, Services]   # the top menu items, one area each
 do not click:
   - Log out
   - route: /auth/logout
   - external links
   - links that open a new tab
 dropdowns:
-  pick one at random: []
-  try every option: []
+  pick one at random: [From, To, Payee, Pay from]   # data lists: one option is enough
+  try every option: [Choose a card]                # each option leads somewhere else
 limits:
   steps per journey: 25
   options to try: 10
@@ -67,6 +70,15 @@ verify new journeys: yes
 otp: "123456"
 upload file: fixtures/sample-upload.pdf
 random seed: 20261206
+error words:               # a dialog or page message with one of these is an error screen
+  - Something went wrong
+  - Try again later
+  - Unable to
+  - An error occurred
+  - An error has occurred
+  - Service unavailable
+  - Temporarily unavailable
+  - Page not found
 `;
 
 const DATA_RULES = `# Sample values for form fields. Explained in docs/ARCHITECTURE.md, section 15.
@@ -78,24 +90,36 @@ rules:
     use: "+6581234567"
   - field looks like: [email]
     use: test.user@example.com
+# A rule for one field of one screen wins over the rules above. "autoexplore explore" adds
+# these when you fill a form for it. For example:
+#  - on screen: Enter payee's details
+#    field: Payee city
+#    use: Singapore
+#  - on screen: Pay a bill
+#    field: Bill reference no.
+#    use: "12345"
+#  - on screen: Pay a bill
+#    field: I agree to the terms
+#    use: yes
 `;
 
 const SECRETS = `# Login and keys for this app. This file is never committed to git.
 # Journeys use these values as \${login.username} and \${login.password}.
 # The same values can be given as environment variables instead:
 # AUTOEXPLORE_LOGIN_USERNAME, AUTOEXPLORE_LOGIN_PASSWORD.
+# Replace the two sample values. Until then "autoexplore doctor" reports them.
 login:
-  username: ""
-  password: ""
+  username: "YOUR_USERNAME"
+  password: "YOUR_PASSWORD"
 `;
 
 const LOGIN_FLOW = `# The login flow. Complete the targets, or record it:
 #   autoexplore record --flow common/login
 flow: Log in
 steps:
-  - open: /auth/
+  - open: /
   - on screen: Login
-    route: /auth/
+    route: /
   - fill: Username
     target: form > textbox[1]
     with: \${login.username}
@@ -117,6 +141,17 @@ steps:
     target: link=/accountsDashboard
   - on screen: Home
     route: /accountsDashboard
+`;
+
+const ENV_EXAMPLE = `# Copy this file to .env and fill it in. Never commit .env.
+# A line left at its sample value is skipped. Values set in the terminal win over this file.
+APPLITOOLS_API_KEY=YOUR_API_KEY
+# Dedicated Applitools server only, for example https://yourcompanyeyesapi.applitools.com
+APPLITOOLS_SERVER_URL=SERVER_URL
+# Only if reading results needs a different key from running tests. AutoExplore does not use it today.
+APPLITOOLS_READ_API_KEY=YOUR_API_KEY
+HTTPS_PROXY=PROXY_URL
+APPLITOOLS_PROXY_AUTH=negotiate
 `;
 
 const GITIGNORE = `# Secrets, reports and machine state stay on this machine.
@@ -175,6 +210,7 @@ export function createWorkspace(folder: string): InitResult {
     [paths.secretsFile, SECRETS],
     [path.join(paths.common, 'login.yaml'), LOGIN_FLOW],
     [path.join(paths.common, 'go-home.yaml'), HOME_FLOW],
+    [path.join(paths.root, ENV_EXAMPLE_FILE), ENV_EXAMPLE],
     [path.join(paths.root, '.gitignore'), GITIGNORE],
     [path.join(paths.root, 'fixtures', 'sample-upload.pdf'), samplePdf()],
   ];

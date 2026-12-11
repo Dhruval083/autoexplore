@@ -5,8 +5,12 @@ has passed (8 Dec 2026). The explorer maps the app, fills forms, writes journeys
 person about a form it cannot pass. Checkpoint B, a crawl of one area of the bank app, is
 under way and is the owner's (`docs/HUMAN_EFFORT.md`, section 8.2); what its first round
 found is fixed (B-42), and so is what its second round found (B-43, B-45). On 10 Dec 2026
-the owner pulled the Applitools upload (part of Phase 9) in between the phases and it is built
-(B-46); Checkpoint B goes on from the owner's rerun of step 4 once the owner has tried it.**
+the owner pulled the Applitools upload (part of Phase 9) in between the phases; it is built
+(B-46 to B-48) and worked on the bank laptop the same day, so Checkpoint B goes on from the
+owner's rerun of step 4. That rerun found error screens the crawl kept going back to, now
+recorded once and not explored (B-49), and the owner asked for journey names without
+"-happy" (B-50). On 11 Dec 2026 `init` got the owner's defaults and a sample `.env` (B-51),
+and the README was rewritten for first-time users; the owner then reruns step 4 again.**
 Each later phase starts only when the one before it meets its exit criteria.
 
 Sizes are relative (S, M, L, XL), not dates.
@@ -442,8 +446,10 @@ First round, 8 Dec 2026: four problems and the office proxy's pop-up, all fixed 
 
 **Pulled in between the phases on 10 Dec 2026 and built to the team's standard (DECISIONS B-46): one
 batch per journey, one test per snapshot, key, server and proxy from the environment or a
-`.env`, Kerberos from `vendor/`. What is left for this phase: the quota (Q-10), and the exit
-below on the bank laptop.** The first bullet's "one test per journey, batch per run" is
+`.env`, Kerberos from `vendor/`. On the bank laptop on 10 Dec 2026 one recorded journey
+uploaded its snapshots (classic, Playground, through the office proxy with Kerberos) and a
+second run matched all 6. What is left for this phase: the quota (Q-10), and the last part of
+the exit below, a deliberate style change being flagged.** The first bullet's "one test per journey, batch per run" is
 replaced by B-46.
 
 - Visual provider using the Ultrafast Grid by default, with classic as a setting (D-41). One

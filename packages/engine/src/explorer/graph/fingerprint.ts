@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { targetsToWrite } from '../../core/index.js';
 import { safePath } from '../../runner/index.js';
-import type { PageLook, Region } from '../actions/inpage.js';
+import type { PageError, PageLook, Region } from '../actions/inpage.js';
 import type { ScreenKind } from './model.js';
 
 /** One element of the page, ready for the crawl: its key and the targets a step would carry. */
@@ -39,6 +39,8 @@ export interface Observation {
   /** The same with record numbers replaced. */
   route: string;
   overlay: 'dialog' | 'menu' | null;
+  /** The error the screen shows instead of its content, if any (7.15, B-49). Page text. */
+  error: PageError | null;
   shell: boolean;
   stateId: string;
   screenId: string;
@@ -110,18 +112,22 @@ export function observe(look: PageLook, writeFallbacks: 'when weak' | 'always'):
   // by several buttons (edit the mobile number, the email address) differs only there (B-40).
   const keyOf = (item: FoundItem): string => (look.overlay && item.limits !== undefined ? `${item.textFreeKey} {${item.limits}}` : item.textFreeKey);
   const entries = Array.from(new Set(content.map((item) => `${item.region}:${item.kind}:${keyOf(item)}`))).sort();
-  const stateId = `s-${hash(`${route}|${look.overlay ?? 'page'}|${entries.join('\n')}`, 12)}`;
+  // An error screen is never the same state as the working screen. Only its kind counts, no
+  // text, and states without an error keep the ids they had before B-49.
+  const error = look.error ?? null;
+  const errorPart = error ? `|error:${error.kind}` : '';
+  const stateId = `s-${hash(`${route}|${look.overlay ?? 'page'}${errorPart}|${entries.join('\n')}`, 12)}`;
   let screenId: string;
   let screenKind: ScreenKind;
   if (look.overlay) {
     const inside = Array.from(new Set(content.map((item) => `${item.kind}:${keyOf(item)}`))).sort();
-    screenId = `${look.overlay}:${route}:${hash(inside.join('\n'), 8)}`;
+    screenId = `${look.overlay}:${route}:${hash(inside.join('\n'), 8)}${error && look.overlay === 'dialog' ? ':error' : ''}`;
     screenKind = look.overlay;
   } else {
     screenId = `page:${route}`;
     screenKind = 'page';
   }
-  return { path: look.path, route, overlay: look.overlay, shell: look.shell, stateId, screenId, screenKind, items, listed: look.listed };
+  return { path: look.path, route, overlay: look.overlay, error, shell: look.shell, stateId, screenId, screenKind, items, listed: look.listed };
 }
 
 export function whiteScreenId(route: string): string {

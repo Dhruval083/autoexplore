@@ -36,7 +36,9 @@ export type ActionStatus =
   /** Only on states further from home than `steps per journey`. */
   | 'too deep'
   /** A form that could not be passed: it is in the stuck queue (7.14). */
-  | 'stuck';
+  | 'stuck'
+  /** Shown only on error screens, or on states that turned into one: never tried (7.15, B-49). */
+  | 'error screen';
 
 /** What a form action does besides pressing its main button (7.14). */
 export interface FormAction {
@@ -123,6 +125,39 @@ export interface State {
   texts?: Record<string, string>;
   /** Of those, the ones that show a date or a time: always left out of a snapshot. */
   dated?: string[];
+  /** Set when the state is an error screen (7.15, B-49): a dead end. The text is masked. */
+  error?: ErrorMark;
+  /** Set when the state turned into an error screen by itself: the id of that error state (B-49). */
+  brokenBy?: string;
+}
+
+/** What kind of error screen a state is (7.15). A white page is kept apart, in `whitePages`. */
+export type ErrorKind = 'dialog' | 'page' | 'crash';
+
+/** How the terminal and the coverage report name each kind of error screen (7.15). */
+export const ERROR_KIND_WORDS: Record<ErrorKind, string> = { dialog: 'error dialog', page: 'error message on the page', crash: 'app crash' };
+
+/** What the page script saw of an error: its kind, the error word that matched, and the line of text that holds it. */
+export interface ErrorMark {
+  kind: ErrorKind;
+  /** The error word that matched, as the seed writes it; for a crash, the overlay's heading. */
+  phrase: string;
+  /** The line of the page that holds it, masked, 200 characters at most. Page text. */
+  text: string;
+}
+
+/** One error screen of the crawl, listed once by route, kind and word (7.15, B-49). */
+export interface ErrorScreen extends ErrorMark {
+  route: string;
+  /** The clicks from home that first led there, the last one included. */
+  path: PathStep[];
+  /** The error state. */
+  state: string;
+}
+
+/** True when the crawl may act from the state: it is not an error screen and did not turn into one (B-49). */
+export function usableState(state: State | undefined): boolean {
+  return state !== undefined && state.error === undefined && state.brokenBy === undefined;
 }
 
 export interface WhitePage {
@@ -173,12 +208,30 @@ export interface CrawlState {
   screens: Record<string, Screen>;
   states: Record<string, State>;
   whitePages: WhitePage[];
+  /** Error screens other than white pages, each once (7.15, B-49). Missing in a state saved before B-49. */
+  errorScreens?: ErrorScreen[];
   skipped: SkippedElement[];
   newTabLinks: SkippedElement[];
   stuck: StuckForm[];
   /** What the last journey writing did, for the coverage report (7.14). */
   journeys?: JourneyOutcome[];
   counters: { actions: number; freshLogins: number; travels: number; order: number };
+  /**
+   * The log line of the last action, saved with the state. A crawl stopped after the state was
+   * saved but before the line reached the action log gets the line back when it resumes (B-48).
+   */
+  lastLog?: LogLine;
+}
+
+/** One line per action tried: what the exit checks read to prove nothing finished was done twice. */
+export interface LogLine {
+  at: string;
+  number: number;
+  screen: string;
+  action: string;
+  from: string;
+  outcome: string;
+  to?: string;
 }
 
 /** What happened to one planned journey when the journeys were written. */
@@ -187,7 +240,7 @@ export interface JourneyOutcome {
   title: string;
   /** Relative to the workspace, with / between folders. */
   file: string;
-  status: 'new' | 'changed' | 'unchanged' | 'unverified' | 'kept in manual' | 'retired';
+  status: 'new' | 'changed' | 'unchanged' | 'unverified' | 'kept in manual' | 'retired' | 'error screen';
   /** Why a journey is unverified: the replay's failure, masked. */
   reason?: string;
   /** How the journey ends: at a leaf of the tree, or with a commit (7.14). */
@@ -213,6 +266,7 @@ export function emptyCrawl(area: string | null, now = new Date()): CrawlState {
     },
     states: {},
     whitePages: [],
+    errorScreens: [],
     skipped: [],
     newTabLinks: [],
     stuck: [],

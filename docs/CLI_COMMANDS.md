@@ -92,13 +92,15 @@ autoexplore init my-bank
 
 | File or folder | What you do with it |
 |---|---|
-| `autoexplore.config.yaml` | Set the base URL (`http://localhost:3000`), login page, home page |
-| `explore.seed.yaml` | List entry points and things never to click, such as Log out |
-| `data-rules.yaml` | Starter rules for sample values (amount, mobile number, email) |
-| `secrets.local.yaml` | Put the login password here. Never committed to git |
+| `autoexplore.config.yaml` | Set the base URL (`http://localhost:3000`), login page (`/`), home page (`/accountsDashboard`) |
+| `explore.seed.yaml` | Entry points (Accounts, Pay & transfer, Wealth, Services), things never to click such as Log out, dropdowns, limits, error words |
+| `data-rules.yaml` | Starter rules for sample values (amount, mobile number, email), and a commented example of a rule for one screen |
+| `secrets.local.yaml` | Replace `YOUR_USERNAME` and `YOUR_PASSWORD` with the login. Never committed to git |
+| `.env.example` | The sample `.env` for Applitools: key, server, proxy (B-51). Copy it to `.env` and fill it in. A line left at its sample value is skipped |
 | `journeys/common/login.yaml` | A login template to complete, or record it with `record` |
 | `journeys/common/go-home.yaml` | A template for the click that leads back to the home screen, or record it with `record` |
 | `journeys/generated/`, `journeys/manual/`, `guides/`, `reports/`, `fixtures/` | Empty folders. `fixtures/` is where the sample file for uploads goes |
+| `fixtures/sample-upload.pdf` | A one-page PDF for the seed's `upload file` |
 | `.gitignore` | Keeps `secrets.local.yaml`, `.env`, `reports/` and the tool's own state out of git. The Applitools key, server and proxy go in the environment or in a `.env` next to the config (ARCHITECTURE 12) |
 
 With no folder name it sets up the folder you are in. A file that is already there is never
@@ -127,7 +129,9 @@ autoexplore doctor --details
 1. Node.js is version 24 or newer.
 2. Every package the tool needs is installed. If one is missing or was blocked, it is named.
 3. A browser is available: the bundled Chromium, or the installed Chrome.
-4. The workspace files exist and are valid.
+4. The workspace files exist and are valid. A login value in `secrets.local.yaml` that is
+   still the sample `YOUR_...` value is a problem: the check names the key, never a value
+   (B-51).
 5. The app answers at the base URL.
 6. The login flow works and reaches the home page, and `common/go-home` leads back to it.
 7. The page is React and Material UI, how many elements have a test id, and how many test
@@ -142,7 +146,8 @@ autoexplore doctor --details
 10. Whether the fingerprint and "security guard" scripts are loaded, for information only.
 11. The upload sample file exists.
 12. Applitools, only if it is switched on in the config: the SDK is installed; the key was
-    found, and where (the environment, `.env` or `~/.netrc`; never the key); whether the
+    found, and where (the environment, `.env` or `~/.netrc`; never the key); which `.env`
+    lines were skipped because they still hold the sample value of `.env.example`; whether the
     server and the proxy come from the environment (never the addresses); for a Kerberos
     proxy login, whether `kerberos` loads or will be unpacked from `vendor/` (and that the
     laptop is an Apple Silicon Mac); then a connection check through the same path the
@@ -340,7 +345,7 @@ and where it led. Those lines show the app's text, like the output of `record`.
 | Output | Where |
 |---|---|
 | Journeys, positive and negative, with a target on every step | `journeys/generated/<area>/<flow>/...yaml` |
-| Coverage report: screens, journeys, white pages, skipped links, and how each tab and dropdown was treated | `reports/coverage.md` |
+| Coverage report: screens, journeys, error screens (white pages included), skipped links, and how each tab and dropdown was treated | `reports/coverage.md` |
 | Elements that need a test id | `reports/testid-worklist.md` |
 | Forms it could not pass | the stuck queue, shown in the control center |
 | A summary of what is new, changed or gone since the last crawl | on screen and in the coverage report |
@@ -356,8 +361,19 @@ and where it led. Those lines show the app's text, like the output of `record`.
 - A journey file is written only when its text changed, so a second crawl of an unchanged
   app changes no file. A journey that is gone moves to `journeys/generated/_retired/` after
   a finished crawl of the whole app. One whose replay failed goes to
-  `journeys/generated/_unverified/`, with the reason in the coverage report. `autoexplore
-  run` skips both folders.
+  `journeys/generated/_unverified/`, with the reason in the coverage report. One that ends
+  on an error screen goes to `journeys/generated/_errors/`. `autoexplore run` skips all three
+  folders; name a folder or file to run it anyway.
+- Generated files are named `<variant>.yaml`, such as `mobile.yaml` (B-50). Files written
+  before 10 Dec 2026 end in `-happy`; the next crawl renames them in place, except one whose
+  copy under `journeys/manual/` has the old name. A generated file renamed by hand is not
+  recognised: the crawl writes it again under its own name.
+- An error screen is a screen that shows an error instead of its content: a dialog or a page
+  message with one of the `error words` of `explore.seed.yaml` ("Something went wrong",
+  "Unable to", ...), the app crashing under the development overlay ("Uncaught runtime
+  errors"), or a white page. The crawl lists each one once in the coverage report and does
+  not click inside it, so it never keeps going back. Messages under a field are form
+  validation and never count.
 - It moves only by clicking. It never uses the browser's back button, never reloads and
   never types an address after login, because that logs the session out.
 - On a white page it records the page, logs in again and continues. It does not go back.

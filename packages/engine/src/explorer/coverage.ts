@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { formatDuration } from '../core/index.js';
 import type { ChoiceDecision } from './forms/shapes.js';
-import { pathText, SHELL_SCREEN, type Action, type CrawlState, type PathStep, type Screen } from './graph/model.js';
+import { ERROR_KIND_WORDS, pathText, SHELL_SCREEN, type Action, type CrawlState, type PathStep, type Screen } from './graph/model.js';
 
 const cell = (text: string): string => text.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim() || ' ';
 const row = (cells: string[]): string => `| ${cells.map(cell).join(' | ')} |`;
@@ -52,6 +52,10 @@ export interface Totals {
   formsByPerson: number;
   formsStuck: number;
   open: number;
+  /** Error screens other than white pages (7.15, B-49). */
+  errors: number;
+  /** Actions not tried because only error screens show them. */
+  onErrorScreens: number;
 }
 
 /** Every form action of the crawl, with its screen. */
@@ -75,7 +79,13 @@ export function decisionWords(decision: ChoiceDecision): string {
 export function totalsOf(crawl: CrawlState): Totals {
   const screens = Object.values(crawl.screens);
   let open = 0;
-  for (const screen of screens) for (const action of Object.values(screen.actions)) if (action.status === 'untried' || action.status === 'doing') open += 1;
+  let onErrorScreens = 0;
+  for (const screen of screens) {
+    for (const action of Object.values(screen.actions)) {
+      if (action.status === 'untried' || action.status === 'doing') open += 1;
+      if (action.status === 'error screen') onErrorScreens += 1;
+    }
+  }
   return {
     pages: screens.filter((screen) => screen.kind === 'page').length,
     overlays: screens.filter((screen) => screen.kind === 'dialog' || screen.kind === 'menu').length,
@@ -86,6 +96,8 @@ export function totalsOf(crawl: CrawlState): Totals {
     formsByPerson: formActions(crawl).filter(([, action]) => action.status === 'done' && action.byPerson === true).length,
     formsStuck: formActions(crawl).filter(([, action]) => action.status === 'stuck').length,
     open,
+    errors: crawl.errorScreens?.length ?? 0,
+    onErrorScreens,
   };
 }
 
@@ -111,6 +123,7 @@ export function numbersLine(crawl: CrawlState): string {
   const screens = totals.pages + totals.overlays + totals.white;
   return [
     `${screens} screens (${totals.pages} pages, ${totals.overlays} dialogs and menus, ${totals.white} white pages)`,
+    `${totals.errors + totals.white} error screens, white pages included`,
     `${totals.formsPassed} forms passed, ${totals.formsByPerson} of them by a person`,
     `${totals.formsStuck} in the stuck queue`,
     `${crawl.counters.actions} clicks`,
@@ -141,9 +154,11 @@ export function coverageMarkdown(crawl: CrawlState): string {
         ['Forms passed (variants counted)', String(totals.formsPassed)],
         ['Of those, passed by a person', String(totals.formsByPerson)],
         ['Forms in the stuck queue', String(totals.formsStuck)],
+        ['Error screens, white pages included', String(totals.errors + totals.white)],
         ['Clicks', String(crawl.counters.actions)],
         ['Fresh logins', String(crawl.counters.freshLogins)],
         ['Actions still to try', String(totals.open)],
+        ['Actions not tried because they are on error screens', String(totals.onErrorScreens)],
       ],
     ),
     '',
@@ -167,9 +182,19 @@ export function coverageMarkdown(crawl: CrawlState): string {
     );
   }
 
-  lines.push('', '## White pages (no mock data)', '');
-  if (crawl.whitePages.length === 0) lines.push('None.');
-  else lines.push(...table(['Address', 'Reached by', 'What the app reported'], crawl.whitePages.map((page) => [page.route, pathText(page.path), page.errors.join('; ')])));
+  lines.push(
+    '',
+    '## Error screens',
+    '',
+    'Screens that show an error instead of their content: a dialog or a message on the page with one of the `error words` of explore.seed.yaml, the app crashing under the development overlay, or a white page (often no mock data). Each is listed once; the crawl clicks nothing on it. Journeys that reach one are in journeys/generated/_errors/, which `autoexplore run` skips. A page listed here by mistake: take the word that matched out of `error words`, or write a longer one.',
+    '',
+  );
+  const errorRows = [
+    ...(crawl.errorScreens ?? []).map((entry) => [ERROR_KIND_WORDS[entry.kind], entry.route, pathText(entry.path), entry.text, entry.phrase]),
+    ...crawl.whitePages.map((page) => ['white page', page.route, pathText(page.path), page.errors.join('; '), '']),
+  ];
+  if (errorRows.length === 0) lines.push('None.');
+  else lines.push(...table(['What', 'Address', 'Reached by', 'Error text, or what the app reported', 'Word that matched'], errorRows));
 
   const forms = formActions(crawl);
   lines.push('', '## Forms', '', 'Each form is filled by the data rules and passed with its main button. A variant is the same form with another option that shows other fields.', '');
@@ -189,7 +214,7 @@ export function coverageMarkdown(crawl: CrawlState): string {
   if (decided.length === 0) lines.push('None.');
   else lines.push(...table(['Screen', 'Field', 'Decision'], decided.flatMap((screen) => (screen.form?.choices ?? []).map((decision) => [screen.name, decision.label, decisionWords(decision)]))));
 
-  lines.push('', '## Journeys', '', 'Written to journeys/generated/ after the crawl. A new or changed journey is replayed once from a fresh login first; one whose replay failed is in journeys/generated/_unverified/ instead. A journey copied to journeys/manual/ is run in place of its generated file and never touched.', '');
+  lines.push('', '## Journeys', '', 'Written to journeys/generated/ after the crawl. A new or changed journey is replayed once from a fresh login first; one whose replay failed is in journeys/generated/_unverified/ instead, and one that reaches an error screen is in journeys/generated/_errors/. A journey copied to journeys/manual/ is run in place of its generated file and never touched.', '');
   const journeys = crawl.journeys ?? [];
   if (journeys.length === 0) lines.push(crawl.status === 'finished' || crawl.status === 'stopped' ? 'None.' : 'Written when the crawl finishes or stops at a limit.');
   else lines.push(...table(['Journey', 'File', 'Result'], journeys.map((journey) => [journey.title, journey.file, journey.reason ? `${journey.status}: ${journey.reason}` : journey.status])));

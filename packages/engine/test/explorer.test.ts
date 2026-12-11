@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseSeed, SEED_DEFAULTS, type DoNotClick } from '../src/core/config/seed.js';
+import { cleanErrorWord, DEFAULT_ERROR_WORDS, parseSeed, SEED_DEFAULTS, type DoNotClick } from '../src/core/config/seed.js';
 import type { ElementDescription } from '../src/core/inpage/types.js';
 import { parseTarget, type Segment } from '../src/core/selectors/grammar.js';
 import type { Kind } from '../src/core/selectors/kinds.js';
@@ -15,9 +15,9 @@ import type { PageItem, PageLook, Region } from '../src/explorer/actions/inpage.
 import { forbiddenRoute, verdictFor } from '../src/explorer/actions/rules.js';
 import { areaProblem, coverageMarkdown, numbersLine, worklistMarkdown } from '../src/explorer/coverage.js';
 import { observe, routePattern, type FoundItem } from '../src/explorer/graph/fingerprint.js';
-import { openActions, pickNext } from '../src/explorer/graph/frontier.js';
-import { emptyCrawl, pathText, samePath, SHELL_SCREEN, type CrawlState, type PathStep } from '../src/explorer/graph/model.js';
-import { appendLog, crawlFiles, loadCrawl, readLog, saveCrawl, setAside } from '../src/explorer/graph/store.js';
+import { nearestState, openActions, pickNext } from '../src/explorer/graph/frontier.js';
+import { emptyCrawl, ERROR_KIND_WORDS, pathText, samePath, SHELL_SCREEN, type CrawlState, type ErrorMark, type PathStep } from '../src/explorer/graph/model.js';
+import { appendLog, crawlFiles, loadCrawl, readLog, repairLog, saveCrawl, setAside } from '../src/explorer/graph/store.js';
 import { areaOf, formOf, isSubsequence, recordState, type UpdateOptions } from '../src/explorer/graph/update.js';
 
 // ---------------------------------------------------------------- helpers
@@ -470,6 +470,27 @@ describe('the saved crawl state', () => {
     expect(readFileSync(path.join(files.previous, 'crawl.json'), 'utf8')).toContain('"version": 2');
   });
 
+  it('B-48 puts back the log line a killed crawl did not write, once', () => {
+    folder = mkdtempSync(path.join(tmpdir(), 'autoexplore-crawl-'));
+    const files = crawlFiles(folder);
+    const line = (number: number) => ({ at: 'now', number, screen: 'page:/x', action: `testid=${number}`, from: 's-1', outcome: 'done', to: 's-2' });
+    appendLog(files, line(1));
+    appendLog(files, line(2));
+    const crawl = { ...smallCrawl(), lastLog: line(3) };
+    expect(repairLog(files, crawl)).toBe(true);
+    expect(readLog(files).map((entry) => entry.number)).toEqual([1, 2, 3]);
+    expect(repairLog(files, crawl)).toBe(false);
+    expect(readLog(files)).toHaveLength(3);
+
+    const without = smallCrawl();
+    expect(without.lastLog).toBeUndefined();
+    expect(repairLog(files, without)).toBe(false);
+    expect(readLog(files)).toHaveLength(3);
+
+    saveCrawl(files, crawl);
+    expect(loadCrawl(files)?.lastLog).toEqual(line(3));
+  });
+
   it('refuses a state it cannot read, or one from another version', () => {
     folder = mkdtempSync(path.join(tmpdir(), 'autoexplore-crawl-'));
     const files = crawlFiles(folder);
@@ -546,7 +567,7 @@ describe('the coverage report and the worklist', () => {
     expect(text).toContain('| Forms in the stuck queue | 1 |');
     expect(text).toContain('passed by a person: Home');
     const numbers = numbersLine(crawl);
-    expect(numbers).toMatch(/^2 screens \(2 pages, 0 dialogs and menus, 0 white pages\); 1 forms passed, 1 of them by a person; 1 in the stuck queue; 0 clicks; 0 fresh logins; /);
+    expect(numbers).toMatch(/^2 screens \(2 pages, 0 dialogs and menus, 0 white pages\); 0 error screens, white pages included; 1 forms passed, 1 of them by a person; 1 in the stuck queue; 0 clicks; 0 fresh logins; /);
     for (const word of ['Pay', 'Next', 'Apply', 'Home', 'Alex']) expect(numbers).not.toContain(word);
   });
 
@@ -569,5 +590,139 @@ describe('the coverage report and the worklist', () => {
     expect(text).toContain('| Pay & transfer | Show all | button | text=Show all | pay-transfer-show-all-button |');
     expect(text).toContain('| Top menu | Wealth | link | link=/wealthHome | menu-wealth-link |');
     expect(text).not.toContain('nav-pay');
+  });
+});
+
+// ---------------------------------------------------------------- error screens (B-49)
+
+describe('B-49 error words in the seed', () => {
+  const read = (text: string) => parseSeed(readYaml(text, 'explore.seed.yaml'));
+
+  it('B-49 reads the error words, tidied, with a trailing ellipsis dropped', () => {
+    const { seed, problems } = read('error words:\n  - Something   went wrong\n  - "Unable to\u2026"\n  - Try later...\n  - "..."\n');
+    expect(problems).toEqual([]);
+    expect(seed?.errorWords).toEqual(['Something went wrong', 'Unable to', 'Try later']);
+  });
+
+  it('B-49 cleanErrorWord drops a trailing ellipsis and tidies blanks', () => {
+    expect(cleanErrorWord('  Unable   to\u2026 ')).toBe('Unable to');
+    expect(cleanErrorWord('Try again...')).toBe('Try again');
+    expect(cleanErrorWord('...')).toBe('');
+  });
+
+  it('B-49 an empty list gives no words and a missing key gives the defaults', () => {
+    expect(read('error words: []\n').seed?.errorWords).toEqual([]);
+    expect(read('entry points: [Accounts]\n').seed?.errorWords).toEqual(DEFAULT_ERROR_WORDS);
+    expect(SEED_DEFAULTS.errorWords).toEqual(DEFAULT_ERROR_WORDS);
+  });
+
+  it('B-49 a misspelt key is an unknown setting', () => {
+    const wrong = read('error word:\n  - Oops\n');
+    expect(wrong.seed).toBeUndefined();
+    expect(wrong.problems[0]).toMatchObject({ line: 1, severity: 'error' });
+    expect(wrong.problems[0]?.message).toContain('error word');
+  });
+});
+
+describe('B-49 fingerprints of error screens', () => {
+  const crash: ErrorMark = { kind: 'crash', phrase: 'Uncaught runtime errors', text: 'x' };
+  const items = [item('button', 'Retry', ['testid=retry'])];
+
+  it('B-49 a look with no error and one with error null give the same state id', () => {
+    const plain = observe(look('/limits', items), 'when weak');
+    const nulled = observe({ ...look('/limits', items), error: null }, 'when weak');
+    expect(nulled.stateId).toBe(plain.stateId);
+    expect(nulled.error).toBeNull();
+    expect(plain.error).toBeNull();
+  });
+
+  it('B-49 an error makes another state id, by kind only', () => {
+    const plain = observe(look('/limits', items), 'when weak');
+    const broken = observe({ ...look('/limits', items), error: crash }, 'when weak');
+    expect(broken.stateId).not.toBe(plain.stateId);
+    const other = observe({ ...look('/limits', items), error: { ...crash, text: 'another text' } }, 'when weak');
+    expect(other.stateId).toBe(broken.stateId);
+    const page = observe({ ...look('/limits', items), error: { kind: 'page', phrase: 'Unable to', text: 'y' } }, 'when weak');
+    expect(page.stateId).not.toBe(broken.stateId);
+  });
+
+  it('B-49 an error dialog gets a screen id ending in :error, an error page keeps page:<route>', () => {
+    const dialog = observe({ ...look('/home', [item('button', 'OK', ['dialog > button[1]'], { region: 'overlay' })], 'dialog'), error: { kind: 'dialog', phrase: 'An error occurred', text: 'z' } }, 'when weak');
+    expect(dialog.screenId.endsWith(':error')).toBe(true);
+    const calm = observe(look('/home', [item('button', 'OK', ['dialog > button[1]'], { region: 'overlay' })], 'dialog'), 'when weak');
+    expect(calm.screenId.endsWith(':error')).toBe(false);
+    const page = observe({ ...look('/giro', items), error: { kind: 'page', phrase: 'Unable to', text: 'y' } }, 'when weak');
+    expect(page.screenId).toBe('page:/giro');
+  });
+});
+
+describe('B-49 recording an error screen', () => {
+  const broken: ErrorMark = { kind: 'page', phrase: 'Unable to', text: 'Unable to retrieve' };
+  const items = [...MENU, item('button', 'Add', ['testid=add']), item('button', 'Edit', ['testid=edit'])];
+
+  it('B-49 its actions get "error screen" when reached by a click, but the top menu stays untried', () => {
+    const crawl = smallCrawl();
+    const note = recordState(crawl, observe({ ...look('/giro', items), error: broken }, 'when weak'), 'Manage GIRO', [step('Giro', 'testid=giro')], OPTIONS);
+    const own = Object.values(note.screen.actions);
+    expect(own.map((action) => action.status)).toEqual(['error screen', 'error screen']);
+    for (const action of Object.values(crawl.screens[SHELL_SCREEN]!.actions)) expect(action.status).toBe('untried');
+  });
+
+  it('B-49 the same look at home (path length 0) stays untried', () => {
+    const crawl = emptyCrawl(null);
+    const note = recordState(crawl, observe({ ...look('/accountsDashboard', items), error: broken }, 'when weak'), 'Home', [], OPTIONS);
+    expect(Object.values(note.screen.actions).map((action) => action.status)).toEqual(['untried', 'untried']);
+  });
+});
+
+describe('B-49 the next action skips error screens', () => {
+  const payState = (crawl: CrawlState): string => crawl.screens['page:/paymentTransfer']!.states[0]!;
+
+  it('B-49 nearestState skips a state with error or brokenBy', () => {
+    const crawl = smallCrawl();
+    const pay = payState(crawl);
+    const action = crawl.screens['page:/paymentTransfer']!.actions['testid=card-paynow']!;
+    expect(nearestState(crawl, action)).toBe(pay);
+    crawl.states[pay]!.error = { kind: 'page', phrase: 'Unable to', text: 'x' };
+    expect(nearestState(crawl, action)).toBeNull();
+    delete crawl.states[pay]!.error;
+    crawl.states[pay]!.brokenBy = 'other';
+    expect(nearestState(crawl, action)).toBeNull();
+    // Another usable state that shows it is taken instead.
+    action.seenIn.push(crawl.home!);
+    expect(nearestState(crawl, action)).toBe(crawl.home);
+  });
+
+  it('B-49 pickNext never picks from an error or broken state, also when it is the current one', () => {
+    for (const mark of ['error', 'brokenBy'] as const) {
+      const crawl = smallCrawl();
+      const pay = payState(crawl);
+      if (mark === 'error') crawl.states[pay]!.error = { kind: 'dialog', phrase: 'An error occurred', text: 'x' };
+      else crawl.states[pay]!.brokenBy = 'gone';
+      const next = pickNext(crawl, pay);
+      expect(next).not.toBeNull();
+      expect(next!.from).toBe(crawl.home);
+      expect(crawl.states[next!.from]!.error).toBeUndefined();
+      const away = pickNext(crawl, null);
+      expect(away!.from).toBe(crawl.home);
+    }
+  });
+});
+
+describe('B-49 coverage of error screens', () => {
+  it('B-49 lists an error dialog and a white page in "## Error screens", and counts them', () => {
+    const crawl = smallCrawl();
+    crawl.errorScreens = [
+      { kind: 'dialog', phrase: 'An error occurred', text: 'An error occurred while saving.', route: '/paymentTransfer', path: [step('Pay & transfer', 'testid=nav-pay'), step('Open details', 'testid=details', 'Pay & transfer')], state: 'x' },
+    ];
+    crawl.screens['white:/blank'] = { id: 'white:/blank', kind: 'white', route: '/blank', name: '/blank', area: 'Home', states: [], actions: {}, elements: {}, lists: {}, order: 90 };
+    crawl.whitePages.push({ route: '/blank', path: [step('Blank', 'testid=blank')], errors: [] });
+    const text = coverageMarkdown(crawl);
+    expect(text).toContain('## Error screens');
+    expect(text).not.toContain('## White pages');
+    expect(text).toContain(`| ${ERROR_KIND_WORDS.dialog} | /paymentTransfer | Pay & transfer > Open details | An error occurred while saving. | An error occurred |`);
+    expect(text).toContain('| /blank | Blank |');
+    expect(text).toContain('| Error screens, white pages included | 2 |');
+    expect(numbersLine(crawl)).toContain('2 error screens, white pages included');
   });
 });

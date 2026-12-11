@@ -9,7 +9,7 @@ import type { Workspace } from '../src/core/config/workspace.js';
 import { parseJourneyText } from '../src/core/yaml/parse.js';
 import { emptyCrawl, SHELL_SCREEN, type Action, type CrawlState, type PathStep, type Screen } from '../src/explorer/graph/model.js';
 import { planJourneys, routeForStep, slug, type PlannedJourney } from '../src/explorer/journeys/plan.js';
-import { journeyIndexFile, loadJourneyIndex, writeJourneys } from '../src/explorer/journeys/write.js';
+import { journeyIndexFile, loadJourneyIndex, nameWithoutHappy, writeJourneys } from '../src/explorer/journeys/write.js';
 import type { Verifier } from '../src/explorer/journeys/verify.js';
 
 // ---------------------------------------------------------------- a crawl kept in memory
@@ -199,10 +199,10 @@ describe('writing journey files', () => {
     const crawl = sampleCrawl();
     const first = await write(ws, crawl);
     expect(first.map((outcome) => `${outcome.status} ${outcome.file}`)).toEqual([
-      'new journeys/generated/pay-and-transfer/transfer-to-other-account/family-happy.yaml',
-      'new journeys/generated/pay-and-transfer/payee-details/main-happy.yaml',
-      'new journeys/generated/pay-and-transfer/transfer-to-other-account/other-happy.yaml',
-      'new journeys/generated/pay-and-transfer/edit-payee/main-happy.yaml',
+      'new journeys/generated/pay-and-transfer/transfer-to-other-account/family.yaml',
+      'new journeys/generated/pay-and-transfer/payee-details/main.yaml',
+      'new journeys/generated/pay-and-transfer/transfer-to-other-account/other.yaml',
+      'new journeys/generated/pay-and-transfer/edit-payee/main.yaml',
     ]);
     const file = path.join(folder, first[0]!.file);
     const text = readFileSync(file, 'utf8');
@@ -230,11 +230,11 @@ describe('writing journey files', () => {
     expect(again[1]!.status).toBe('unchanged');
     expect(readFileSync(file, 'utf8')).toBe(kept);
 
-    const manual = path.join(ws.paths.manual, 'pay-and-transfer', 'edit-payee', 'main-happy.yaml');
+    const manual = path.join(ws.paths.manual, 'pay-and-transfer', 'edit-payee', 'main.yaml');
     mkdirSync(path.dirname(manual), { recursive: true });
     writeFileSync(manual, 'journey: Mine\nuse: common/login\n\nsteps:\n  - snapshot\n', 'utf8');
     const third = await write(ws, sampleCrawl());
-    expect(third[3]).toMatchObject({ status: 'kept in manual', file: 'journeys/manual/pay-and-transfer/edit-payee/main-happy.yaml' });
+    expect(third[3]).toMatchObject({ status: 'kept in manual', file: 'journeys/manual/pay-and-transfer/edit-payee/main.yaml' });
     expect(readFileSync(manual, 'utf8')).toBe('journey: Mine\nuse: common/login\n\nsteps:\n  - snapshot\n');
   });
 
@@ -250,7 +250,7 @@ describe('writing journey files', () => {
     const first = await write(ws, crawl, { verify });
     expect(calls).toHaveLength(4);
     expect(first.map((outcome) => outcome.status)).toEqual(['new', 'new', 'new', 'unverified']);
-    expect(first[3]!.file).toBe('journeys/generated/_unverified/pay-and-transfer/edit-payee/main-happy.yaml');
+    expect(first[3]!.file).toBe('journeys/generated/_unverified/pay-and-transfer/edit-payee/main.yaml');
     expect(first[3]!.reason).toContain('Element not found');
     const text = readFileSync(path.join(folder, first[0]!.file), 'utf8');
     expect(text).toContain('      - testid=reference\n      - testid=time\n');
@@ -271,12 +271,188 @@ describe('writing journey files', () => {
     const notYet = await write(ws, crawl, { journeys: kept });
     expect(notYet.some((outcome) => outcome.status === 'retired')).toBe(false);
     const retired = await write(ws, crawl, { journeys: kept, retire: true });
-    expect(retired.at(-1)).toMatchObject({ status: 'retired', file: 'journeys/generated/_retired/pay-and-transfer/payee-details/main-happy.yaml' });
-    expect(existsSync(path.join(ws.paths.generated, 'pay-and-transfer', 'payee-details', 'main-happy.yaml'))).toBe(false);
+    expect(retired.at(-1)).toMatchObject({ status: 'retired', file: 'journeys/generated/_retired/pay-and-transfer/payee-details/main.yaml' });
+    expect(existsSync(path.join(ws.paths.generated, 'pay-and-transfer', 'payee-details', 'main.yaml'))).toBe(false);
     expect(loadJourneyIndex(journeyIndexFile(ws.paths.state)).journeys[gone.signature]).toBeUndefined();
 
     const twin = { ...planned[0]!, signature: 'ffffffffffff' };
     const both = await write(ws, crawl, { journeys: [planned[0]!, twin] });
-    expect(both[1]!.file).toBe('journeys/generated/pay-and-transfer/transfer-to-other-account/family-happy-2.yaml');
+    expect(both[1]!.file).toBe('journeys/generated/pay-and-transfer/transfer-to-other-account/family-2.yaml');
+  });
+});
+
+// ---------------------------------------------------------------- error screens and names (B-49, B-50)
+
+describe('B-49 planning journeys that reach error screens', () => {
+  it('B-49 a journey whose last state has an error carries it', () => {
+    const crawl = sampleCrawl();
+    crawl.states['s6']!.error = { kind: 'page', phrase: 'Unable to', text: 'Unable to retrieve' };
+    const details = planJourneys(crawl).find((journey) => journey.endState === 's6');
+    expect(details?.error).toEqual({ kind: 'page', phrase: 'Unable to', route: '/details' });
+    expect(planJourneys(sampleCrawl()).every((journey) => journey.error === undefined)).toBe(true);
+  });
+
+  it('B-49 a journey that goes through a brokenBy state carries the error of the state that broke it', () => {
+    const crawl = sampleCrawl();
+    crawl.states['s6']!.error = { kind: 'dialog', phrase: 'Something went wrong', text: 'x' };
+    crawl.states['s7']!.brokenBy = 's6';
+    const edit = planJourneys(crawl).find((journey) => journey.title === 'Edit payee');
+    expect(edit?.error).toEqual({ kind: 'dialog', phrase: 'Something went wrong', route: '/details' });
+  });
+
+  it('B-49 an error state whose form action is "error screen" is a leaf, one whose form is stuck is not', () => {
+    const crawl = sampleCrawl();
+    crawl.states['s6']!.error = { kind: 'page', phrase: 'Unable to', text: 'x' };
+    const apply = action(crawl.screens['page:/details']!, 'form: testid=apply [dddd]', 'Apply', { kind: 'form', status: 'error screen', seenIn: ['s6'], form: { fields: [] } });
+    expect(planJourneys(crawl).some((journey) => journey.endState === 's6' && journey.error?.kind === 'page')).toBe(true);
+    apply.status = 'stuck';
+    expect(planJourneys(crawl).some((journey) => journey.endState === 's6')).toBe(false);
+  });
+});
+
+describe('B-49 B-50 writing journey files', () => {
+  let folder = '';
+  afterEach(() => {
+    if (folder) rmSync(folder, { recursive: true, force: true });
+  });
+
+  function workspace(): Workspace {
+    folder = mkdtempSync(path.join(tmpdir(), 'autoexplore-errors-'));
+    const journeys = path.join(folder, 'journeys');
+    mkdirSync(path.join(journeys, 'manual'), { recursive: true });
+    const paths = { root: folder, journeys, generated: path.join(journeys, 'generated'), manual: path.join(journeys, 'manual'), state: path.join(folder, '.autoexplore') };
+    return { paths } as unknown as Workspace;
+  }
+
+  const write = (ws: Workspace, crawl: CrawlState, more: { verify?: Verifier | null; retire?: boolean; journeys?: PlannedJourney[] } = {}) =>
+    writeJourneys({ workspace: ws, crawl, journeys: more.journeys ?? planJourneys(crawl), verify: more.verify ?? null, retire: more.retire ?? false, log: () => undefined });
+  const exists = (ws: Workspace, ...parts: string[]): boolean => existsSync(path.join(ws.paths.generated, ...parts));
+  const DETAILS = 'pay-and-transfer/payee-details/main.yaml'.split('/');
+  const ERROR_MARK = { kind: 'page', phrase: 'Unable to', text: 'x' } as const;
+
+  it('B-49 an error journey goes to _errors/ without a replay, and its generated copy is removed', async () => {
+    const ws = workspace();
+    await write(ws, sampleCrawl());
+    expect(exists(ws, ...DETAILS)).toBe(true);
+
+    const crawl = sampleCrawl();
+    crawl.states['s6']!.error = ERROR_MARK;
+    const calls: string[] = [];
+    const verify: Verifier = async (journey) => {
+      calls.push(journey.title);
+      return { ok: true, ignores: new Map() };
+    };
+    const outcomes = await write(ws, crawl, { verify });
+    const details = outcomes.find((outcome) => outcome.file.includes('payee-details'))!;
+    expect(details.status).toBe('error screen');
+    expect(details.file).toBe('journeys/generated/_errors/pay-and-transfer/payee-details/main.yaml');
+    expect(calls).not.toContain('Payee details');
+    expect(exists(ws, ...DETAILS)).toBe(false);
+    const text = readFileSync(path.join(ws.paths.generated, '_errors', ...DETAILS), 'utf8');
+    expect(text).toContain('error screen');
+    expect(parseJourneyText(text, 'x.yaml').problems.filter((problem) => problem.severity === 'error')).toEqual([]);
+
+    // Planned again without the error: back in generated/, out of _errors/.
+    const back = await write(ws, sampleCrawl(), { verify });
+    expect(back.find((outcome) => outcome.file.includes('payee-details'))?.status).toBe('new');
+    expect(exists(ws, ...DETAILS)).toBe(true);
+    expect(exists(ws, '_errors', ...DETAILS)).toBe(false);
+  });
+
+  it('B-49 retire moves an _errors file to _retired/', async () => {
+    const ws = workspace();
+    const crawl = sampleCrawl();
+    crawl.states['s6']!.error = ERROR_MARK;
+    const planned = planJourneys(crawl);
+    await write(ws, crawl);
+    expect(exists(ws, '_errors', ...DETAILS)).toBe(true);
+    const kept = planned.filter((journey) => journey.error === undefined);
+    const retired = await write(ws, crawl, { journeys: kept, retire: true });
+    expect(retired.at(-1)).toMatchObject({ status: 'retired', file: 'journeys/generated/_retired/pay-and-transfer/payee-details/main.yaml' });
+    expect(exists(ws, '_errors', ...DETAILS)).toBe(false);
+    expect(exists(ws, '_retired', ...DETAILS)).toBe(true);
+  });
+
+  it('B-50 new names are <variant>.yaml, duplicates get -2, and none ends in -happy', async () => {
+    const ws = workspace();
+    const crawl = sampleCrawl();
+    const planned = planJourneys(crawl);
+    const first = await write(ws, crawl, { journeys: [planned[0]!, { ...planned[0]!, signature: 'ffffffffffff' }] });
+    expect(first.map((outcome) => outcome.file)).toEqual([
+      'journeys/generated/pay-and-transfer/transfer-to-other-account/family.yaml',
+      'journeys/generated/pay-and-transfer/transfer-to-other-account/family-2.yaml',
+    ]);
+    expect(first.some((outcome) => outcome.file.includes('-happy'))).toBe(false);
+  });
+
+  it('B-50 nameWithoutHappy', () => {
+    expect(nameWithoutHappy('a/b/main-happy.yaml')).toBe('a/b/main.yaml');
+    expect(nameWithoutHappy('a/b/main-happy-2.yaml')).toBe('a/b/main-2.yaml');
+    expect(nameWithoutHappy('a/b/main.yaml')).toBeNull();
+  });
+
+  /** Writes a crawl, then puts its first two files back under the names of before B-50 and rewrites the index to match. */
+  async function oldNames(ws: Workspace, parkSecond = false): Promise<{ planned: PlannedJourney[]; texts: string[] }> {
+    const crawl = sampleCrawl();
+    const planned = planJourneys(crawl);
+    const done = await write(ws, crawl, { journeys: planned.slice(0, 2) });
+    const texts = done.map((outcome) => readFileSync(path.join(folder, outcome.file), 'utf8'));
+    const old = ['pay-and-transfer/transfer-to-other-account/x-happy.yaml', 'pay-and-transfer/transfer-to-other-account/x-happy-2.yaml'];
+    for (const [index, outcome] of done.entries()) {
+      const from = path.join(folder, outcome.file);
+      const to = path.join(ws.paths.generated, ...(index === 1 && parkSecond ? ['_unverified'] : []), ...old[index]!.split('/'));
+      mkdirSync(path.dirname(to), { recursive: true });
+      writeFileSync(to, texts[index]!, 'utf8');
+      rmSync(from);
+    }
+    writeFileSync(journeyIndexFile(ws.paths.state), `${JSON.stringify({ version: 1, journeys: { [planned[0]!.signature]: old[0], [planned[1]!.signature]: old[1] } })}\n`, 'utf8');
+    return { planned, texts };
+  }
+
+  it('B-50 migration renames old -happy files in generated/ and _unverified/, updates the index and writes no duplicate', async () => {
+    const ws = workspace();
+    const { planned, texts } = await oldNames(ws, true);
+    const outcomes = await write(ws, sampleCrawl(), { journeys: planned.slice(0, 2) });
+    const dir = path.join(ws.paths.generated, 'pay-and-transfer', 'transfer-to-other-account');
+    expect(outcomes[0]).toMatchObject({ status: 'unchanged', file: 'journeys/generated/pay-and-transfer/transfer-to-other-account/x.yaml' });
+    expect(outcomes[1]).toMatchObject({ status: 'unverified', file: 'journeys/generated/_unverified/pay-and-transfer/transfer-to-other-account/x-2.yaml' });
+    expect(readFileSync(path.join(dir, 'x.yaml'), 'utf8')).toBe(texts[0]);
+    expect(existsSync(path.join(dir, 'x-happy.yaml'))).toBe(false);
+    expect(existsSync(path.join(ws.paths.generated, '_unverified', 'pay-and-transfer', 'transfer-to-other-account', 'x-happy-2.yaml'))).toBe(false);
+    expect(existsSync(path.join(dir, 'family.yaml'))).toBe(false);
+    expect(Object.values(loadJourneyIndex(journeyIndexFile(ws.paths.state)).journeys).sort()).toEqual([
+      'pay-and-transfer/transfer-to-other-account/x-2.yaml',
+      'pay-and-transfer/transfer-to-other-account/x.yaml',
+    ]);
+  });
+
+  it('B-50 migration with both files in generated/ gives outcomes unchanged and the same text', async () => {
+    const ws = workspace();
+    const { planned } = await oldNames(ws);
+    const outcomes = await write(ws, sampleCrawl(), { journeys: planned.slice(0, 2) });
+    expect(outcomes.map((outcome) => outcome.status)).toEqual(['unchanged', 'unchanged']);
+  });
+
+  it('B-50 a manual copy at the old name keeps the old name', async () => {
+    const ws = workspace();
+    const { planned } = await oldNames(ws);
+    const manual = path.join(ws.paths.manual, 'pay-and-transfer', 'transfer-to-other-account', 'x-happy.yaml');
+    mkdirSync(path.dirname(manual), { recursive: true });
+    writeFileSync(manual, 'journey: Mine\nuse: common/login\n\nsteps:\n  - snapshot\n', 'utf8');
+    const outcomes = await write(ws, sampleCrawl(), { journeys: planned.slice(0, 2) });
+    expect(outcomes[0]).toMatchObject({ status: 'kept in manual', file: 'journeys/manual/pay-and-transfer/transfer-to-other-account/x-happy.yaml' });
+    expect(existsSync(path.join(ws.paths.generated, 'pay-and-transfer', 'transfer-to-other-account', 'x.yaml'))).toBe(false);
+    expect(existsSync(path.join(ws.paths.generated, 'pay-and-transfer', 'transfer-to-other-account', 'x-happy.yaml'))).toBe(true);
+  });
+
+  it('B-50 a new name that is already taken keeps the old name', async () => {
+    const ws = workspace();
+    const { planned } = await oldNames(ws);
+    const taken = path.join(ws.paths.generated, 'pay-and-transfer', 'transfer-to-other-account', 'x.yaml');
+    writeFileSync(taken, 'journey: Other\nuse: common/login\n\nsteps:\n  - snapshot\n', 'utf8');
+    await write(ws, sampleCrawl(), { journeys: planned.slice(0, 2) });
+    expect(existsSync(path.join(ws.paths.generated, 'pay-and-transfer', 'transfer-to-other-account', 'x-happy.yaml'))).toBe(true);
+    expect(readFileSync(taken, 'utf8')).toContain('journey: Other');
+    expect(loadJourneyIndex(journeyIndexFile(ws.paths.state)).journeys[planned[0]!.signature]).toBe('pay-and-transfer/transfer-to-other-account/x-happy.yaml');
   });
 });

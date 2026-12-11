@@ -70,6 +70,14 @@ describe('finding journeys', () => {
     expect(journeys.map((entry) => entry.origin)).toEqual(['manual', 'generated']);
   });
 
+  it('B-49 leaves files under generated/_errors/ out, unless that folder is named', () => {
+    write('journeys/generated/_errors/pay/broken.yaml', journey('Broken', 'text=Next'));
+    expect(collectJourneys(paths, []).journeys.map((ref) => ref.id)).not.toContain('_errors/pay/broken');
+    expect(collectJourneys(paths, [paths.generated]).journeys.map((ref) => ref.id)).toEqual(['pay/paynow', 'pay/transfer']);
+    const named = collectJourneys(paths, [path.join(paths.generated, '_errors')]).journeys;
+    expect(named.map((ref) => ref.id)).toEqual(['_errors/pay/broken']);
+  });
+
   it('leaves shared flows out of a folder and reports paths that do not exist', () => {
     const { journeys, missing } = collectJourneys(paths, [paths.journeys, path.join(root, 'journeys', 'gone.yaml')]);
     expect(journeys.map((ref) => ref.id)).toEqual(['extra/by-hand', 'pay/paynow', 'pay/transfer']);

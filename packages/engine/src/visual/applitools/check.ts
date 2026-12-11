@@ -3,7 +3,7 @@
 // Kerberos if the proxy needs it, and asks the server for the account's settings through the
 // same code the uploads use. That makes no test and no batch in Applitools.
 import type { Config } from '../../core/index.js';
-import { ensureKerberos, kerberosLoads, kerberosState, type KerberosState } from './kerberos.js';
+import { blockedByMacOs, CLEAR_QUARANTINE, ensureKerberos, kerberosLoadProblem, kerberosLoads, kerberosState, type KerberosState } from './kerberos.js';
 import { checkBrowsers, environmentName } from './names.js';
 import { firstLine } from './provider.js';
 import { loadEyesSdk, type EyesSdk } from './sdk.js';
@@ -51,6 +51,10 @@ export async function checkApplitools(config: Config, workspaceRoot: string, log
   }
   lines.push(`The Applitools package is installed (version ${sdk.version}).`);
   if (settings.envFile) lines.push('A .env file next to the config was read (only the Applitools and proxy lines).');
+  const skipped = settings.envPlaceholders ?? [];
+  if (skipped.length > 0) {
+    lines.push(`In the .env, ${skipped.join(', ')} still ${skipped.length === 1 ? 'holds its' : 'hold their'} sample value from .env.example, so ${skipped.length === 1 ? 'it is' : 'they are'} skipped.`);
+  }
 
   if (!settings.apiKey) {
     return problem(
@@ -78,8 +82,8 @@ export async function checkApplitools(config: Config, workspaceRoot: string, log
     const loadError = kerberos.loads();
     if (loadError) {
       return problem(
-        `The kerberos package is there but cannot be loaded on this computer${state.appleSilicon ? '' : ' (the team\'s file is built for Apple Silicon Macs)'}: ${redact(loadError)}`,
-        'Use the team\'s prebuilt kerberos file made for this kind of Mac.',
+        kerberosLoadProblem(redact(loadError), state.appleSilicon),
+        blockedByMacOs(loadError) ? `If you trust the team's file, run in the AutoExplore folder: ${CLEAR_QUARANTINE}` : "Use the team's prebuilt kerberos file made for this kind of Mac.",
       );
     }
     lines.push(state.installed ? 'The kerberos package for the proxy login is installed.' : 'The kerberos package for the proxy login was set up from the vendor folder.');

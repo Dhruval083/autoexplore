@@ -66,9 +66,9 @@ Only `autoexplore run` uploads. Names follow the team's standard (ARCHITECTURE 1
 
 | # | Step | What the person does |
 |---|---|---|
-| 1 | The Kerberos file (bank laptop only) | Copy the team's prebuilt `kerberos-…-darwin-arm64.tgz` into a folder named `vendor` at the top of the AutoExplore folder. Only this one of the team's two files is needed. Git ignores the folder. Nothing to run: the tool unpacks it when a run needs it, also after an `npm install` |
-| 2 | Key, server and proxy | Create `.env` next to `autoexplore.config.yaml` with `APPLITOOLS_API_KEY=…` (or keep the key in `~/.netrc` as `machine applitools.playground login playground password …`), `APPLITOOLS_SERVER_URL=…` (the bank's Applitools host, as in the team's `.env`), `HTTPS_PROXY=…` and `APPLITOOLS_PROXY_AUTH=negotiate`. Values already set in the terminal win |
-| 3 | The config | In `autoexplore.config.yaml`: `applitools: enabled: yes`, and under `app names` one line per area, such as `Pay & transfer: payOrTransfer`. `team: playground` for now |
+| 1 | The Kerberos file (bank laptop only) | Copy the team's prebuilt `kerberos-…-darwin-arm64.tgz` into a folder named `vendor` at the top of the AutoExplore folder. Only this one of the team's two files is needed. Git ignores the folder. Nothing to run: the tool unpacks it when a run needs it, also after an `npm install`. If macOS says "kerberos.node" Not Opened, run the two `xattr` commands `doctor` prints (B-47) |
+| 2 | Key, server and proxy | Copy the `.env.example` that `init` wrote to `.env` and fill it in (B-51): `.env` next to `autoexplore.config.yaml` with `APPLITOOLS_API_KEY=…` (or keep the key in `~/.netrc` as `machine applitools.playground login playground password …`), `APPLITOOLS_SERVER_URL=…` (the bank's Applitools host, as in the team's `.env`), `HTTPS_PROXY=…` and `APPLITOOLS_PROXY_AUTH=negotiate`. Values already set in the terminal win |
+| 3 | The config | In `autoexplore.config.yaml`: `applitools: enabled: yes`, and under `app names` one line per area, such as `Pay & transfer: payOrTransfer`. Without that line the area's folder name is used (`payAndTransfer`). `team: playground` for now |
 | 4 | Check | `autoexplore doctor`: check 12 shows where the key came from and whether the connection works |
 | 5 | Try one journey | `autoexplore run <one journey file>`, then again: the first run saves the baselines, the second compares with them. The report's "Visual differences" section links to each test |
 
@@ -85,14 +85,14 @@ pass by its own rules, for example a field that accepts only one special value.
 What the person fills in is saved as a rule, so the same form is never asked about again, in
 this crawl or any later one.
 
-The explorer does not need help for anything else. It skips white pages, external links and
-new-tab links by itself and lists them in the coverage report.
+The explorer does not need help for anything else. It skips white pages, error screens
+(B-49), external links and new-tab links by itself and lists them in the coverage report.
 
 ## 5. After a crawl: what to review
 
 | Item | Where | What the person does | Why |
 |---|---|---|---|
-| Pages without mock data | Coverage report | Decide whether mock data should be added for them. That work is outside this tool | Those pages have no journeys |
+| Error screens (white pages included) | Coverage report, "Error screens" | Each row names the word that matched. A normal page listed by mistake: take that word out of `error words` in `explore.seed.yaml` (or write a longer one, such as "Unable to retrieve") and crawl that area again. A real error, often missing mock data: decide whether the mock should get it. That work is outside this tool | The crawl does not go into an error screen. Journeys that end on one wait in `journeys/generated/_errors/`, which `run` skips |
 | Tab and dropdown decisions | Coverage report | Skim the list. If a decision is wrong, name that dropdown under `try every option` or `pick one at random` in the seed and crawl that area again | Controls how many journeys are written |
 | Stuck forms still parked | Stuck queue | Resolve them (section 4) | Journeys behind those forms are missing until then |
 | Unverified journeys | `journeys/generated/_unverified/` and the coverage report | Read the reason. Re-record the ones that matter, or leave them | They failed their own check run, so they are kept out of the main set |
@@ -135,7 +135,7 @@ control center. The work for a person is in reading the result.
 | Checkpoint A, first trial on the bank machine. **This is the next step, and it is the owner's** | The eight steps of section 8.1: installs the tool; runs `doctor`; records the login, the way home and one journey and replays it; runs `probe --manual --popups` on a form page, a card page and a page with a date picker. About one to two hours | A photo or screenshot of the `doctor` output and of each `probe` report; whether the replay passed; a note of anything that failed or looked wrong |
 | Phases 4 and 5 | Nothing | |
 | Checkpoint B, one area of the bank app | The seven steps of section 8.2: runs the explorer on one area, helps with the forms it cannot pass, replays the journeys it wrote, and reviews the reports as in section 5. About two to three hours, most of it waiting | The numbers line the crawl prints at the end, the replay totals, and anything that looked wrong, in words |
-| Applitools, pulled in between the phases on 10 Dec 2026 (DECISIONS B-46) | The details were given on 10 Dec 2026. Once it is built: the five steps of 3.3 on the bank laptop | The `doctor` check 12 lines, and whether the second run of one journey matched |
+| Applitools, pulled in between the phases on 10 Dec 2026 (DECISIONS B-46) | Done on 10 Dec 2026: the steps of 3.3 on the bank laptop; the second run of a recorded journey matched all 6 checks | |
 | Checkpoint C, whole app | Runs the full crawl and a full regression run, which can be left unattended | Run time, number of journeys, and the reports |
 | When the initial code is done | Says where the code should be pushed on GitHub | Repository name |
 

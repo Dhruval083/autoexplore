@@ -1,5 +1,7 @@
 // B-46: Applitools names, settings, results, config and the doctor check, with a fake SDK. No browser, no network.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -11,16 +13,21 @@ import {
   applitoolsSettings,
   areaFolder,
   batchName,
+  blockedByMacOs,
+  CLEAR_QUARANTINE,
   camelName,
   checkApplitools,
   checkBrowsers,
+  envPlaceholders,
   environmentName,
+  kerberosLoadProblem,
   LocalScreenshots,
   netrcPassword,
   outcomeOf,
   readEnvFile,
   redactor,
   TestNames,
+  unpackTgz,
   visualProviderFor,
   type EyesSdk,
 } from '../src/visual/index.js';
@@ -123,6 +130,34 @@ describe('B-46 settings', () => {
       https_proxy: 'http://lower.example.test',
     });
     expect(readEnvFile(path.join(folder, 'missing.env'))).toEqual({});
+  });
+
+  it('B-51 the sample .env lines are skipped, named, and a filled value still wins', () => {
+    const folder = tempFolder();
+    const home = tempFolder();
+    const sample = 'APPLITOOLS_API_KEY=YOUR_API_KEY\nAPPLITOOLS_SERVER_URL=SERVER_URL\nAPPLITOOLS_READ_API_KEY=YOUR_API_KEY\nHTTPS_PROXY=PROXY_URL\nAPPLITOOLS_PROXY_AUTH=negotiate\n';
+    const file = path.join(folder, '.env');
+    writeFileSync(file, sample);
+    expect(readEnvFile(file)).toEqual({ APPLITOOLS_PROXY_AUTH: 'negotiate' });
+    expect(envPlaceholders(file)).toEqual(['APPLITOOLS_API_KEY', 'APPLITOOLS_SERVER_URL', 'HTTPS_PROXY']);
+    const settings = applitoolsSettings(configOf().applitools, folder, { env: {}, home });
+    expect(settings.serverFrom).toBe('the config');
+    expect(settings.proxyUrl).toBeUndefined();
+    expect(settings.apiKey).toBeUndefined();
+    expect(settings.envPlaceholders).toEqual(['APPLITOOLS_API_KEY', 'APPLITOOLS_SERVER_URL', 'HTTPS_PROXY']);
+
+    writeFileSync(file, sample.replace('YOUR_API_KEY\nAPPLITOOLS_SERVER_URL', 'real-key-1\nAPPLITOOLS_SERVER_URL'));
+    const filled = applitoolsSettings(configOf().applitools, folder, { env: {}, home });
+    expect(filled).toMatchObject({ apiKey: 'real-key-1', keyFrom: '.env' });
+    expect(envPlaceholders(file)).not.toContain('APPLITOOLS_API_KEY');
+  });
+
+  it('B-51 doctor says which .env lines were skipped', async () => {
+    const workspace = tempFolder();
+    const home = tempFolder();
+    writeFileSync(path.join(workspace, '.env'), 'APPLITOOLS_API_KEY=YOUR_API_KEY\nHTTPS_PROXY=PROXY_URL\n');
+    const result = await checkApplitools(configOf(), workspace, () => undefined, { sdk: () => fakeSdk(async () => undefined), sources: { env: {}, home } });
+    expect(result.lines.join('\n')).toContain('In the .env, APPLITOOLS_API_KEY, HTTPS_PROXY still hold their sample value from .env.example, so they are skipped.');
   });
 
   it('the environment wins over .env, and the netrc is the last place for the key', () => {
@@ -343,3 +378,120 @@ describe('B-46 visualProviderFor', () => {
   });
 });
 
+
+// ---------------------------------------------------------------- B-47
+
+function filesUnder(root: string, dir = root): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? filesUnder(root, full) : [path.relative(root, full)];
+  });
+}
+
+function tarBlock(name: string, data: Buffer): Buffer {
+  const header = Buffer.alloc(512);
+  header.write(name, 0, 'utf8');
+  header.write('0000644\0', 100);
+  header.write('0000000\0', 108);
+  header.write('0000000\0', 116);
+  header.write(`${data.length.toString(8).padStart(11, '0')}\0`, 124);
+  header.write('00000000000\0', 136);
+  header.write('        ', 148);
+  header.write('0', 156);
+  header.write('ustar\0', 257);
+  header.write('00', 263);
+  let sum = 0;
+  for (const byte of header) sum += byte;
+  header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148);
+  const padded = Buffer.alloc(Math.ceil(data.length / 512) * 512);
+  data.copy(padded);
+  return Buffer.concat([header, padded]);
+}
+
+describe('B-47 unpackTgz', () => {
+  function packed(format: string, extra: Array<[string, Buffer | string]> = []): { source: string; archive: string } {
+    const work = tempFolder();
+    const source = path.join(work, 'src');
+    const files: Array<[string, Buffer | string]> = [
+      ['package/package.json', '{"name":"kerberos"}'],
+      ['package/lib/index.js', 'module.exports = {};\n'],
+      ['package/build/Release/kerberos.node', Buffer.from([0, 1, 2, 3, 254, 255, 0, 7, 8, 9])],
+      ...extra,
+    ];
+    for (const [name, content] of files) {
+      mkdirSync(path.dirname(path.join(source, name)), { recursive: true });
+      writeFileSync(path.join(source, name), content);
+    }
+    const archive = path.join(work, 'k.tgz');
+    execFileSync('tar', ['-czf', archive, `--format=${format}`, '-C', source, 'package']);
+    return { source, archive };
+  }
+
+  function sameFiles(source: string, into: string): void {
+    const expected = filesUnder(source).sort();
+    expect(filesUnder(into).sort()).toEqual(expected);
+    for (const file of expected) expect(readFileSync(path.join(into, file)).equals(readFileSync(path.join(source, file)))).toBe(true);
+  }
+
+  it('B-47 unpacks a package made by tar, every file byte for byte', () => {
+    const { source, archive } = packed('gnu');
+    const into = tempFolder();
+    unpackTgz(archive, into);
+    sameFiles(source, into);
+  });
+
+  for (const format of ['pax', 'gnu']) {
+    it(`B-47 keeps a file name longer than 100 characters (${format} header)`, () => {
+      const long = `package/lib/${'a-very-long-folder-name-'.repeat(5)}/${'b'.repeat(40)}.js`;
+      expect(long.length).toBeGreaterThan(100);
+      const { source, archive } = packed(format, [[long, 'long name\n']]);
+      const into = tempFolder();
+      unpackTgz(archive, into);
+      expect(readFileSync(path.join(into, long), 'utf8')).toBe('long name\n');
+      sameFiles(source, into);
+    });
+  }
+
+  it('B-47 stops at an entry with ../ and writes nothing outside the folder', () => {
+    const parent = tempFolder();
+    const into = path.join(parent, 'target');
+    mkdirSync(into);
+    const tar = Buffer.concat([tarBlock('../evil.txt', Buffer.from('evil')), Buffer.alloc(1024)]);
+    const archive = path.join(parent, 'evil.tgz');
+    writeFileSync(archive, gzipSync(tar));
+    expect(() => unpackTgz(archive, into)).toThrow(/outside/);
+    expect(existsSync(path.join(parent, 'evil.txt'))).toBe(false);
+    expect(readdirSync(parent).sort()).toEqual(['evil.tgz', 'target']);
+    expect(statSync(into).isDirectory()).toBe(true);
+    expect(readdirSync(into)).toEqual([]);
+  });
+});
+
+describe('B-47 macOS refusal', () => {
+  const gatekeeper = "dlopen(/x/kerberos.node, 0x0001): tried: '/x/kerberos.node' (code signature in <ABC> not valid for use in process: library load disallowed by system policy)";
+  const wrongArch = "dlopen(/x/kerberos.node, 0x0001): tried: '/x/kerberos.node' (mach-o file, but is an incompatible architecture (have 'arm64', need 'x86_64'))";
+
+  it('B-47 blockedByMacOs tells Gatekeeper from a wrong architecture', () => {
+    expect(blockedByMacOs(gatekeeper)).toBe(true);
+    expect(blockedByMacOs(wrongArch)).toBe(false);
+  });
+
+  it('B-47 kerberosLoadProblem gives the commands only when macOS blocked the file', () => {
+    expect(kerberosLoadProblem(gatekeeper, true)).toContain(CLEAR_QUARANTINE);
+    expect(kerberosLoadProblem(wrongArch, true)).not.toContain(CLEAR_QUARANTINE);
+    expect(kerberosLoadProblem(wrongArch, true)).not.toContain('xattr');
+  });
+
+  it('B-47 checkApplitools turns a Gatekeeper refusal into a problem with the xattr fix', async () => {
+    const workspace = tempFolder();
+    const home = tempFolder();
+    const env: NodeJS.ProcessEnv = { APPLITOOLS_API_KEY: 'k-1234', APPLITOOLS_PROXY_AUTH: 'negotiate', HTTPS_PROXY: 'http://proxy.office.test:8080' };
+    const result = await checkApplitools(configOf(), workspace, () => undefined, {
+      sdk: () => fakeSdk(async () => undefined),
+      sources: { env, home },
+      kerberos: { state: () => ({ installed: true, runsInside: true, appleSilicon: true }), ensure: () => null, loads: () => gatekeeper },
+    });
+    expect(result.status).toBe('problem');
+    expect(result.fix).toContain('xattr -dr com.apple.quarantine node_modules/kerberos');
+  });
+});

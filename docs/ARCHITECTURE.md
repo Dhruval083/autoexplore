@@ -189,17 +189,20 @@ The workspace for the real bank app lives outside this repository, in its own fo
   data-rules.yaml             field value rules: shipped defaults + overrides + fixes learned from the stuck queue
   secrets.local.yaml          login password (git-ignored)
   .env                        Applitools key, server and proxy, when they are not set in the environment (git-ignored, 12)
+  .env.example                the sample .env that init writes, with placeholders only (committed, B-51)
   fixtures/sample-upload.pdf  the single file used for every upload field
   journeys/
     common/                   shared flows: login.yaml, go-home.yaml
     generated/                explorer output, one file per journey, nested by area
       pay-and-transfer/
         paynow/
-          mobile-happy.yaml
+          mobile.yaml
           mobile-neg-amount-empty.yaml
-          uen-happy.yaml
-      wealth/srs/contribute-happy.yaml
+          uen.yaml
+      wealth/srs/contribute.yaml
       _retired/               journeys the last re-explore could no longer reach
+      _unverified/            journeys whose first replay failed (7.11)
+      _errors/                journeys that end on an error screen (7.15); run skips them
     manual/                   recorder and guide output; same nesting; never touched by tools
   guides/                     waypoint files written by people
   reports/
@@ -600,10 +603,11 @@ When the path is written out:
 - `use: common/login` is added at the top.
 - Every step that touches an element gets its `target:` line (6.1, 6.3).
 - `on screen:` with its `route:`, and `snapshot`, are inserted at every screen change.
-- The file path is `generated/<area>/<flow>/<variant>-<outcome>.yaml`. Area and flow come from
-  the page breadcrumb when there is one, otherwise from the first navigation click and the
-  entry card. Variant comes from the branch choices (tab, option). Outcome is `happy` or
-  `neg-<field>-<reason>`.
+- The file path is `generated/<area>/<flow>/<variant>.yaml` for a positive journey and
+  `generated/<area>/<flow>/<variant>-neg-<field>-<reason>.yaml` for a negative one. Area and
+  flow come from the page breadcrumb when there is one, otherwise from the first navigation
+  click and the entry card. Variant comes from the branch choices (tab, option). Positive
+  names carried `-happy` until 10 Dec 2026; the owner dropped it (B-50).
 
 Each journey stores a path signature. On a re-explore the same signature updates the same file,
 including its targets and labels, new paths create new files, and paths that vanished are moved to `generated/_retired/` and
@@ -772,6 +776,8 @@ reason.
    - another site: "left the app", fresh login next;
    - a blank page (6.6): recorded with its route, the clicks that led there and any app
      errors; "leads to a white page"; fresh login next;
+   - an error screen (7.15): recorded once; the state is a dead end whose buttons are not
+     tried; after a crash, fresh login next;
    - otherwise: the state is found or added, the edge is recorded, and its actions are
      added to its screen.
 6. Save the crawl state and write one line to the action log. Go to 2.
@@ -785,15 +791,16 @@ explorer too.
 **Saved state.** `.autoexplore/explore/crawl.json` holds screens, states, actions and the
 lists below; it is written to a temporary file and renamed, so a crash never leaves half a
 file. `.autoexplore/explore/actions.log` gets one line per action tried, written after the state
-is saved. Pictures of clicks that failed go to `.autoexplore/explore/runner/`. With `--resume`
+is saved; the state keeps the last line too, and a resumed crawl puts it back if a stop came
+between the two (B-48). Pictures of clicks that failed go to `.autoexplore/explore/runner/`. With `--resume`
 the crawl continues from the saved state; an action that was being done when the crawl
 stopped is done again, anything finished is not. `--fresh` moves the old state to
 `.autoexplore/explore-previous/` and starts over.
 
 **What it writes.** `reports/coverage.md`: the totals and the reason the crawl ended;
 screens by area (the first menu item on the path, or Home), each with its route, kind,
-the clicks that reach it and whether it holds a form; white pages with route, path and app
-errors; forms reached that need input (Phase 5 fills them); new-tab and external links
+the clicks that reach it and whether it holds a form; error screens (7.15), white pages
+included, with route, path and the error text; forms reached that need input (Phase 5 fills them); new-tab and external links
 skipped; elements not clicked and why; actions that failed or ended the session; limits
 hit. `reports/testid-worklist.md`: every element the crawl met with no test id, by screen,
 with a suggested id, those found only by visible text first. Both files show the app's
@@ -944,11 +951,13 @@ paused), the journeys are planned from the crawl state.
   such as `{digits(6)}`, become `*`), or with `target: dialog`, and `snapshot`. A menu gets
   neither. A success alert that appeared after a commit becomes `expect visible` on the
   alert's target. A journey always ends with a `snapshot`.
-- The name: `generated/<area>/<flow>/<variant>-happy.yaml`. Area: the screen's area. Flow:
+- The name: `generated/<area>/<flow>/<variant>.yaml` (B-50). Area: the screen's area. Flow:
   the last breadcrumb item of the first form's screen, else the label of the click that led
   there, else the name of the leaf's screen. Variant: the tabs and variant options chosen on
   the way, else `main`. Lower case, words joined with `-`, other characters dropped. Two
-  journeys with the same name get `-2`, `-3`, in signature order.
+  journeys with the same name get `-2`, `-3`, in signature order. Files written before
+  B-50 end in `-happy`: the next writing renames them in place and updates the index, except
+  where a person's copy in `manual/` has the old name, or the new name is taken.
 - The signature is a hash of the text-free path (screen ids and action keys).
   `.autoexplore/journeys.json`, beside the crawl folder so that a new crawl keeps it, maps
   each signature to its file. On a later crawl the same signature keeps the same file, a new
@@ -957,7 +966,14 @@ paused), the journeys are planned from the crawl state.
   never after `--area` or a stop at a limit. A file is written only when its text changed.
 - `manual/` is never written. When a file with the journey's own path is under `manual/`
   (a person took the journey over), the journey is not written to `generated/` at all.
-  `autoexplore run` skips `_retired/` and `_unverified/`.
+  `autoexplore run` skips `_retired/`, `_unverified/` and `_errors/`.
+- A journey that ends on an error screen, or goes through a state given up because it turned
+  into one (7.15), is written to `generated/_errors/` under its usual name and is not
+  replayed first. When a later crawl plans it without the error, it goes back to
+  `generated/` and the `_errors/` copy is removed.
+- A generated file renamed by hand is not recognised (owner's choice, B-50): the next writing
+  puts the journey back under the name in the index. To change a journey, copy it to the same
+  place under `manual/`, with the same name.
 - **Verification (7.11).** With `verify new journeys: yes`, a journey whose text differs from
   its file on disk is replayed once from a fresh login, through the runner's own steps, in
   the crawl's browser before it closes. Passed: it is written to `generated/`. Failed: to
@@ -1010,6 +1026,64 @@ for the main one, the option it chose) and alert, and marks a main button; a scr
 choices made for its form and its breadcrumb; a state keeps the hashes of its small texts;
 the stuck queue and the outcome of the last journey writing are added. A version 1 state is
 read with every step as a click.
+
+### 7.15 Error screens (B-49)
+
+Some screens show an error instead of their content: a dialog that says "Something went
+wrong", a page that says "Unable to retrieve your GIRO arrangements", the development
+overlay after the app threw, or a white page. Most of them come from the mock server, which
+does not have data for every page. The crawl records each one once, lists it in the coverage
+report, and does not go into it.
+
+**What counts.**
+
+| Kind | How it is told | Words in the report |
+|---|---|---|
+| Error dialog | An open dialog (`role="dialog"` or `alertdialog`) whose text holds an error word | error dialog |
+| Error message on the page | No dialog is open, and the page's own text holds an error word | error message on the page |
+| App crash | The development overlay of webpack (`iframe#webpack-dev-server-client-overlay`) or Vite (`vite-error-overlay`) is shown. Its heading ("Uncaught runtime errors", "Compiled with problems") is the matched word, its first message the text | app crash |
+| White page | 6.6, as before | white page |
+
+The error words come from `error words` in `explore.seed.yaml` (15). Left out, the defaults
+are: Something went wrong, Try again later, Unable to, An error occurred, An error has
+occurred, Service unavailable, Temporarily unavailable, Page not found. A list that is written
+replaces the defaults. Case does not matter; in languages written with spaces a word matches
+whole words only; a trailing "…" or "..." is ignored. The words are matched in the language the
+app shows. Text never looked at: messages under a field (form validation), labels, fields,
+buttons and links, and the header, menu and footer. A crash is checked first, then the open
+dialog, then the page.
+
+**How it is built.**
+
+- The page script (`explorer/actions/inpage.ts`) returns `error` with the page look: its
+  kind, the word that matched and the line of text that holds it (200 characters at most).
+  The crawl masks the line like any value before it keeps it.
+- Identity: an error state's id carries its kind (`error:<kind>` is added to what is hashed),
+  so it is never the same state as the working page; states without an error keep the ids
+  they had. An error dialog's screen id ends in `:error`, so it never shares a screen with a
+  working dialog of the same shape.
+- `State.error` holds the kind, word and text. `crawl.errorScreens` lists each error screen
+  once, by route, kind and word, with the clicks that led there.
+- Dead end: the buttons of an error state get the status `error screen` and are never tried.
+  The frontier never acts from an error state and never picks one as the state to travel to.
+- Given up: a state the crawl knows as working turns into an error screen by itself when a
+  click on it fails and the page then shows an error screen on the same route, or when a trip
+  to it ends on an error screen, after replaying its way or part way along it. The state gets
+  `brokenBy` (the error state) and every untried action that only given-up or error states
+  show gets `error screen`. The state at home (reached by no click) is never given up and
+  never a dead end.
+- After a crash the crawl logs in afresh: the overlay covers the page and its menu.
+- Forms (7.14): after the main button, a field marked invalid means validation and the value
+  ladder goes on. An error dialog, a crash, or an error word on the page with no field marked
+  invalid is an error screen: the form action is done and leads there.
+- Journeys (7.14): a journey whose states include an error state or a given-up state is
+  written to `generated/_errors/`, without the replay. `run` skips `_errors/`.
+- Report: the "Error screens" section of `reports/coverage.md` lists every error screen and
+  every white page: what it is, the address, the clicks that led there, the error text and
+  the word that matched. The totals and the numbers line count them.
+
+**Checks.** `e2e/habits/error-screens.ts` (port 3292) and unit tests in `test/explorer.test.ts`
+and `test/journeys.test.ts`, each named B-49.
 
 ## 8. Runner
 
@@ -1263,7 +1337,7 @@ one exists, so the text is not needed again at replay.
 | Report | Contents |
 |---|---|
 | Run report (`reports/<run-id>/index.html`) | Totals; per journey: passed, failed, blocked, skipped; failure reason; failing step shown inside the journey text; last good step; screenshot; healed steps and steps found by text, with file and line; warnings; link to the trace. Visual differences in their own section, apart from failures. One page that opens offline: styles and the filter are inside it, and failure screenshots are embedded (the first 150 of a run; the rest, the full-size pictures and the traces are files next to the page) |
-| Coverage (`reports/coverage.md`) | Screens and routes found, journeys per area, pages without mock data, stuck forms, how each tab, dropdown and radio group was treated (variant or value), actions skipped and why, external links not followed, new-tab links skipped |
+| Coverage (`reports/coverage.md`) | Screens and routes found, journeys per area, error screens (error dialogs and messages, app crashes, white pages; 7.15), stuck forms, how each tab, dropdown and radio group was treated (variant or value), actions skipped and why, external links not followed, new-tab links skipped |
 | Test-id worklist (`reports/testid-worklist.md`) | Per screen: elements without a usable test id, with a suggested id. Elements found only by visible text come first |
 | Machine output | `reports/<run-id>/results.json` now, JUnit XML when CI is added |
 
@@ -1347,8 +1421,11 @@ also sends a visual check. The names and settings follow the team's standard (DE
   team keeps a prebuilt file for Apple Silicon Macs. That file is copied once into `vendor/`
   at the top of the AutoExplore folder (git-ignored). When `APPLITOOLS_PROXY_AUTH` is
   `negotiate` and `kerberos` cannot be loaded, the run unpacks the file into
-  `node_modules/kerberos` before the first upload. An `npm install` removes it and the next
-  run puts it back. The file's name and version carry the bank's name and are never printed.
+  `node_modules/kerberos` before the first upload, by itself and the way npm does, so macOS's
+  quarantine mark of a downloaded file is not passed on (B-47). An `npm install` removes it and
+  the next run puts it back. If macOS still refuses to load it, `doctor` and the run print the
+  `xattr` commands that clear the mark. The file's name and version carry the bank's name and
+  are never printed.
 - `@applitools/eyes-playwright` (pinned at 1.56.1, B-46) is loaded only when Applitools is
   switched on, so the rest of the tool works without it.
 - The provider sits behind a small interface (`visual/provider.ts`), so a local pixel
@@ -1472,7 +1549,7 @@ can run this way: `explore`, `run`, `guide`, `probe` and `doctor`. The only exce
 # autoexplore.config.yaml
 app:
   base url: http://localhost:3000
-  login page: /auth/
+  login page: /
   home page: /accountsDashboard
   back and reload log out: yes   # the tool then moves only by clicking after login
 browser:
@@ -1486,7 +1563,7 @@ targets:
   write fallbacks: when weak   # or: always. "when weak" = only when the best target is not a test id, id or name
 timeouts:
   step: 15 seconds
-  first visit to an area: 60 seconds   # lazy-loaded parts of the app
+  first visit to an area: 10 seconds   # lazy-loaded parts of the app
   settle quiet time: 300 ms
 busy indicators: []          # extra targets that mean "still loading", e.g. [testid=page-loader]
 run:
@@ -1507,13 +1584,16 @@ applitools:                  # names and sources: section 12 and DECISIONS B-46
   environment name: ''       # empty: the browser and its size, like chrome1440x900
   branch: ''                 # empty: no branch
   match level: Layout
-  accessibility: WCAG 2.1 AA # or: no, WCAG 2.0 AA, WCAG 2.0 AAA, WCAG 2.1 AAA
+  accessibility: no         # or: WCAG 2.1 AA, WCAG 2.1 AAA, WCAG 2.0 AA, WCAG 2.0 AAA
   save new tests: yes        # a test with no baseline becomes the baseline
   at once: 5                 # Ultrafast Grid tests drawn at the same time
 ```
 
-Every setting except the three under `app` that name the address, the login page and the home
-page can be left out; the values shown above are then used. A setting the tool does not know
+These are the values `autoexplore init` writes (B-51), except that it writes `app name: My app`
+and an empty `app names: {}`. Every setting except the three under
+`app` that name the address, the login page and the home page can be left out; the values shown
+above are then used, except three: `first visit to an area` is then 60 seconds, `accessibility`
+is WCAG 2.1 AA and `app name` is AutoExplore. A setting the tool does not know
 is refused with its line number and the closest known name. Times are written as `300 ms`,
 `15 seconds` or `5 minutes`.
 
@@ -1524,8 +1604,8 @@ from `AUTOEXPLORE_LOGIN_PASSWORD` when that is set, which is how CI will pass se
 **What the seed file is.** `explore.seed.yaml` is a small settings file that a person fills in
 once before the first crawl. It gives the explorer its starting hints: where to start, what
 never to click, which dropdowns are only data lists and which should have every option tried,
-the limits of the crawl, the OTP to type, the file to upload, and whether to ask a person or
-park the form when it gets stuck. `autoexplore init` creates it with sensible defaults. It can
+the limits of the crawl, the OTP to type, the file to upload, whether to ask a person or
+park the form when it gets stuck, and the words that mark an error screen. `autoexplore init` creates it with sensible defaults. It can
 be edited in a text editor or on the Explore page of the control center. It is the "little
 human help up front" part of the plan, and it is also where a person overrules a decision the
 explorer made about a tab or a dropdown (7.6).
@@ -1540,7 +1620,7 @@ do not click:
   - links that open a new tab
 dropdowns:
   pick one at random: [From, To, Payee, Pay from]
-  try every option: []
+  try every option: [Choose a card]
 limits:
   steps per journey: 25
   options to try: 10
@@ -1552,6 +1632,15 @@ verify new journeys: yes   # run each new journey once from a fresh login before
 otp: "123456"
 upload file: fixtures/sample-upload.pdf
 random seed: 20261206
+error words:               # a dialog or page message with one of these is an error screen (7.15)
+  - Something went wrong
+  - Try again later
+  - Unable to
+  - An error occurred
+  - An error has occurred
+  - Service unavailable
+  - Temporarily unavailable
+  - Page not found
 ```
 
 ```yaml

@@ -26,6 +26,8 @@ export interface Seed {
   otp: string;
   uploadFile: string;
   randomSeed: number;
+  /** Words that make a dialog or a page message an error screen (7.15, B-49). */
+  errorWords: string[];
 }
 
 /** Entries of `do not click` that are always applied and are written only as a reminder. */
@@ -77,13 +79,31 @@ const schema = z.strictObject({
   otp: z.string().optional(),
   'upload file': z.string().optional(),
   'random seed': whole(0).optional(),
+  'error words': words.optional(),
 });
 
 const KNOWN_KEYS = [
   'entry points', 'do not click', 'dropdowns', 'pick one at random', 'try every option', 'limits', 'steps per journey',
   'options to try', 'rows per list', 'total screens', 'when stuck', 'ask timeout', 'verify new journeys', 'otp', 'upload file',
-  'random seed', 'route', 'target',
+  'random seed', 'error words', 'route', 'target',
 ];
+
+/** The error words when the seed names none (7.15, B-49). */
+export const DEFAULT_ERROR_WORDS = [
+  'Something went wrong',
+  'Try again later',
+  'Unable to',
+  'An error occurred',
+  'An error has occurred',
+  'Service unavailable',
+  'Temporarily unavailable',
+  'Page not found',
+];
+
+/** An error word as it is matched: blanks tidied, a trailing "…" or "..." dropped. Empty when nothing is left. */
+export function cleanErrorWord(word: string): string {
+  return word.replace(/\s+/g, ' ').trim().replace(/(\u2026|\.\.\.)$/, '').trim();
+}
 
 export const SEED_DEFAULTS: Seed = {
   entryPoints: [],
@@ -96,6 +116,7 @@ export const SEED_DEFAULTS: Seed = {
   otp: '123456',
   uploadFile: 'fixtures/sample-upload.pdf',
   randomSeed: 20261206,
+  errorWords: DEFAULT_ERROR_WORDS,
 };
 
 /** Turns the address of a page into the way it is compared: no trailing slash, "/" alone kept. */
@@ -171,6 +192,7 @@ export function parseSeed(yaml: YamlFile): LoadedSeed {
     otp: data.otp ?? SEED_DEFAULTS.otp,
     uploadFile: data['upload file'] ?? SEED_DEFAULTS.uploadFile,
     randomSeed: data['random seed'] ?? SEED_DEFAULTS.randomSeed,
+    errorWords: data['error words'] ? data['error words'].map(cleanErrorWord).filter((word) => word !== '') : SEED_DEFAULTS.errorWords,
   };
   return { seed, problems };
 }

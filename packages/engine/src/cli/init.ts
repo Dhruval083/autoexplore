@@ -9,13 +9,14 @@ export function initCommand(folder: string | undefined): number {
   for (const file of result.created) say(`  created  ${file}`);
   for (const file of result.kept) say(`  kept     ${file} (it was already there)`);
   say();
-  say('Next:');
+  say('Next, inside the workspace folder (cd into it first; run the tool with npx, not npm):');
   say('  1. Set the base URL, login page and home page in autoexplore.config.yaml.');
-  say('  2. Put the login in secrets.local.yaml.');
-  say('  3. Run "autoexplore doctor" in the workspace folder.');
-  say('  4. Record the login and the way home, which replaces the two starter flows:');
-  say('       autoexplore record --flow common/login');
-  say('       autoexplore record --flow common/go-home --after common/login');
-  say('  5. Run "autoexplore doctor" again: its login check must pass now.');
+  say('  2. Replace YOUR_USERNAME and YOUR_PASSWORD in secrets.local.yaml with the login.');
+  say('  3. For Applitools only: copy .env.example to .env and fill it in.');
+  say('  4. Run "npx autoexplore doctor".');
+  say('  5. Record the login and the way home, which replaces the two starter flows:');
+  say('       npx autoexplore record --flow common/login');
+  say('       npx autoexplore record --flow common/go-home --after common/login');
+  say('  6. Run "npx autoexplore doctor" again: its login check must pass now.');
   return 0;
 }
