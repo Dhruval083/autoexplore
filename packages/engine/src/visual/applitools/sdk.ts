@@ -21,9 +21,14 @@ export interface EyesConfiguration {
   saveNewTests: boolean;
   accessibilityValidation?: { level: 'AA' | 'AAA'; guidelinesVersion: 'WCAG_2_0' | 'WCAG_2_1' };
   properties: Array<{ name: string; value: string }>;
-  /** Ultrafast Grid only: the browser Applitools draws the page in. */
-  browsersInfo?: Array<{ name: 'chrome' | 'firefox' | 'safari' | 'edgechromium'; width: number; height: number }>;
+  /** Ultrafast Grid only: the browser, or the phone or tablet (B-54), Applitools draws the page in. */
+  browsersInfo?: EyesBrowserInfo[];
 }
+
+/** A desktop browser at a size, or a device drawn in Chrome set up as that device. */
+export type EyesBrowserInfo =
+  | { name: 'chrome' | 'firefox' | 'safari' | 'edgechromium'; width: number; height: number }
+  | { chromeEmulationInfo: { deviceName: string; screenOrientation: 'portrait' | 'landscape' } };
 
 export interface EyesCheck {
   name: string;
@@ -63,6 +68,16 @@ export interface EyesSdk {
   checkAccount(server: { serverUrl: string; apiKey: string; proxyUrl?: string }): Promise<void>;
 }
 
+/**
+ * The package spells each device name as a type of its own. The config accepts only names from
+ * its list (core/config/devices.ts, kept equal to the package's by test/applitools.test.ts).
+ */
+function packageBrowserInfo(info: EyesBrowserInfo): Applitools.DesktopBrowserInfo | Applitools.ChromeEmulationInfo {
+  if (!('chromeEmulationInfo' in info)) return info;
+  const { deviceName, screenOrientation } = info.chromeEmulationInfo;
+  return { chromeEmulationInfo: { deviceName: deviceName as Applitools.DeviceNamePlain, screenOrientation } };
+}
+
 /** Thrown when the package is not installed. */
 export class SdkMissing extends Error {}
 
@@ -85,7 +100,7 @@ export function loadEyesSdk(): EyesSdk {
     version: manifest.version ?? 'unknown',
     makeRunner: (mode, atOnce) => (mode === 'classic' ? new eyes.ClassicRunner() : new eyes.VisualGridRunner({ testConcurrency: atOnce })),
     makeTest: (runner, configuration) => {
-      const test = new eyes.Eyes(runner as Applitools.EyesRunner, configuration);
+      const test = new eyes.Eyes(runner as Applitools.EyesRunner, { ...configuration, browsersInfo: configuration.browsersInfo?.map(packageBrowserInfo) });
       return {
         open: (page) => test.open(page),
         check: (settings) => test.check(settings),

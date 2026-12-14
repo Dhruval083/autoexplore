@@ -103,6 +103,185 @@ busy indicators:
   });
 });
 
+describe('B-53 batch name and tags', () => {
+  const applitools = (extra: string) => config(`${MINIMAL}applitools:\n${extra}`);
+  it('B-53 default to an empty batch name and no tags', () => {
+    expect(config(MINIMAL).config?.applitools).toMatchObject({ batchName: '', tags: {} });
+    const sample = loadWorkspace(sampleWorkspace, {});
+    expect(sample.config.applitools.batchName).toBe('');
+    expect(sample.config.applitools.tags).toEqual({});
+  });
+  it('B-53 reads tags as a map or as a list of Key=Value', () => {
+    const map = applitools("  batch name: SG_ABC1_205\n  tags:\n    Country: SG\n    Build: 205\n").config;
+    expect(map?.applitools.batchName).toBe('SG_ABC1_205');
+    expect(map?.applitools.tags).toEqual({ Country: 'SG', Build: '205' });
+    const list = applitools('  tags: [Country=SG, Release=R1]\n').config;
+    expect(list?.applitools.tags).toEqual({ Country: 'SG', Release: 'R1' });
+  });
+  it('B-53 tags with nothing after it is an empty map', () => {
+    expect(applitools('  tags:\n').config?.applitools.tags).toEqual({});
+  });
+  it('B-53 reads tags written as one text split on semicolons', () => {
+    expect(applitools('  tags: Country=SG; Release=R1\n').config?.applitools.tags).toEqual({ Country: 'SG', Release: 'R1' });
+    const { config: settings, problems } = applitools('  tags: Country=SG; Release\n');
+    expect(settings).toBeUndefined();
+    const found = problems.map((problem) => formatProblem(problem, 'config'));
+    expect(found.some((line) => line.startsWith('config, line 6: ') && line.includes(' is not a tag.'))).toBe(true);
+  });
+  it('B-53 refuses a tag that is not Key=Value, with its line', () => {
+    for (const bad of ['[Country]', '[Country=]']) {
+      const { config: settings, problems } = applitools(`  tags: ${bad}\n`);
+      expect(settings).toBeUndefined();
+      const found = problems.map((problem) => formatProblem(problem, 'config'));
+      expect(found.some((line) => line.startsWith('config, line 6: ') && line.includes(' is not a tag. Write it like "Country: SG" under tags, or "Country=SG" in a list'))).toBe(true);
+    }
+  });
+  it('B-53 the init template loads clean with an empty batch name and no tags', () => {
+    const folder = tempFolder();
+    createWorkspace(folder);
+    const workspace = loadWorkspace(folder, {});
+    expect(workspace.config.applitools.batchName).toBe('');
+    expect(workspace.config.applitools.tags).toEqual({});
+    expect(readFileSync(path.join(folder, 'autoexplore.config.yaml'), 'utf8')).toMatch(/batch name: ''[\s\S]*tags: \{\}/);
+  });
+});
+
+describe('B-54 phones and tablets in browsers', () => {
+  const applitools = (extra: string) => config(`${MINIMAL}applitools:\n${extra}`);
+  const lines = (problems: Parameters<typeof formatProblem>[0][]) => problems.map((problem) => formatProblem(problem, 'config'));
+  const expectedList = [
+    { name: 'chrome', width: 1440, height: 900 },
+    { name: 'chrome', width: 1280, height: 720 },
+    { name: 'chrome', width: 768, height: 1024 },
+    { name: 'firefox', width: 1440, height: 900 },
+    { name: 'firefox', width: 1280, height: 720 },
+    { name: 'firefox', width: 768, height: 1024 },
+    { name: 'edge', width: 1440, height: 900 },
+    { name: 'edge', width: 1280, height: 720 },
+    { name: 'edge', width: 768, height: 1024 },
+    { device: 'iPad', orientation: 'portrait' },
+    { device: 'iPhone XS', orientation: 'portrait' },
+    { device: 'Pixel 5', orientation: 'portrait' },
+  ];
+
+  it('B-54 reads devices in both orientations, in any case and spacing, portrait by default, mixed with desktop entries', () => {
+    const { config: settings, problems } = applitools(
+      '  browsers: [iPad portrait, iPad landscape, "iphone  xs LANDSCAPE", Pixel 5, "  GALAXY s20   Portrait ", chrome 1440 x 900, EDGE 768 x 1024]\n',
+    );
+    expect(problems).toEqual([]);
+    expect(settings?.applitools.browsers).toEqual([
+      { device: 'iPad', orientation: 'portrait' },
+      { device: 'iPad', orientation: 'landscape' },
+      { device: 'iPhone XS', orientation: 'landscape' },
+      { device: 'Pixel 5', orientation: 'portrait' },
+      { device: 'Galaxy S20', orientation: 'portrait' },
+      { name: 'chrome', width: 1440, height: 900 },
+      { name: 'edge', width: 768, height: 1024 },
+    ]);
+  });
+
+  it('B-54 refuses a wrong device with its line, the new message and the closest name', () => {
+    const { config: settings, problems } = applitools('  browsers:\n    - chrome 1440 x 900\n    - iPhone XS Maxx portrait\n');
+    expect(settings).toBeUndefined();
+    const found = lines(problems);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(/^config, line 8: setting "applitools > browsers": "iPhone XS Maxx portrait" is not a browser or a device\. Write a browser and size like "chrome 1440 x 900" \(/);
+    expect(found[0]).toContain('or a phone or tablet like "iPhone XS portrait" or "iPad landscape".');
+    expect(found[0]).toContain('Did you mean "iPhone XS Max"?');
+    expect((found[0] ?? '').endsWith('Did you mean "iPhone XS Max"?')).toBe(true);
+  });
+
+  it('B-54 gives no did-you-mean for a word with no close match', () => {
+    const { config: settings, problems } = applitools('  browsers: [zzzzqqqq landscape]\n');
+    expect(settings).toBeUndefined();
+    const found = lines(problems);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(/^config, line 6: setting "applitools > browsers": "zzzzqqqq landscape" is not a browser or a device\./);
+    expect(found[0]).not.toContain('Did you mean');
+    expect((found[0] ?? '').endsWith('or "iPad landscape".')).toBe(true);
+    expect((found[0] ?? '').endsWith('..')).toBe(false);
+  });
+
+  it('B-54 an unknown browser word with a size keeps the old message', () => {
+    const { config: settings, problems } = applitools('  browsers: [netscape 1440 x 900]\n');
+    expect(settings).toBeUndefined();
+    const found = lines(problems);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('config, line 6: setting "applitools > browsers": "netscape 1440 x 900" is not a browser and size.');
+    expect(found[0]).not.toContain('not a browser or a device');
+  });
+
+  it('B-54 environment name works with one device, and is refused with a device plus a desktop entry', () => {
+    const one = applitools('  environment name: figmaDesktop\n  browsers: [iPad portrait]\n');
+    expect(one.problems).toEqual([]);
+    expect(one.config?.applitools.environmentName).toBe('figmaDesktop');
+    expect(one.config?.applitools.browsers).toEqual([{ device: 'iPad', orientation: 'portrait' }]);
+    const two = applitools('  environment name: figmaDesktop\n  browsers: [iPad portrait, chrome 1440 x 900]\n');
+    expect(two.config).toBeUndefined();
+    expect(lines(two.problems).some((line) => line.includes('"applitools > environment name" works only with one browser'))).toBe(true);
+  });
+
+  it('B-54 left-out browsers is one chrome 1440 x 900 and left-out at once is 5', () => {
+    const settings = config(MINIMAL).config?.applitools;
+    expect(settings?.browsers).toEqual([{ name: 'chrome', width: 1440, height: 900 }]);
+    expect(settings?.atOnce).toBe(5);
+  });
+
+  it('B-54 the init template loads clean with the owner\'s 12 browsers, at once 15 and no environment name', () => {
+    const folder = tempFolder();
+    createWorkspace(folder);
+    const workspace = loadWorkspace(folder, {});
+    expect(workspace.config.applitools.browsers).toEqual(expectedList);
+    expect(workspace.config.applitools.atOnce).toBe(15);
+    expect(workspace.config.applitools.environmentName).toBe('');
+    expect(readFileSync(path.join(folder, 'autoexplore.config.yaml'), 'utf8')).toMatch(/environment name: ''/);
+  });
+
+  it('B-54 the starter login flow has the owner\'s steps, uses the secret username, and lints with one warning', () => {
+    const folder = tempFolder();
+    createWorkspace(folder);
+    const workspace = loadWorkspace(folder, {});
+    const file = path.join(folder, 'journeys', 'common', 'login.yaml');
+    const linted = lintFile(file, workspace);
+    const journey = linted.parsed.journey;
+    expect(journey?.title).toBe('Login');
+    const raw = (step: { targets: Array<{ target: { raw: string } }> }) => step.targets.map((target) => target.target.raw);
+    const steps = (journey?.steps ?? []).map((step) => ({ command: step.command, name: step.name, targets: raw(step), details: step.details }));
+    expect(steps).toEqual([
+      { command: 'open', name: '/', targets: [], details: {} },
+      { command: 'on screen', name: 'Login', targets: [], details: { route: '/auth' } },
+      { command: 'fill', name: 'Username', targets: ['testid=login-form-email-input'], details: { with: '${login.username}' } },
+      { command: 'fill', name: 'Password', targets: ['testid=login-form-password-input'], details: { with: '${login.password}' } },
+      { command: 'click', name: 'Log in', targets: ['testid=login-form-login-button'], details: {} },
+      { command: 'on screen', name: 'Authentication type', targets: ['dialog'], details: {} },
+      { command: 'fill', name: 'One-time password', targets: ['dialog > otp[1]'], details: { with: '123124' } },
+      { command: 'click', name: 'Submit', targets: ['dialog > button[1]', 'text=Submit'], details: {} },
+      { command: 'on screen', name: 'Home', targets: [], details: { route: '/accountsDashboard' } },
+    ]);
+    const withs = steps.map((step) => step.details['with']).filter((value) => value !== undefined);
+    expect(withs).toContain('${login.username}');
+    expect(withs.filter((value) => !/^\$\{login\./.test(value!))).toEqual(['123124']);
+    expect(linted.problems.filter((problem) => problem.severity === 'error')).toEqual([]);
+    const warnings = linted.problems.filter((problem) => problem.severity === 'warning');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.message).toContain('text=Submit');
+  });
+
+  it('B-54 the starter go-home flow clicks Accounts and lints with no problem', () => {
+    const folder = tempFolder();
+    createWorkspace(folder);
+    const workspace = loadWorkspace(folder, {});
+    const linted = lintFile(path.join(folder, 'journeys', 'common', 'go-home.yaml'), workspace);
+    expect(linted.parsed.journey?.title).toBe('Go home');
+    const steps = (linted.parsed.journey?.steps ?? []).map((step) => ({ command: step.command, name: step.name, targets: step.targets.map((target) => target.target.raw), details: step.details }));
+    expect(steps).toEqual([
+      { command: 'click', name: 'Accounts', targets: ['testid=navbar-link-accounts'], details: {} },
+      { command: 'on screen', name: 'Home', targets: [], details: { route: '/accountsDashboard' } },
+    ]);
+    expect(linted.problems).toEqual([]);
+  });
+});
+
 describe('a workspace on disk', () => {
   it('is created by init with files that load and lint cleanly, and is never overwritten', () => {
     const folder = tempFolder();

@@ -1369,23 +1369,26 @@ also sends a visual check. The names and settings follow the team's standard (DE
   - `ultrafast grid` (default, owner decision D-41; the team's own tests use it). The SDK
     captures a DOM snapshot of the page (HTML, CSS and the other page resources) and uploads
     it. Applitools draws the page on its own servers, once for each browser and size listed
-    under `applitools: browsers`, and makes the checkpoint there.
+    under `applitools: browsers`, and makes the checkpoint there. An entry can also be a
+    phone or tablet, such as `iPhone XS portrait`: the page is then drawn in Chrome set up as
+    that device (B-54). Layout written in CSS adapts to the device; layout the app picks in
+    JavaScript from the window width stays as the laptop drew it.
   - `classic`. The picture is taken in the laptop's browser, at the configured window size,
     and the picture is uploaded.
   A baseline made in one mode should be compared in the same mode.
 - In both modes a local screenshot is saved for the run report, first; then the visual check
   is sent.
-- **One Applitools batch per journey, one Applitools test per `snapshot` step** (B-46):
+- **One Applitools batch per journey (or one for the whole run when `batch name` is set, B-53), one Applitools test per `snapshot` step** (B-46):
 
   | Applitools field | Value | Example |
   |---|---|---|
-  | Batch name | the journey's title, special characters removed, spaces as `_`, then `_<platform>` | `Pay_to_cards_happy_Web` |
-  | Sequence name | `autoExplore_<application name>` | `autoExplore_payOrTransfer` |
+  | Batch name | the journey's title, special characters removed, spaces as `_`, then `_<platform>`. With `batch name` set, that name for one batch holding the whole run (B-53) | `Pay_to_cards_happy_Web`, `SG_ABC1_205` |
+  | Sequence name | `autoExplore_<application name>`; with `batch name` set, `autoExplore_<platform>` | `autoExplore_payOrTransfer` |
   | Application name | the journey's area (first folder under `generated/` or `manual/`) looked up in `app names`; otherwise the area's words in camelCase; outside an area, `app name` | `payOrTransfer` |
   | Test name | journey title and snapshot name, each in camelCase, joined by `_`; 2, 3 … for a repeat in one journey. `test names: screen only` leaves out the journey | `payToCardsHappy_transferResultPayNow` |
-  | Baseline environment name | `environment name`, or the browser and its size | `chrome1440x900` |
+  | Baseline environment name | `environment name`, or the browser and its size, or the device and its orientation (B-54) | `chrome1440x900`, `iPhoneXS_portrait` |
   | Branch | `branch`, when set | none |
-  | Properties | `Platform` and `Application Name` | `Web`, `payOrTransfer` |
+  | Properties | `Platform` and `Application Name`, then each of `tags`; a tag of the same name replaces a built-in one (B-53) | `Web`, `payOrTransfer`, `Country=SG` |
   | Match level, page | `match level` (default `Layout`), always the full page | |
   | Accessibility | `accessibility` (default `WCAG 2.1 AA`, or `no`) | |
   | New tests | saved as the baseline when `save new tests: yes` (default) | |
@@ -1396,7 +1399,9 @@ also sends a visual check. The names and settings follow the team's standard (DE
   capital.
 - In the Ultrafast Grid every browser in `browsers` gets its own Applitools test with its own
   baseline environment name, so baselines of two browsers never mix. `environment name` is
-  allowed only with one browser.
+  allowed only with one browser. A device's environment name is its name's letters and
+  digits, `_` and the orientation: `iPhoneXS_portrait` (B-54). Every `snapshot` step is sent
+  once per entry, so a long list makes a run take longer.
 - With the Ultrafast Grid the result of a check arrives after Applitools has drawn the page.
   The runner does not wait for it after each journey. It collects all results at the end of
   the run, and before a pause, and then fills in the "visual differences" section of the
@@ -1588,7 +1593,19 @@ run:
 applitools:                  # names and sources: section 12 and DECISIONS B-46
   enabled: no
   mode: ultrafast grid       # or: classic (picture taken on the laptop)
-  browsers: [chrome 1440 x 900]   # ultrafast grid only; classic uses the laptop's browser
+  browsers:                  # ultrafast grid only; classic uses the laptop's browser
+    - chrome 1440 x 900      # a browser (chrome, firefox, safari, edge) and its size
+    - chrome 1280 x 720
+    - chrome 768 x 1024
+    - firefox 1440 x 900
+    - firefox 1280 x 720
+    - firefox 768 x 1024
+    - edge 1440 x 900
+    - edge 1280 x 720
+    - edge 768 x 1024
+    - iPad portrait          # or a phone or tablet, portrait or landscape (B-54)
+    - iPhone XS portrait
+    - Pixel 5 portrait
   server url: https://eyesapi.applitools.com   # APPLITOOLS_SERVER_URL wins
   team: playground           # picks the key in ~/.netrc when APPLITOOLS_API_KEY is not set
   platform: Web              # in batch names and the Platform property
@@ -1598,17 +1615,20 @@ applitools:                  # names and sources: section 12 and DECISIONS B-46
   test names: journey and screen   # or: screen only
   environment name: ''       # empty: the browser and its size, like chrome1440x900
   branch: ''                 # empty: no branch
+  batch name: ''             # empty: one batch per journey. Set, like SG_ABC1_205: one batch for the run (B-53)
+  tags: {}                   # Applitools properties: Country: SG lines, [Country=SG, Release=R1], or Country=SG; Release=R1
   match level: Layout
   accessibility: no         # or: WCAG 2.1 AA, WCAG 2.1 AAA, WCAG 2.0 AA, WCAG 2.0 AAA
   save new tests: yes        # a test with no baseline becomes the baseline
-  at once: 5                 # Ultrafast Grid tests drawn at the same time
+  at once: 15                # Ultrafast Grid tests drawn at the same time
 ```
 
-These are the values `autoexplore init` writes (B-51), except that it writes `app name: My app`
-and an empty `app names: {}`. Every setting except the three under
+These are the values `autoexplore init` writes (B-51, B-54), except that it writes
+`app name: My app` and an empty `app names: {}`. Every setting except the three under
 `app` that name the address, the login page and the home page can be left out; the values shown
-above are then used, except three: `first visit to an area` is then 60 seconds, `accessibility`
-is WCAG 2.1 AA and `app name` is AutoExplore. A setting the tool does not know
+above are then used, except five: `first visit to an area` is then 60 seconds, `accessibility`
+is WCAG 2.1 AA, `app name` is AutoExplore, `browsers` is `[chrome 1440 x 900]` and
+`at once` is 5. A setting the tool does not know
 is refused with its line number and the closest known name. Times are written as `300 ms`,
 `15 seconds` or `5 minutes`.
 

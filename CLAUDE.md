@@ -31,7 +31,7 @@ the owner asked that `init` write their own defaults and a sample `.env` (B-51) 
 README be rewritten in their order for first-time users. The same day the owner saw journeys
 that went back from the review screen and never confirmed: B-52 cuts ways back out of
 journeys, takes every journey through a form on to the end of its flow, and snapshots each
-filled form. After those, the owner reruns step 4 again, then steps 5 to 7, then Phase 6. The "back and continue" observation
+filled form. Then the owner asked for the Applitools batch name and tags as settings (B-53), and for phones and tablets in `browsers`, with `init` writing their browser list and their login and way home (B-54). After those, the owner reruns step 4 again, then steps 5 to 7, then Phase 6. The "back and continue" observation
 that was on hold is this case (B-52).** Push nothing to GitHub until the owner asks.** The owner approved the plan on 7 Dec
 2026 after reviewing every document.
 `docs/PLAN.md` shows the current phase. Do not start a phase before the one before it meets

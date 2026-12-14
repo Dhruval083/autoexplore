@@ -1,11 +1,13 @@
 // B-46: Applitools names, settings, results, config and the doctor check, with a fake SDK. No browser, no network.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseConfig, type Config } from '../src/core/config/config.js';
+import { APPLITOOLS_DEVICES } from '../src/core/config/devices.js';
 import { readYaml } from '../src/core/yaml/read.js';
 import {
   ApplitoolsScreenshots,
@@ -20,6 +22,7 @@ import {
   checkBrowsers,
   envPlaceholders,
   environmentName,
+  gridBrowserInfo,
   kerberosLoadProblem,
   LocalScreenshots,
   netrcPassword,
@@ -27,6 +30,7 @@ import {
   readEnvFile,
   redactor,
   TestNames,
+  testProperties,
   unpackTgz,
   visualProviderFor,
   type EyesSdk,
@@ -48,6 +52,31 @@ function tempFolder(): string {
 }
 afterEach(() => {
   for (const folder of temp.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+describe('B-53 testProperties', () => {
+  it('B-53 gives only Platform and Application Name without tags', () => {
+    expect(testProperties('demoApp', { platform: 'Web', tags: {} })).toEqual([
+      { name: 'Platform', value: 'Web' },
+      { name: 'Application Name', value: 'demoApp' },
+    ]);
+  });
+  it('B-53 puts the tags after the built-in ones, in order', () => {
+    expect(testProperties('demoApp', { platform: 'Web', tags: { Country: 'SG', Release: 'R1' } })).toEqual([
+      { name: 'Platform', value: 'Web' },
+      { name: 'Application Name', value: 'demoApp' },
+      { name: 'Country', value: 'SG' },
+      { name: 'Release', value: 'R1' },
+    ]);
+  });
+  it('B-53 a tag named platform (lower case) replaces Platform', () => {
+    const properties = testProperties('demoApp', { platform: 'Web', tags: { platform: 'iOS' } });
+    expect(properties).toEqual([
+      { name: 'Application Name', value: 'demoApp' },
+      { name: 'platform', value: 'iOS' },
+    ]);
+    expect(properties.some((property) => property.value === 'Web')).toBe(false);
+  });
 });
 
 describe('B-46 names', () => {
@@ -493,5 +522,73 @@ describe('B-47 macOS refusal', () => {
     });
     expect(result.status).toBe('problem');
     expect(result.fix).toContain('xattr -dr com.apple.quarantine node_modules/kerberos');
+  });
+});
+
+describe('B-54 devices', () => {
+  const require = createRequire(import.meta.url);
+  const packageMain = require.resolve('@applitools/eyes-playwright');
+  const packageExports = require(packageMain) as Record<string, unknown>;
+
+  /** The installed package's DeviceName values (from the package itself, or from @applitools/eyes it builds on). */
+  function packageDeviceNames(): string[] {
+    let deviceName = packageExports['DeviceName'] as Record<string, string> | undefined;
+    if (deviceName === undefined) deviceName = (createRequire(packageMain)('@applitools/eyes') as { DeviceName?: Record<string, string> }).DeviceName;
+    expect(deviceName).toBeDefined();
+    return Object.values(deviceName!);
+  }
+
+  it('B-54 the copied device list equals the installed package\'s DeviceName values', () => {
+    const fromPackage = [...new Set(packageDeviceNames())].sort();
+    expect(fromPackage.length).toBeGreaterThan(50);
+    expect(new Set(APPLITOOLS_DEVICES).size).toBe(APPLITOOLS_DEVICES.length);
+    expect([...APPLITOOLS_DEVICES].sort()).toEqual(fromPackage);
+  });
+
+  it('B-54 environmentName of a device is its letters and digits, an underscore and the orientation', () => {
+    expect(environmentName({ device: 'iPhone XS', orientation: 'portrait' }, '')).toBe('iPhoneXS_portrait');
+    expect(environmentName({ device: 'iPad', orientation: 'landscape' }, '')).toBe('iPad_landscape');
+    expect(environmentName({ device: 'iPhone 5/SE', orientation: 'portrait' }, '')).toBe('iPhone5SE_portrait');
+    expect(environmentName({ device: 'Pixel 5', orientation: 'landscape' }, '')).toBe('Pixel5_landscape');
+  });
+
+  it('B-54 a configured environment name wins over a device name, and desktop names are unchanged', () => {
+    expect(environmentName({ device: 'iPad', orientation: 'portrait' }, 'figmaDesktop')).toBe('figmaDesktop');
+    expect(environmentName({ name: 'chrome', width: 1440, height: 900 }, '')).toBe('chrome1440x900');
+    expect(environmentName({ name: 'edge', width: 768, height: 1024 }, '')).toBe('edge768x1024');
+    expect(environmentName({ name: 'chrome', width: 1, height: 2 }, 'figmaDesktop')).toBe('figmaDesktop');
+  });
+
+  it('B-54 gridBrowserInfo: a desktop browser keeps its size, edge becomes edgechromium, a device becomes chromeEmulationInfo', () => {
+    expect(gridBrowserInfo({ name: 'chrome', width: 1440, height: 900 })).toEqual({ name: 'chrome', width: 1440, height: 900 });
+    expect(gridBrowserInfo({ name: 'firefox', width: 1280, height: 720 })).toEqual({ name: 'firefox', width: 1280, height: 720 });
+    expect(gridBrowserInfo({ name: 'edge', width: 768, height: 1024 })).toEqual({ name: 'edgechromium', width: 768, height: 1024 });
+    expect(gridBrowserInfo({ device: 'iPhone XS', orientation: 'landscape' })).toEqual({
+      chromeEmulationInfo: { deviceName: 'iPhone XS', screenOrientation: 'landscape' },
+    });
+  });
+
+  it('B-54 classic mode with devices in browsers still draws only the laptop\'s chrome at the window size', () => {
+    const classic = configOf('browser:\n  window size: 1280 x 800\napplitools:\n  mode: classic\n  browsers: [iPad portrait, iPhone XS landscape]\n');
+    expect(classic.applitools.browsers).toHaveLength(2);
+    expect(checkBrowsers(classic)).toEqual([{ name: 'chrome', width: 1280, height: 800 }]);
+    expect(environmentName(checkBrowsers(classic)[0]!, '')).toBe('chrome1280x800');
+    const grid = configOf('applitools:\n  browsers: [chrome 1440 x 900, iPad landscape]\n');
+    expect(checkBrowsers(grid).map((browser) => environmentName(browser, ''))).toEqual(['chrome1440x900', 'iPad_landscape']);
+  });
+
+  it('B-54 the real package accepts the device shape gridBrowserInfo gives, offline', () => {
+    const { Configuration, Eyes, ClassicRunner } = packageExports as unknown as {
+      Configuration: new (config: unknown) => { getBrowsersInfo(): unknown[] };
+      Eyes: new (runner: unknown, config: unknown) => { getConfiguration(): { getBrowsersInfo(): unknown[] } };
+      ClassicRunner: new () => unknown;
+    };
+    const info = [
+      gridBrowserInfo({ name: 'edge', width: 1440, height: 900 }),
+      gridBrowserInfo({ device: 'iPhone XS', orientation: 'portrait' }),
+      gridBrowserInfo({ device: 'Pixel 5', orientation: 'landscape' }),
+    ];
+    expect(new Configuration({ browsersInfo: info }).getBrowsersInfo()).toEqual(info);
+    expect(new Eyes(new ClassicRunner(), { browsersInfo: info }).getConfiguration().getBrowsersInfo()).toEqual(info);
   });
 });

@@ -5,6 +5,7 @@ import { hasErrors, type Problem } from '../problems.js';
 import { parseTarget, type Target } from '../selectors/grammar.js';
 import { didYouMean, parseDuration, parseYesNo } from '../text.js';
 import type { YamlFile } from '../yaml/read.js';
+import { APPLITOOLS_DEVICES } from './devices.js';
 
 export interface Config {
   app: {
@@ -33,7 +34,7 @@ export interface Config {
   applitools: {
     enabled: boolean;
     mode: 'ultrafast grid' | 'classic';
-    /** Browsers Applitools draws the page in. Ultrafast Grid only; classic uses the laptop's browser. */
+    /** Browsers and devices Applitools draws the page in. Ultrafast Grid only; classic uses the laptop's browser. */
     browsers: ApplitoolsBrowser[];
     /** Used when APPLITOOLS_SERVER_URL is not set. */
     serverUrl: string;
@@ -50,6 +51,10 @@ export interface Config {
     environmentName: string;
     /** Empty: no branch. */
     branch: string;
+    /** Empty: one batch per journey, named after it. Set: one batch of this name for the whole run (B-53). */
+    batchName: string;
+    /** Properties sent with every test, after `Platform` and `Application Name`; one of the same name replaces it (B-53). */
+    tags: Record<string, string>;
     matchLevel: ApplitoolsMatchLevel;
     /** null when switched off. */
     accessibility: { level: 'AA' | 'AAA'; guidelinesVersion: 'WCAG_2_0' | 'WCAG_2_1' } | null;
@@ -59,11 +64,25 @@ export interface Config {
   };
 }
 
-export interface ApplitoolsBrowser {
+/** One entry of `applitools: browsers`: a desktop browser at a size, or a phone or tablet (B-54). */
+export type ApplitoolsBrowser = ApplitoolsDesktop | ApplitoolsDevice;
+
+export interface ApplitoolsDesktop {
   /** As written in the config, lower case: `chrome`, `firefox`, `safari`, `edge`. */
   name: string;
   width: number;
   height: number;
+}
+
+/** A phone or tablet, drawn by the Ultrafast Grid in Chrome set up as that device (B-54). */
+export interface ApplitoolsDevice {
+  /** The grid's own spelling, from APPLITOOLS_DEVICES: `iPhone XS`, `iPad`, `Pixel 5`. */
+  device: string;
+  orientation: 'portrait' | 'landscape';
+}
+
+export function isApplitoolsDevice(browser: ApplitoolsBrowser): browser is ApplitoolsDevice {
+  return 'device' in browser;
 }
 
 export type ApplitoolsMatchLevel = 'Strict' | 'Layout' | 'Content' | 'IgnoreColors' | 'Exact' | 'Dynamic';
@@ -139,14 +158,33 @@ const optionalText = z
   .union([z.string(), z.null()])
   .transform((text) => (text ?? '').trim());
 
-const applitoolsBrowser = z.string().transform((text, check: Check) => {
-  const match = /^([a-z][a-z-]*)\s+(\d{3,5})\s*[x×]\s*(\d{3,5})$/i.exec(text.trim());
-  const name = match?.[1]?.toLowerCase() ?? '';
-  if (!match || !APPLITOOLS_BROWSERS.includes(name)) {
-    check.addIssue({ code: 'custom', message: `"${text}" is not a browser and size. Write it like "chrome 1440 x 900"; the browser is one of ${APPLITOOLS_BROWSERS.join(', ')}` });
+/** How a device name is compared: `iphone  xs` is `iPhone XS`. */
+const deviceKey = (text: string): string => text.trim().replace(/\s+/g, ' ').toLowerCase();
+const DEVICES = new Map(APPLITOOLS_DEVICES.map((name) => [deviceKey(name), name]));
+
+/** `chrome 1440 x 900`, or a phone or tablet: `iPhone XS portrait`, `iPad landscape`, `Pixel 5` (B-54). */
+const applitoolsBrowser = z.string().transform((text, check: Check): ApplitoolsBrowser => {
+  const written = text.trim();
+  const sized = /^([a-z][a-z-]*)\s+(\d{3,5})\s*[x×]\s*(\d{3,5})$/i.exec(written);
+  if (sized) {
+    const name = (sized[1] ?? '').toLowerCase();
+    if (!APPLITOOLS_BROWSERS.includes(name)) {
+      check.addIssue({ code: 'custom', message: `"${text}" is not a browser and size. Write it like "chrome 1440 x 900"; the browser is one of ${APPLITOOLS_BROWSERS.join(', ')}` });
+      return z.NEVER;
+    }
+    return { name, width: Number(sized[2]), height: Number(sized[3]) };
+  }
+  const turned = /^(.*?)\s+(portrait|landscape)$/i.exec(written);
+  const named = turned ? (turned[1] ?? '') : written;
+  const device = DEVICES.get(deviceKey(named));
+  if (device === undefined) {
+    check.addIssue({
+      code: 'custom',
+      message: `"${text}" is not a browser or a device. Write a browser and size like "chrome 1440 x 900" (${APPLITOOLS_BROWSERS.join(', ')}), or a phone or tablet like "iPhone XS portrait" or "iPad landscape".${didYouMean(named.trim(), APPLITOOLS_DEVICES)}`,
+    });
     return z.NEVER;
   }
-  return { name, width: Number(match[2]), height: Number(match[3]) };
+  return { device, orientation: (turned?.[2] ?? 'portrait').toLowerCase() as ApplitoolsDevice['orientation'] };
 });
 
 const matchLevel = z.string().transform((text, check: Check) => {
@@ -167,6 +205,39 @@ const accessibility = z.string().transform((text, check: Check) => {
   }
   return { level: (match[2] as string).toUpperCase() as 'AA' | 'AAA', guidelinesVersion: match[1] === '1' ? ('WCAG_2_1' as const) : ('WCAG_2_0' as const) };
 });
+
+/**
+ * Applitools properties (B-53): `Country: SG` lines, a list of `Country=SG` texts, or one text
+ * `Country=SG; Release=R1` as the team's standard writes them. Nothing after `tags:` is none.
+ */
+const tags = z
+  .union([z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])), z.array(z.union([z.string(), z.number()])), z.string(), z.null()])
+  .transform((value, check: Check) => {
+    const split = (entry: string | number): [string, string, string] => {
+      const text = String(entry);
+      const at = text.indexOf('=');
+      return at < 0 ? [text, '', text] : [text.slice(0, at), text.slice(at + 1), text];
+    };
+    let pairs: Array<[string, string, string]>;
+    if (value === null) pairs = [];
+    else if (typeof value === 'string') {
+      pairs = value
+        .split(';')
+        .map((part) => part.trim())
+        .filter((part) => part !== '')
+        .map(split);
+    } else if (Array.isArray(value)) pairs = value.map(split);
+    else pairs = Object.entries(value).map(([key, text]) => [key, String(text), `${key}: ${String(text)}`]);
+    const result: Record<string, string> = {};
+    for (const [key, text, written] of pairs) {
+      if (key.trim() === '' || key.includes('=') || text.trim() === '') {
+        check.addIssue({ code: 'custom', message: `"${written}" is not a tag. Write it like "Country: SG" under tags, or "Country=SG" in a list` });
+        return z.NEVER;
+      }
+      result[key.trim()] = text.trim();
+    }
+    return result;
+  });
 
 /** Names that go into Applitools: no spaces (the team's standard). */
 const plainName = z.string().transform((text, check: Check) => {
@@ -243,6 +314,8 @@ const schema = z.strictObject({
       'test names': oneOf(['journey and screen', 'screen only']).default('journey and screen'),
       'environment name': optionalText.default(''),
       branch: optionalText.default(''),
+      'batch name': optionalText.default(''),
+      tags: tags.default({}),
       'match level': matchLevel.default('Layout'),
       accessibility: accessibility.prefault('WCAG 2.1 AA'),
       'save new tests': yesNo.default(true),
@@ -258,7 +331,7 @@ const KNOWN_KEYS = [
   'targets', 'write fallbacks', 'timeouts', 'step', 'first visit to an area', 'settle quiet time',
   'busy indicators', 'run', 'one at a time', 'reuse login across journeys', 'save a trace on failure',
   'applitools', 'enabled', 'mode', 'browsers', 'server url', 'team', 'platform', 'app name', 'app names', 'test names',
-  'environment name', 'branch', 'match level', 'accessibility', 'save new tests', 'at once',
+  'environment name', 'branch', 'batch name', 'tags', 'match level', 'accessibility', 'save new tests', 'at once',
 ];
 
 export interface LoadedConfig {
@@ -294,7 +367,9 @@ export function parseConfig(yaml: YamlFile): LoadedConfig {
       } else if (issue.code === 'invalid_type') {
         problems.push({ file: yaml.file, line: yaml.lineAt(path), severity: 'error', message: `the setting "${name}" is not written the way it is expected. See docs/ARCHITECTURE.md, section 15.` });
       } else {
-        problems.push({ file: yaml.file, line: yaml.lineAt(path), severity: 'error', message: `setting "${name}": ${issue.message}.` });
+        // A message that already ends a sentence (with a did-you-mean question, B-54) gets no second stop.
+        const ended = /[.?!]$/.test(issue.message) ? issue.message : `${issue.message}.`;
+        problems.push({ file: yaml.file, line: yaml.lineAt(path), severity: 'error', message: `setting "${name}": ${ended}` });
       }
     }
     return { raw, problems };
@@ -332,6 +407,8 @@ export function parseConfig(yaml: YamlFile): LoadedConfig {
       testNames: data.applitools['test names'],
       environmentName: data.applitools['environment name'],
       branch: data.applitools.branch,
+      batchName: data.applitools['batch name'],
+      tags: data.applitools.tags,
       matchLevel: data.applitools['match level'],
       accessibility: data.applitools.accessibility,
       saveNewTests: data.applitools['save new tests'],

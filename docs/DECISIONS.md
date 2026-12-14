@@ -1256,6 +1256,95 @@ variant's review that goes on to the result, a way back with nothing after it wr
 journey, and the filled snapshot with its ignore lines. The owner's "back and continue"
 observation, on hold since Checkpoint B, is this case.
 
+### B-53 The Applitools batch name and tags can be set in the config (11 Dec 2026)
+
+The owner showed the team's proposed naming standard: a batch per build, named
+`[Country]_[ProjectCode]_[BuildNo]`, and tags as `Key=Value` pairs such as `Country=<code>`.
+They asked for both as settings. Team, application name (`app names`, `app name`), branch and
+test names were already settings (B-46).
+
+Two optional settings under `applitools:`, empty by default, so a config without them uploads
+exactly as before:
+
+- `batch name`: empty keeps one batch per journey, named after its title (B-46). When set,
+  every journey of one `run` goes into one batch of that name, such as `SG_ABC1_205`: one
+  batch id per run, its start time that of the run's first journey. Its sequence name is then
+  `autoExplore_<platform>`, the same for every build, so Applitools can follow the builds
+  over time. The text is sent as written, after trimming.
+- `tags`: properties sent with every test, written as a map (`Country: SG`), as a list of
+  `Key=Value` texts (`[Country=SG, Release=R1]`), or as one text the way the standard writes
+  them (`Country=SG; Release=R1`). Nothing after `tags:` means none. A key is text without
+  `=`; a value is any text. They come after the two built-in properties, `Platform` and `Application Name`, and
+  a tag with the same name replaces the built-in one, so `Platform: iOS` wins over `platform`.
+
+`autoexplore init` writes both lines, empty, with a comment. The values are never printed by
+`doctor`. Checks (B-53): `test/config.test.ts` (both forms of `tags`, the empty defaults,
+wrong entries refused with their line), `test/applitools.test.ts` (`testProperties`: the tags
+after the built-in properties, a same-named tag replacing one) and `e2e/habits/applitools.ts`
+(the provider with a stand-in SDK in a real browser: one batch per journey by default, one
+batch for the run when `batch name` is set, its sequence name, and the tags on every test).
+
+### B-54 Phones and tablets in `browsers`; init writes the owner's browser list and login (11 Dec 2026)
+
+The owner asked for phone and tablet support in `applitools: browsers`, written the way the
+team's Storybook config writes it (`iPad portrait`, `iPhone XS portrait`, `Pixel 5 portrait`).
+They also asked that `init` write their full browser list and `at once: 15`, on top of the
+B-51 and B-53 defaults, and that the starter `login.yaml` and `go-home.yaml` be the ones in
+their photos.
+
+- **A phone or tablet in `browsers`.** An entry is either a desktop browser and size, as
+  before (`chrome 1440 x 900`), or a device name followed, if wanted, by `portrait` or
+  `landscape` (portrait when left out). The device name is one of the Ultrafast Grid's
+  device names, such as `iPhone XS`, `iPad`, `Pixel 5` or `Galaxy S20`, in any case and with
+  any spacing. Core may not import the Applitools package, so the names are copied into
+  `core/config/devices.ts`, and `test/applitools.test.ts` keeps that copy equal to the
+  installed package's list: a package update that adds or drops a device fails the check
+  until the copy is updated. A name that is not in the list is refused with its line, the
+  closest name, and both ways of writing an entry.
+- **How a device is drawn.** The grid draws the page in Chrome set up as that device (the
+  package's `chromeEmulationInfo`). It is not Safari on a real iPhone; Applitools' real iOS
+  devices are left out until the team needs them. Like a desktop browser, each device is its
+  own Applitools test with its own baseline environment name: the device name's letters and
+  digits, `_` and the orientation, such as `iPhoneXS_portrait`, `iPad_portrait` and
+  `Pixel5_portrait`. Classic mode still uses only the laptop's browser.
+- **What a device picture can and cannot show.** The grid redraws the page captured in the
+  laptop's browser. Layout written in CSS (media queries, which is how Material UI's `sx`
+  breakpoints work) adapts to the device. Layout the app chooses in JavaScript from the
+  window width (`useMediaQuery`, a menu that becomes a drawer) stays as the laptop drew it.
+  Applitools can resize the laptop's browser to each width before it captures
+  (`layoutBreakpoints`); that is not switched on, because resizing during a journey can
+  change what the page holds. If the owner's phone pictures show the desktop menu, that is
+  the setting to add.
+- **Time.** Each entry is its own test, so every `snapshot` step is sent once per entry: with
+  12 entries, 12 times. The grid draws up to `at once` of them at the same time, but the
+  laptop prepares the page once per entry, so a run with 12 entries takes longer than a run
+  with one.
+- **init's browser list.** `chrome`, `firefox` and `edge`, each at `1440 x 900`,
+  `1280 x 720` and `768 x 1024`, then `iPad portrait`, `iPhone XS portrait` and
+  `Pixel 5 portrait`, with `at once: 15`. A config that leaves `browsers` or `at once` out
+  still gets `[chrome 1440 x 900]` and 5, so configs written before keep uploading as they
+  did. `environment name` stays empty: it is refused with more than one browser (B-46).
+- **init's login and way home**, from the owner's photos: open `/`, the login screen at
+  `/auth`, the username and password by their test ids (`login-form-email-input`,
+  `login-form-password-input`), the log in button (`login-form-login-button`), the
+  one-time password dialog (`dialog > otp[1]`), its Submit button (`dialog > button[1]`, then
+  `text=Submit` as a fallback), and the home screen at `/accountsDashboard`. The way home
+  clicks `testid=navbar-link-accounts`. Three changes from the photos: the screen is named
+  `Login` and the fields `Username` and `Password`, because the photo's labels carry the
+  bank's name, which is never written into this repository; and the username is
+  `${login.username}` from `secrets.local.yaml`, never a literal, like the password. The
+  one-time password `123124` is kept as the photo writes it, a test environment's fixed
+  code; if it should not sit in the file, a line `otp:` under `login:` in
+  `secrets.local.yaml` and `with: ${login.otp}` move it there. `text=Submit` gives one lint
+  warning (text works in one language only); lint still answers 0.
+
+Checks (B-54): `test/config.test.ts` (device entries in both orientations and any case, the
+default orientation, a wrong device name refused with the closest name and its line, the
+init template's list, `at once: 15`, and the starter login and way home), `test/applitools.test.ts`
+(the copied device list equals the package's, environment names of devices, desktop names
+unchanged) and `e2e/habits/applitools.ts` (the provider with a stand-in SDK sends a device as
+`chromeEmulationInfo` with its own baseline environment name, and desktop entries as before).
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |

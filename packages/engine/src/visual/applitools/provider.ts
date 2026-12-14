@@ -1,14 +1,15 @@
 // The Applitools provider (docs/ARCHITECTURE.md, section 12; DECISIONS B-46). Every picture is
-// saved locally first; then, for a `snapshot` in a journey, one Applitools test is opened,
-// checked and closed without waiting. One batch per journey. The results are collected at the
+// saved locally first; then, for a `snapshot` in a journey, one Applitools test per browser or
+// device in the config (B-54) is opened, checked and closed without waiting. One batch per journey, or one for the run when the config
+// names it (B-53). The results are collected at the
 // end of the run, or before a pause. An upload error never fails a journey: it is a remark;
 // after an error that would repeat on every picture, nothing more is sent in the run.
 import { randomUUID } from 'node:crypto';
-import type { Config, VisualRecord, VisualResult } from '../../core/index.js';
+import type { ApplitoolsBrowser, Config, VisualRecord, VisualResult } from '../../core/index.js';
 import { LocalScreenshots } from '../local.js';
 import type { CaptureJourney, CaptureOutcome, CaptureRequest, VisualProvider } from '../provider.js';
 import { ensureKerberos, kerberosLoadProblem, kerberosLoads } from './kerberos.js';
-import { applicationName, areaFolder, batchName, checkBrowsers, environmentName, gridBrowserName, TestNames } from './names.js';
+import { applicationName, areaFolder, batchName, checkBrowsers, environmentName, gridBrowserInfo, TestNames, testProperties } from './names.js';
 import { loadEyesSdk, type EyesConfiguration, type EyesRunner, type EyesSdk, type EyesTestResult } from './sdk.js';
 import { applitoolsSettings, exportProxyAuth, redactor, type ApplitoolsSettings, type SettingsSources } from './settings.js';
 
@@ -80,6 +81,8 @@ export class ApplitoolsScreenshots implements VisualProvider {
   private stopped?: string;
   private errorsInARow = 0;
   private readonly batches = new Map<string, JourneyBatch>();
+  /** The one batch of the whole run, when the config names it (`batch name`, B-53). */
+  private runBatch?: EyesConfiguration['batch'];
   private results: VisualResult[] = [];
   private pending: Array<{ base: Base; result: Promise<VisualResult[]> }> = [];
   /** Hides the key and the addresses from the environment in any error text. */
@@ -191,9 +194,12 @@ export class ApplitoolsScreenshots implements VisualProvider {
     let found = this.batches.get(key);
     if (!found) {
       const app = applicationName(areaFolder(journey.file, this.options.journeysRoot), this.settings);
+      const named = this.settings.batchName;
+      // A batch name in the config: every journey of the run in one batch of that name (B-53).
+      if (named !== '') this.runBatch ??= { id: randomUUID(), name: named, sequenceName: `autoExplore_${this.settings.platform}`, startedAt: journey.startedAt };
       found = {
         app,
-        batch: { id: randomUUID(), name: batchName(journey.title || journey.id, this.settings.platform), sequenceName: `autoExplore_${app}`, startedAt: journey.startedAt },
+        batch: this.runBatch ?? { id: randomUUID(), name: batchName(journey.title || journey.id, this.settings.platform), sequenceName: `autoExplore_${app}`, startedAt: journey.startedAt },
         names: new TestNames(journey.title || journey.id, this.settings.testNames),
       };
       this.batches.set(key, found);
@@ -201,7 +207,7 @@ export class ApplitoolsScreenshots implements VisualProvider {
     return found;
   }
 
-  private configuration(ready: Ready, journey: JourneyBatch, testName: string, environment: string, browser: { name: string; width: number; height: number }): EyesConfiguration {
+  private configuration(ready: Ready, journey: JourneyBatch, testName: string, environment: string, browser: ApplitoolsBrowser): EyesConfiguration {
     const settings = this.settings;
     return {
       apiKey: ready.settings.apiKey,
@@ -215,11 +221,8 @@ export class ApplitoolsScreenshots implements VisualProvider {
       matchLevel: settings.matchLevel,
       saveNewTests: settings.saveNewTests,
       ...(settings.accessibility ? { accessibilityValidation: settings.accessibility } : {}),
-      properties: [
-        { name: 'Platform', value: settings.platform },
-        { name: 'Application Name', value: journey.app },
-      ],
-      ...(settings.mode === 'ultrafast grid' ? { browsersInfo: [{ name: gridBrowserName(browser.name), width: browser.width, height: browser.height }] } : {}),
+      properties: testProperties(journey.app, settings),
+      ...(settings.mode === 'ultrafast grid' ? { browsersInfo: [gridBrowserInfo(browser)] } : {}),
     };
   }
 

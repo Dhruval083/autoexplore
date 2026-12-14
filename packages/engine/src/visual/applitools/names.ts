@@ -2,7 +2,8 @@
 // team's standard (docs/ARCHITECTURE.md, section 12; DECISIONS B-46). No SDK here, so all of it
 // is unit-tested.
 import path from 'node:path';
-import type { ApplitoolsBrowser, Config } from '../../core/index.js';
+import { isApplitoolsDevice, type ApplitoolsBrowser, type Config } from '../../core/index.js';
+import type { EyesBrowserInfo } from './sdk.js';
 
 type ApplitoolsConfig = Config['applitools'];
 
@@ -31,6 +32,20 @@ export function camelName(text: string, fallback: string): string {
 export function batchName(title: string, platform: string): string {
   const flow = words(title).join('_') || 'Journey';
   return `${flow}_${platform}`;
+}
+
+/**
+ * The properties of every test: `Platform` and `Application Name`, then the config's `tags`
+ * in order. A tag named like a built-in property (any case) replaces it (B-53).
+ */
+export function testProperties(app: string, config: Pick<ApplitoolsConfig, 'platform' | 'tags'>): Array<{ name: string; value: string }> {
+  const tags = Object.entries(config.tags).map(([name, value]) => ({ name, value }));
+  const taken = new Set(tags.map((tag) => tag.name.toLowerCase()));
+  const builtIn = [
+    { name: 'Platform', value: config.platform },
+    { name: 'Application Name', value: app },
+  ].filter((property) => !taken.has(property.name.toLowerCase()));
+  return [...builtIn, ...tags];
 }
 
 /** How an area is compared: `Pay & transfer`, `pay-and-transfer` and `pay-transfer` are the same area. */
@@ -70,9 +85,14 @@ export function applicationName(area: string | null, config: Pick<ApplitoolsConf
   return camelName(area, config.appName);
 }
 
-/** `chrome 1440 x 900` becomes `chrome1440x900`, unless the config names the environment. */
+/**
+ * `chrome 1440 x 900` becomes `chrome1440x900`, and `iPhone XS portrait` becomes
+ * `iPhoneXS_portrait` (B-54), unless the config names the environment.
+ */
 export function environmentName(browser: ApplitoolsBrowser, configured: string): string {
-  return configured !== '' ? configured : `${browser.name}${browser.width}x${browser.height}`;
+  if (configured !== '') return configured;
+  if (isApplitoolsDevice(browser)) return `${words(browser.device).join('')}_${browser.orientation}`;
+  return `${browser.name}${browser.width}x${browser.height}`;
 }
 
 /** The browsers a check is drawn in: the configured list in the Ultrafast Grid, the laptop's browser in classic. */
@@ -112,4 +132,10 @@ export function gridBrowserName(name: string): 'chrome' | 'firefox' | 'safari' |
   if (name === 'edge') return 'edgechromium';
   if (name === 'firefox' || name === 'safari') return name;
   return 'chrome';
+}
+
+/** What the grid is asked to draw in: a desktop browser at its size, or a device in Chrome (B-54). */
+export function gridBrowserInfo(browser: ApplitoolsBrowser): EyesBrowserInfo {
+  if (isApplitoolsDevice(browser)) return { chromeEmulationInfo: { deviceName: browser.device, screenOrientation: browser.orientation } };
+  return { name: gridBrowserName(browser.name), width: browser.width, height: browser.height };
 }

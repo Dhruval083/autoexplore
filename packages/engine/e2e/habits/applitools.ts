@@ -6,6 +6,8 @@
 //  3. no key at all: nothing is sent
 //  4. the key never reaches the report or results.json
 //  5. classic mode
+//  6. B-53: a batch name and tags in the config: one batch for the run, the tags on every test
+//  7. B-54: phones and tablets in browsers: one test per entry, a device sent as chromeEmulationInfo
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -366,6 +368,36 @@ try {
     const tests = fake.tests.map((test) => test.configuration);
     add('classic: environment name, branch, match level, no accessibility, new tests not saved', tests.length === 6 && tests.every((c) => c.baselineEnvName === 'figmaDesktop' && c.branchName === 'webBranch' && c.matchLevel === 'Strict' && c.accessibilityValidation === undefined && !c.saveNewTests), json(tests[0]));
     void s;
+  }
+
+  // 6. B-53: a batch name and tags.
+  {
+    const fake = fakeSdk();
+    await scenario('  batch name: SG_ABC1_205\n  tags: {Country: SG, Platform: iOS}\n', fake, { env: { APPLITOOLS_API_KEY: KEY } });
+    const tests = fake.tests.map((test) => test.configuration);
+    const prop = (c: EyesConfiguration, name: string): string | undefined => c.properties.find((p) => p.name === name)?.value;
+    add('B-53 batch name: tests were made (6)', tests.length === 6, `${tests.length} tests`);
+    add('B-53 batch name: all tests share one batch id', new Set(tests.map((c) => c.batch.id)).size === 1, json([...new Set(tests.map((c) => c.batch.id))]));
+    add('B-53 batch name: every batch name is SG_ABC1_205', tests.every((c) => c.batch.name === 'SG_ABC1_205'), json([...new Set(tests.map((c) => c.batch.name))]));
+    add('B-53 batch name: sequence name autoExplore_Web', tests.every((c) => c.batch.sequenceName === 'autoExplore_Web'), json([...new Set(tests.map((c) => c.batch.sequenceName))]));
+    add('B-53 tags: Country=SG and Platform=iOS on every test, no Platform=Web', tests.every((c) => prop(c, 'Country') === 'SG' && prop(c, 'Platform') === 'iOS' && !c.properties.some((p) => p.name === 'Platform' && p.value === 'Web')), json(tests[0]?.properties));
+    add('B-53 tags: Application Name is still there', tests.every((c) => prop(c, 'Application Name') === c.appName && c.appName !== ''), json(tests.map((c) => prop(c, 'Application Name'))));
+  }
+
+  // 7. B-54: a desktop browser and two devices.
+  {
+    const fake = fakeSdk();
+    await scenario('  browsers: [chrome 1440 x 900, iPhone XS portrait, Pixel 5 landscape]\n', fake, { env: { APPLITOOLS_API_KEY: KEY } });
+    const tests = fake.tests.map((test) => test.configuration);
+    const of = (env: string) => tests.filter((c) => c.baselineEnvName === env);
+    const desktop = of('chrome1440x900');
+    const iphone = of('iPhoneXS_portrait');
+    const pixel = of('Pixel5_landscape');
+    add('B-54 devices: every snapshot opens 3 tests (6 x 3 = 18)', tests.length === 18 && desktop.length === 6 && iphone.length === 6 && pixel.length === 6, `${tests.length} tests: ${desktop.length} + ${iphone.length} + ${pixel.length}`);
+    add('B-54 devices: the chrome test is unchanged', desktop.length === 6 && desktop.every((c) => json(c.browsersInfo) === json([{ name: 'chrome', width: 1440, height: 900 }])), json(desktop[0]?.browsersInfo));
+    add('B-54 devices: iPhone XS portrait is sent as chromeEmulationInfo', iphone.length === 6 && iphone.every((c) => json(c.browsersInfo) === json([{ chromeEmulationInfo: { deviceName: 'iPhone XS', screenOrientation: 'portrait' } }])), json(iphone[0]?.browsersInfo));
+    add('B-54 devices: Pixel 5 landscape is sent as chromeEmulationInfo', pixel.length === 6 && pixel.every((c) => json(c.browsersInfo) === json([{ chromeEmulationInfo: { deviceName: 'Pixel 5', screenOrientation: 'landscape' } }])), json(pixel[0]?.browsersInfo));
+    add('B-54 devices: the same test names and checks for every entry', json([...new Set(desktop.map((c) => c.testName))].sort()) === json([...new Set(iphone.map((c) => c.testName))].sort()) && json([...new Set(desktop.map((c) => c.testName))].sort()) === json([...new Set(pixel.map((c) => c.testName))].sort()) && fake.tests.every((test) => test.checks.length === 1), json(iphone.map((c) => c.testName)));
   }
 } catch (error) {
   add('the check ran', false, errText(error));

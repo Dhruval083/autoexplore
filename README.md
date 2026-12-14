@@ -174,8 +174,8 @@ it sets up the folder you are in. It then prints the next steps.
 | `secrets.local.yaml` | The login | Replace `YOUR_USERNAME` and `YOUR_PASSWORD`. Never committed to git |
 | `.env.example` | A sample `.env` for Applitools: key, server, proxy | For Applitools only: copy it to `.env` and fill it in |
 | `.gitignore` | Keeps `secrets.local.yaml`, `.env`, `reports/` and the tool's own state out of git | Nothing |
-| `journeys/common/login.yaml` | A starter login flow. It is only a guess | Replace it by recording (section 6) |
-| `journeys/common/go-home.yaml` | A starter flow back to the home page. Also a guess | Replace it by recording (section 6) |
+| `journeys/common/login.yaml` | A starter login flow: username and password by their test ids, the log in button, the one-time password dialog, then the home page | Run `doctor`; if its login check fails, record it again (section 6) |
+| `journeys/common/go-home.yaml` | A starter flow back to the home page: a click on the Accounts menu item | Same: record it again if `doctor` says it fails |
 | `journeys/generated/`, `journeys/manual/`, `guides/`, `reports/` | Empty folders (section 14) | Nothing |
 | `fixtures/sample-upload.pdf` | A one-page PDF that every upload field gets | Nothing |
 
@@ -221,6 +221,11 @@ Without `--details` the output holds no page text, no values, no test ids and no
 photo of it is safe to share. It ends with code 0 when nothing is wrong and 2 otherwise.
 
 ## 6. Record the login and the way home
+
+`init` already writes a login and a way home: open `/`, the username and password by their
+test ids, Log in, the one-time password dialog, Submit, then the home page; and a click on
+the Accounts menu item. If `doctor`'s login check passes, skip this section. If it fails
+because your login page is different, record both again:
 
 ```
 npx autoexplore record --flow common/login
@@ -487,7 +492,7 @@ name. The "init writes" values are those of a new workspace.
 | `run: save a trace on failure` | yes, no (yes) | A Playwright trace of a failed journey. It can hold page content and stays in `reports/` |
 | `applitools: enabled` | yes, no (no) | Switches the Applitools upload on. Only `run` uploads |
 | `applitools: mode` | ultrafast grid, classic (ultrafast grid) | Where the picture is made (section 13) |
-| `applitools: browsers` | A list of `<browser> <width> x <height>`; browser is chrome, firefox, safari or edge (`[chrome 1440 x 900]`) | The browsers the Ultrafast Grid draws each page in. Not used in classic |
+| `applitools: browsers` | A list. Each entry is `<browser> <width> x <height>`, browser chrome, firefox, safari or edge (`chrome 1440 x 900`), or a phone or tablet and `portrait` or `landscape` (`iPhone XS portrait`, `iPad landscape`, `Pixel 5 portrait`; portrait when left out). `init` writes 12 entries (section 13); left out: `[chrome 1440 x 900]` | The browsers and devices the Ultrafast Grid draws each page in. Not used in classic |
 | `applitools: server url` | An address (`https://eyesapi.applitools.com`) | The Applitools server. `APPLITOOLS_SERVER_URL` wins |
 | `applitools: team` | One word (`playground`) | Picks the key in `~/.netrc` (`machine applitools.<team>`) when there is no `APPLITOOLS_API_KEY` |
 | `applitools: platform` | One word (`Web`) | Ends every batch name, and the Platform property |
@@ -496,10 +501,12 @@ name. The "init writes" values are those of a new workspace.
 | `applitools: test names` | journey and screen, screen only (journey and screen) | Whether the test name starts with the journey's title |
 | `applitools: environment name` | Text, or `''` (`''`) | The baseline environment name. Empty: the browser and size, like `chrome1440x900`. Only with one browser |
 | `applitools: branch` | Text, or `''` (`''`) | An Applitools branch for the baselines. Empty: none |
+| `applitools: batch name` | Text, or `''` (`''`) | Empty: one batch per journey, named after it. Set, such as `SG_ABC1_205`: the whole run goes into one batch of that name |
+| `applitools: tags` | A map such as `Country: SG`, a list such as `[Country=SG, Release=R1]`, or one text such as `Country=SG; Release=R1` (`{}`) | Properties sent with every test, shown in Applitools. A tag named like a built-in property (`Platform`) replaces it |
 | `applitools: match level` | Layout, Strict, Content, Ignore colors, Exact (Layout) | How strictly pictures are compared |
 | `applitools: accessibility` | no, WCAG 2.1 AA, WCAG 2.1 AAA, WCAG 2.0 AA, WCAG 2.0 AAA (no; WCAG 2.1 AA when left out) | The accessibility check Applitools runs on each picture |
 | `applitools: save new tests` | yes, no (yes) | A test with no baseline yet becomes the baseline |
-| `applitools: at once` | 1 to 50 (5) | How many Ultrafast Grid tests are drawn at the same time |
+| `applitools: at once` | 1 to 50 (`init` writes 15; left out: 5) | How many Ultrafast Grid tests are drawn at the same time |
 
 ### explore.seed.yaml
 
@@ -603,27 +610,41 @@ Only `run` uploads, and only with `applitools: enabled: yes`. `explore`, `record
 visual check. Set it up with section 2 (Kerberos), the `.env` and the config (section 11),
 then `doctor`.
 
-**How things are named.** One Applitools batch per journey, one Applitools test per
-`snapshot` step.
+**How things are named.** One Applitools batch per journey (or one for the whole run when you
+set `batch name`), one Applitools test per `snapshot` step.
 
 | In Applitools | Made from | Example |
 |---|---|---|
-| Batch name | The journey's title (its first line, `journey:`), special characters removed, spaces as `_`, then `_<platform>` | `Pay_to_cards_Web` |
-| Sequence name | `autoExplore_` and the application name | `autoExplore_payOrTransfer` |
+| Batch name | The journey's title (its first line, `journey:`), special characters removed, spaces as `_`, then `_<platform>`. With `batch name` set: that name, for one batch that holds the whole run | `Pay_to_cards_Web`, or `SG_ABC1_205` |
+| Sequence name | `autoExplore_` and the application name; with `batch name` set, `autoExplore_` and the platform | `autoExplore_payOrTransfer` |
 | Application name | The journey's area (first folder under `generated/` or `manual/`) looked up in `app names`; else the area's words in camelCase; outside an area, `app name` | `payOrTransfer` |
 | Test name | The journey's title and the snapshot's name, each in camelCase, joined by `_`; `2`, `3` for a repeat in one journey. With `test names: screen only`, the snapshot's name alone | `payToCards_transferResultPayNow` |
-| Baseline environment name | `environment name`, else the browser and size | `chrome1440x900` |
+| Baseline environment name | `environment name`, else the browser and size, or the device and its orientation | `chrome1440x900`, `iPhoneXS_portrait` |
 | Branch | `branch`, when set | |
-| Properties | `Platform` and `Application Name` | `Web`, `payOrTransfer` |
+| Properties | `Platform` and `Application Name`, then your `tags`. A tag with the same name replaces the built-in one | `Web`, `payOrTransfer`, `Country=SG` |
 
 The snapshot's name is the name written on the `snapshot` step, else the current screen's
 name. camelCase: words are split at anything that is not a letter or a digit, the first word
 is lower case, the others start with a capital.
 
 **What you control.** The journey's title (first line of the file), the snapshot names
-(`snapshot: <name>`), and in the config `app names`, `app name`, `platform`, `test names`,
-`environment name`, `branch`, `match level`, `accessibility` and `save new tests`. Parts of a
-page that change on every run (a reference number, a time, a date) go under `ignore:` on the
+(`snapshot: <name>`), and in the config `team`, `app names`, `app name`, `platform`,
+`test names`, `environment name`, `branch`, `batch name`, `tags`, `match level`,
+`accessibility` and `save new tests`. For example, to follow a standard like
+`[Country]_[ProjectCode]_[BuildNo]` for batches and `Key=Value` tags:
+
+```yaml
+applitools:
+  app names:
+    Pay & transfer: payOrTransfer
+  branch: ABC1_R1
+  batch name: SG_ABC1_205     # change the build number for each build
+  tags:
+    Country: SG
+    Release: R1
+```
+
+Parts of a page that change on every run (a reference number, a time, a date) go under `ignore:` on the
 `snapshot` step, or every run shows a difference.
 
 **Baselines.** A baseline is the approved picture a test is compared with. Applitools finds it
@@ -642,9 +663,38 @@ under "Visual differences" with a link to Applitools.
 | What is uploaded | A snapshot of the page: its HTML, CSS and resources | The picture taken in the laptop's browser |
 | Where the picture is made | On Applitools' servers, once per browser in `browsers` | On the laptop, at `window size` |
 | Several browsers | Yes, each its own test and baseline environment | No, the laptop's browser only |
+| Phones and tablets | Yes, such as `iPhone XS portrait`: drawn in Chrome set up as that device | No |
 | When results come | Collected at the end of the run (or before a pause); the last line can take a minute | Also at the end of the run |
 
 A baseline made in one mode should be compared in the same mode.
+
+**Phones, tablets and the browser list.** `init` writes this list, with `at once: 15`:
+
+```yaml
+applitools:
+  browsers:
+    - chrome 1440 x 900
+    - chrome 1280 x 720
+    - chrome 768 x 1024
+    - firefox 1440 x 900
+    - firefox 1280 x 720
+    - firefox 768 x 1024
+    - edge 1440 x 900
+    - edge 1280 x 720
+    - edge 768 x 1024
+    - iPad portrait
+    - iPhone XS portrait
+    - Pixel 5 portrait
+  at once: 15
+```
+
+A device is any name in Applitools' device list, such as `iPhone XS`, `iPhone 11`,
+`iPad Pro`, `Galaxy S20` or `Pixel 5`; a wrong name is refused with the closest one. The page
+is drawn in Chrome set up as that device, not in Safari on a real iPhone. Layout written in
+CSS adapts to the device; layout the app picks in JavaScript from the window width (a menu
+that turns into a drawer) stays as it was on the laptop. Every `snapshot` step is sent once
+for each entry, 12 times with this list, so a run takes longer than with one browser; shorten
+the list for a quick run.
 
 ## 14. The workspace folders and what each is for
 

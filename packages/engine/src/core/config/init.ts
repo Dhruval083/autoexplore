@@ -34,19 +34,33 @@ run:
 applitools:                  # only "autoexplore run" uploads; docs/ARCHITECTURE.md, section 12
   enabled: no
   mode: ultrafast grid       # or: classic (picture taken on the laptop)
-  browsers: [chrome 1440 x 900]   # ultrafast grid only
+  browsers:                  # ultrafast grid only. Each one is sent for every snapshot: shorten for a quick run
+    - chrome 1440 x 900      # a browser (chrome, firefox, safari, edge) and its size
+    - chrome 1280 x 720
+    - chrome 768 x 1024
+    - firefox 1440 x 900
+    - firefox 1280 x 720
+    - firefox 768 x 1024
+    - edge 1440 x 900
+    - edge 1280 x 720
+    - edge 768 x 1024
+    - iPad portrait          # or a phone or tablet, portrait or landscape, drawn in Chrome as that device
+    - iPhone XS portrait
+    - Pixel 5 portrait
   server url: https://eyesapi.applitools.com   # APPLITOOLS_SERVER_URL in .env or the terminal wins
   team: playground           # the key: APPLITOOLS_API_KEY, else ~/.netrc "machine applitools.playground"
   platform: Web
   app name: My app           # for journeys outside an area folder
   app names: {}              # one line per area, like "Pay & transfer: payOrTransfer"
   test names: journey and screen   # or: screen only
-  environment name: ''       # empty: the browser and its size, like chrome1440x900
+  environment name: ''       # empty: the browser and its size, like chrome1440x900, or iPhoneXS_portrait
   branch: ''
+  batch name: ''             # empty: one batch per journey. Set, like SG_ABC1_205: one batch for the whole run
+  tags: {}                   # sent as Applitools properties, like {Country: SG, Release: R1}
   match level: Layout
   accessibility: no          # or: WCAG 2.1 AA, WCAG 2.1 AAA, WCAG 2.0 AA, WCAG 2.0 AAA
   save new tests: yes        # a test with no baseline becomes the baseline
-  at once: 5
+  at once: 15                # Ultrafast Grid tests drawn at the same time
 `;
 
 const SEED = `# Starting hints for the explorer. Explained in docs/ARCHITECTURE.md, section 15.
@@ -113,32 +127,42 @@ login:
   password: "YOUR_PASSWORD"
 `;
 
-const LOGIN_FLOW = `# The login flow. Complete the targets, or record it:
+const LOGIN_FLOW = `# The login flow. The username and password come from secrets.local.yaml.
+# If "autoexplore doctor" says it fails on your app, record it again:
 #   autoexplore record --flow common/login
-flow: Log in
+flow: Login
 steps:
   - open: /
   - on screen: Login
-    route: /
+    route: /auth
   - fill: Username
-    target: form > textbox[1]
+    target: testid=login-form-email-input
     with: \${login.username}
   - fill: Password
-    target: type=password
+    target: testid=login-form-password-input
     with: \${login.password}
   - click: Log in
-    target: form > button[last]
+    target: testid=login-form-login-button
+  - on screen: Authentication type
+    target: dialog
+  - fill: One-time password
+    target: dialog > otp[1]
+    with: "123124"
+  - click: Submit
+    target:
+      - dialog > button[1]
+      - text=Submit
   - on screen: Home
     route: /accountsDashboard
 `;
 
 const HOME_FLOW = `# The click that leads back to the home screen between journeys. Never a typed address.
-# Complete the target, or record it:
+# If "autoexplore doctor" says it fails on your app, record it again:
 #   autoexplore record --flow common/go-home --after common/login
-flow: Go to the home screen
+flow: Go home
 steps:
-  - click: Home
-    target: link=/accountsDashboard
+  - click: Accounts
+    target: testid=navbar-link-accounts
   - on screen: Home
     route: /accountsDashboard
 `;

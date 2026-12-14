@@ -8,6 +8,7 @@ export * from './commands/reference.js';
 export * from './commands/registry.js';
 export * from './commands/types.js';
 export * from './config/config.js';
+export * from './config/devices.js';
 export * from './config/data-rules.js';
 export * from './config/init.js';
 export * from './config/seed.js';

@@ -92,13 +92,13 @@ autoexplore init my-bank
 
 | File or folder | What you do with it |
 |---|---|
-| `autoexplore.config.yaml` | Set the base URL (`http://localhost:3000`), login page (`/`), home page (`/accountsDashboard`) |
+| `autoexplore.config.yaml` | Set the base URL (`http://localhost:3000`), login page (`/`), home page (`/accountsDashboard`). Applitools draws in 12 browsers and devices, 15 at once (B-54) |
 | `explore.seed.yaml` | Entry points (Accounts, Pay & transfer, Wealth, Services), things never to click such as Log out, dropdowns, limits, error words |
 | `data-rules.yaml` | Starter rules for sample values (amount, mobile number, email), and a commented example of a rule for one screen |
 | `secrets.local.yaml` | Replace `YOUR_USERNAME` and `YOUR_PASSWORD` with the login. Never committed to git |
 | `.env.example` | The sample `.env` for Applitools: key, server, proxy (B-51). Copy it to `.env` and fill it in. A line left at its sample value is skipped |
-| `journeys/common/login.yaml` | A login template to complete, or record it with `record` |
-| `journeys/common/go-home.yaml` | A template for the click that leads back to the home screen, or record it with `record` |
+| `journeys/common/login.yaml` | The owner's login (B-54): open `/`, the login screen at `/auth`, username and password by test id, log in, the one-time password dialog, Submit, the home screen. Record it again with `record` if `doctor` says it fails |
+| `journeys/common/go-home.yaml` | The click that leads back to the home screen (`testid=navbar-link-accounts`, B-54). Record it again with `record` if it fails |
 | `journeys/generated/`, `journeys/manual/`, `guides/`, `reports/`, `fixtures/` | Empty folders. `fixtures/` is where the sample file for uploads goes |
 | `fixtures/sample-upload.pdf` | A one-page PDF for the seed's `upload file` |
 | `.gitignore` | Keeps `secrets.local.yaml`, `.env`, `reports/` and the tool's own state out of git. The Applitools key, server and proxy go in the environment or in a `.env` next to the config (ARCHITECTURE 12) |
