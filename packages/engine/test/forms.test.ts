@@ -460,3 +460,93 @@ describe('help from a person', () => {
     expect(loadDataRules(fresh)).toMatchObject([{ screen: 'Change password', field: 'New password', use: 'Newpass2026' }]);
   });
 });
+
+// ---------------------------------------------------------------- a box that must be read first (B-55)
+
+/**
+ * A form kept in memory with a box of text above it. `turnsOn` says what the box turns on once
+ * it is scrolled to its end: the main button, a checkbox, or nothing.
+ */
+class GateForm {
+  steps: WrittenStep[] = [];
+  scrolled = false;
+
+  constructor(
+    private readonly turnsOn: 'main' | 'checkbox' | 'nothing',
+    private readonly unread: boolean | undefined,
+  ) {}
+
+  private checked = false;
+
+  look(): FormLook {
+    const open = this.scrolled || this.turnsOn === 'nothing';
+    const boxes: FormField[] =
+      this.turnsOn === 'checkbox' ? [{ ...field('checkbox', 'I have read the terms', { testId: 'read', filled: this.checked }), enabled: this.scrolled }] : [];
+    const ready = this.turnsOn === 'checkbox' ? this.checked : open;
+    return {
+      region: 'main',
+      fields: boxes,
+      main: { description: { kind: 'button', label: 'Accept', targets: [], text: null, secret: false }, enabled: ready },
+      alerts: [],
+      breadcrumb: 'Terms',
+      ...(this.unread === undefined ? {} : { unread: this.unread && !this.scrolled }),
+    };
+  }
+
+  deps(): FillDeps {
+    return {
+      runStep: async (step) => {
+        this.steps.push(step);
+        if (step.command === 'scroll to the bottom') {
+          this.scrolled = true;
+          return { ok: true };
+        }
+        if (step.command === 'check' && this.scrolled) this.checked = true;
+        return { ok: true };
+      },
+      readForm: async () => this.look(),
+      countOptions: async () => null,
+      targetsOf: (subject) => (subject.ids.testId ? [`testid=${subject.ids.testId}`] : []),
+    };
+  }
+}
+
+describe('a form behind a box that must be scrolled to its end (B-55)', () => {
+  const names = (steps: WrittenStep[]): string[] => steps.map((step) => step.command);
+
+  it('B-55: scrolls first when the form looks unread, and keeps the step first when the main button turns on', async () => {
+    const form = new GateForm('main', true);
+    const filler = new FormFiller(form.deps(), SETTINGS);
+    expect(await filler.fill()).toBe(true);
+    expect(names(form.steps)[0]).toBe('scroll to the bottom');
+    expect(form.steps[0]?.targets).toEqual([]);
+    expect(filler.look?.main?.enabled).toBe(true);
+    expect(names(filler.steps())).toEqual(['scroll to the bottom']);
+  });
+
+  it('B-55: keeps the step before the field steps when a checkbox turns on', async () => {
+    const form = new GateForm('checkbox', true);
+    const filler = new FormFiller(form.deps(), SETTINGS);
+    expect(await filler.fill()).toBe(true);
+    expect(names(filler.steps())).toEqual(['scroll to the bottom', 'check']);
+    expect(filler.look?.main?.enabled).toBe(true);
+  });
+
+  it('B-55: drops the step when nothing turned on', async () => {
+    const form = new GateForm('nothing', true);
+    const filler = new FormFiller(form.deps(), SETTINGS);
+    await filler.fill();
+    expect(names(form.steps)).toContain('scroll to the bottom');
+    expect(names(filler.steps())).not.toContain('scroll to the bottom');
+  });
+
+  it('B-55: runs no scroll when the form is not unread, or says nothing about it', async () => {
+    for (const unread of [false, undefined]) {
+      const form = new GateForm('checkbox', unread);
+      const filler = new FormFiller(form.deps(), SETTINGS);
+      await filler.fill();
+      expect(names(form.steps)).not.toContain('scroll to the bottom');
+      expect(names(filler.steps())).not.toContain('scroll to the bottom');
+    }
+  });
+});

@@ -11,6 +11,7 @@ export const strings = {
   'common.submit': ['Submit', '提交'],
   'common.save': ['Save', '保存'],
   'common.cancel': ['Cancel', '取消'],
+  'common.close': ['Close', '关闭'],
   'common.edit': ['Edit', '编辑'],
   'common.delete': ['Delete', '删除'],
   'common.select': ['Select', '请选择'],
@@ -38,6 +39,14 @@ export const strings = {
   'logout.title': ['You have been logged out', '您已退出登录'],
   'logout.text': ['Thank you for banking with us.', '感谢您使用我们的服务。'],
   'logout.again': ['Log in again', '重新登录'],
+  'terms.title': ['Terms and conditions', '条款与细则'],
+  'terms.summaryTitle': ["Here's a quick summary of our changes:", '以下是我们更新内容的简要说明：'],
+  'terms.summary': ['We have updated our terms on instalment payments.', '我们更新了有关分期付款的条款。'],
+  'terms.agree': ['By tapping "Accept" at the bottom of the page, you agree to be bound by these updated terms.', '点击页面底部的“接受”，即表示您同意受这些更新后条款的约束。'],
+  'terms.general': ['General terms and conditions', '一般条款与细则'],
+  'terms.clause': ['Clause {number}. These sample terms are invented for the sample app and bind no one. They are long on purpose, so that the box has to be scrolled.', '第 {number} 条。这些示例条款为示例应用虚构，对任何人均无约束力。条款特意写得很长，以便需要滚动方框。'],
+  'terms.scrollHint': ['Scroll to the end of the terms to accept them.', '请滚动至条款末尾以接受条款。'],
+  'terms.accept': ['Accept', '接受'],
 
   // Accounts dashboard
   'dash.morning': ['Good morning,', '早上好，'],
@@ -126,6 +135,13 @@ export const strings = {
   'bills.biller': ['Biller', '收款机构'],
   'bills.reference': ['Bill reference number', '账单参考编号'],
   'bills.reference.help': ['8 to 12 digits', '8 至 12 位数字'],
+  'bills.picker.placeholder': ['Select biller', '选择收款机构'],
+  'bills.picker.title': ['Billers', '收款机构'],
+  'bills.picker.search': ['Search billers', '搜索收款机构'],
+  'bills.picker.none': ['No biller matches your search.', '没有符合搜索的收款机构。'],
+  'bills.group.utilities': ['Utilities', '公用事业'],
+  'bills.group.internet': ['Internet & TV', '网络与电视'],
+  'bills.group.insurance': ['Insurance', '保险'],
 
   // Review, one-time password, result
   'review.title': ['Review and confirm', '核对并确认'],

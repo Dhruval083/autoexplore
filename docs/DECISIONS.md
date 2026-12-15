@@ -1345,6 +1345,148 @@ init template's list, `at once: 15`, and the starter login and way home), `test/
 unchanged) and `e2e/habits/applitools.ts` (the provider with a stand-in SDK sends a device as
 `chromeEmulationInfo` with its own baseline environment name, and desktop entries as before).
 
+### B-55 A box that must be scrolled to its end before a button turns on (14 Dec 2026)
+
+The owner met a terms and conditions page that another country's app shows right after
+login: a box of terms with its own scroll bar, and an Accept button below it that stays off
+until the box has been scrolled to its end. Recording it wrote `click: Accept`, because the
+recorder heard no scrolling, and a replay then waited for Accept to turn on until the step
+timed out ("The element was found but stayed disabled").
+
+- **A new command, `scroll to the bottom`.** With a `target:` it scrolls the box that holds the
+  target (the target itself when it scrolls) to its end. Without one it scrolls every box of
+  the screen to its end, and the page too: the boxes in the open dialog when one is open,
+  otherwise those of the page outside the header, menu and footer. A box is an element whose
+  content is taller than it and that scrolls up and down by itself; dropdown lists, menus and
+  tooltips that pop up are left out. The scroll is done at once, not smoothly, and is done
+  again while the box keeps growing, for a box that loads more text when its end is reached,
+  until nothing moves or the step's time runs out. A screen with nothing to scroll passes.
+  The `click` after it already waits for its button to turn on, so the journey reads as the
+  person did it:
+
+  ```yaml
+  - on screen: Terms and conditions
+    route: /termsAndConditions
+  - scroll to the bottom: Terms and conditions
+  - click: Accept
+    target: testid=terms-accept
+  ```
+
+- **The recorder writes it.** It now hears scrolling. A scroll is written only when it
+  mattered: the box (or the page) reached its end, and a button, checkbox, switch or radio
+  that was off when the scrolling began is on now, or the next click is on one of those.
+  Scrolling to read or to find a button writes nothing, as before. The step gets the box's own
+  test id, id or name as its target when it has one, and no target otherwise. Its name is the
+  screen's name.
+- **The explorer does it too.** A screen whose main button is off, with no field to fill and
+  a box not scrolled to its end, is now treated as a form with no fields: the form action
+  scrolls the boxes, and when that turned the button on, presses it. Before, such a button was
+  noted as disabled and never pressed, so the screens behind it were never reached. In a form
+  with fields, a box not at its end is scrolled first, so a checkbox such as "I have read the
+  terms" that turns on only after reading can be ticked. Either way the `scroll to the bottom`
+  step is written into the journey only when it turned something on. The explorer looks only
+  at boxes for this, not at the page: most long pages are not gates, and scrolling them would
+  add a step to every long form.
+- **A clearer failure.** A click that fails because its button stayed off now says so when a
+  box on the screen is not at its end, and suggests adding `scroll to the bottom` before it.
+- **The sample bank** has the same page: `terms.user` (password `Demo@1234`) is shown
+  "Updated terms and conditions" at `/termsAndConditions` after every login, with the terms
+  in a box of their own and Accept off until the box has been scrolled to its end; Accept
+  then leads to the home page. `demo.user` never sees it, so every other check and the
+  explorer's answer key are unchanged (the page sits with the login pages, which the crawl
+  does not count).
+
+Checks (B-55): `test/recorder.test.ts` (the step builder writes `scroll to the bottom` from a
+scroll message, with and without a target, and not twice for the same box),
+`test/reference.test.ts` (29 commands), and a habit script on a small app and the sample
+bank: a recording of the `terms.user` login writes the scroll before `click: Accept` and
+replays; the same flow without the scroll fails with the new hint; a scroll that turned
+nothing on writes nothing; and a crawl passes a terms gate and a form whose "I have read"
+checkbox turns on only after reading, with journeys that replay.
+
+### B-56 A dropdown that opens a dialog to pick from, with a search box and groups (14 Dec 2026)
+
+The owner's "Pay billing organisation" and "Add biller" forms have a To field that looks like
+a Material UI dropdown (a `combobox` with the stock Select classes), but pressing it opens a
+dialog instead of a list: a title, a search box on top, and groups that open and close
+(accordions) holding the organisations as menu items. `explore` could not fill it and asked a
+person, which is fine. But what the person did failed on replay:
+
+```yaml
+- clear: Search billing organisations
+  target: dialog > textbox[1]
+- click: Big TV Prepaid
+  target:
+    - dialog > menu item[2]
+    - text=Big TV Prepaid
+```
+
+**Why.** A Material UI dropdown opens when the mouse button goes down. The recorder already
+knew that, and writes nothing for the press on a dropdown: the option picked from its list
+becomes one `select`. Here no list opened, so no `select` was written, and the press that
+opened the dialog was never written either. The click on the organisation became a plain
+`click` inside a dialog, and emptying the search box became `clear`. A replay therefore looked
+for the dialog's search box while no dialog was open. The app marks Biller name and Bill
+reference no. as invalid at that moment, so the report blamed "Unexpected validation error",
+which hid the real reason ("there is no dialog"). A second weakness: `menu item[2]` counts
+items in the open groups only, so it points at another organisation when a group opens or
+the list changes.
+
+- **`select` works on such a picker.** After the click on the field, when a dialog opens
+  instead of a list and holds options, menu items or list buttons, that dialog is the field's
+  list. A new optional line, `search:`, gives the text of the option to pick: it is typed into
+  the dialog's search box when it has one, and the option that reads exactly that (case and
+  spaces aside) is picked; when none reads exactly that, a single option left after the search
+  is picked, otherwise the step fails and lists what the dialog shows. `option:` works too: by
+  value, or by position among all the options of the dialog in page order, the ones inside a
+  closed group counted. When the option sits in a closed group, the group is opened first.
+  The step passes when the dialog has closed after the pick. A `select` needs `option:` or
+  `search:`, or both: with both, the search narrows the list and `option:` counts among the
+  options left.
+
+  ```yaml
+  - select: To
+    target: select[1]
+    search: Big TV Prepaid
+  ```
+
+  `search:` is the one place where an option is found by its words. Options are otherwise
+  picked by position or untranslated value (`src/core/adapters/choose.ts`), because their
+  words change with the language. The names in such a picker are data, like the text after `with:`,
+  so the rule holds: what is typed into a box is written as typed.
+- **The recorder writes one `select`.** A press on a dropdown that opens such a dialog,
+  followed by a click on one of its options, is written as one `select` on the dropdown,
+  named and targeted like any other. Its line is `option: value=...` when the option carries
+  a value unique in the dialog, otherwise `search:` with the option's own words when the
+  dialog has a search box, otherwise `option:` with its position. What happens inside the
+  dialog before the pick writes nothing: typing in the search box, opening groups, scrolling.
+  Closing the dialog without a pick writes nothing. The dialog is not a screen of its own, so
+  no `on screen` is written for it, as for a dropdown list.
+- **`explore` fills it.** Counting a dropdown's options (7.6) and the form filler's `select`
+  both work with such a picker, so the form is filled with `option:` like any dropdown, and the
+  person is asked only when the form still cannot be passed.
+- **The sample bank** has the same field: the Biller field of Pay bills
+  (`/payBills`) is now such a picker. It opens "Billers" with a search box and three groups,
+  the first one open. Its value and the rest of the form are unchanged, so the explorer's
+  answer key is unchanged too.
+
+What the owner's journey should hold instead of the two failing steps is the `select` above,
+and the `clear` step goes. A journey recorded again after this change gets it by itself.
+
+Checks (B-56): `test/recorder.test.ts` (the step builder writes the `search:` line, before
+`option:` when both are there), `test/parse.test.ts` (`select` with `search:` alone, with both
+lines, with neither, and with an empty `search:`), and the habit script
+`e2e/habits/picker.ts` on a small app with such a picker (opened when the mouse button goes
+down, groups that open and close, a search box, and variants with values and without a search
+box): the recorder writes one `select` for a pick after a search, for a pick inside a group it
+opened and for Enter on an option, `option: value=...` and `option: 5` in the variants, and
+nothing when the pick is given up; a replay picks by search, by position in a shut group and
+with a single option left, fails clearly when nothing matches and closes the dialog, and the
+old steps fail as the owner's did; a crawl fills the form by itself, counts the dialog's five
+options and writes journeys that replay. Exit check `AE` records the sample bank's Pay bills
+form with the picker and replays it. The sample bank's own smoke script picks the biller
+through the dialog, and its date step was brought up to date with the date picker of B-35.
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |

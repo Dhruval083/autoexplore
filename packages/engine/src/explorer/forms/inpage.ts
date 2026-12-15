@@ -54,6 +54,8 @@ export interface FormLook {
   alerts: FormAlert[];
   /** The last item of the page's breadcrumb, for the name of a journey. Page text. */
   breadcrumb: string | null;
+  /** True when a box of text in the region is not scrolled to its end (B-55). Left out by stand-ins in tests: false. */
+  unread?: boolean;
 }
 
 export function formMain(): void {
@@ -253,6 +255,7 @@ export function formMain(): void {
       main: last && mainDescription ? { description: mainDescription, enabled: tools.isEnabled(last) } : null,
       alerts,
       breadcrumb: crumb ? tidy(crumb.textContent ?? '') || null : null,
+      unread: api.unread(null, false) > 0,
     };
   };
 }

@@ -120,14 +120,17 @@ const isFormField = (item: Item): boolean => item.field && item.region !== 'shel
 
 /**
  * The form the state shows, if any (7.14): fields and a main button in the same region. The main
- * button is the last `contained` or submit button of the region.
+ * button is the last `contained` or submit button of the region. A main button that is off,
+ * with no field but a box of text not read to its end, is a form with no fields too: the
+ * box has to be scrolled first, like terms and conditions above Accept (B-55).
  */
 export function formOf(observation: Observation): { main: Item; fields: Item[]; key: string } | null {
   const region = observation.overlay ? 'overlay' : 'main';
   const fields = observation.items.filter((item) => isFormField(item) && item.region === region);
   const primary = observation.items.filter((item) => item.region === region && item.primary && !item.field);
   const main = primary[primary.length - 1];
-  if (!main || fields.length === 0) return null;
+  if (!main) return null;
+  if (fields.length === 0 && (main.enabled || observation.unread !== true)) return null;
   const keys = Array.from(new Set(fields.map((item) => `${item.kind}:${item.textFreeKey}`))).sort();
   const shape = createHash('sha1').update(keys.join('\n')).digest('hex').slice(0, 8);
   return { main, fields, key: `form: ${main.key} [${shape}]` };

@@ -15,6 +15,7 @@ const result = lazyPage('pay', () => import('../pages/pay/ResultPage'));
 export const pageComponents: Record<string, PageComponent> = {
   login: lazyPage('auth', () => import('../pages/auth/LoginPage')),
   logout: lazyPage('auth', () => import('../pages/auth/LogoutPage')),
+  terms: lazyPage('auth', () => import('../pages/auth/TermsPage')),
 
   dashboard: lazyPage('accounts', () => import('../pages/accounts/DashboardPage')),
 

@@ -68,7 +68,8 @@ export const flows: FlowDef[] = [
     area: 'pay',
     path: ['dashboard', 'payHub', 'payBills', 'review-bills', 'otpDialog', 'result-bills'],
     otp: true,
-    notes: 'Through the Pay bills tab on Pay & transfer. Also starts from Pay bills on a deposit account card.',
+    notes:
+      'Through the Pay bills tab on Pay & transfer. Also starts from Pay bills on a deposit account card. The Biller field opens a dialog to pick from, with a search box and groups (B-56).',
   },
   {
     id: 'payee-add',

@@ -135,7 +135,8 @@ that uses them. They exist for other apps.
 | `click:` |  | `- click: Next` | Clicks a button, link, card, tab, chip, radio, icon or menu item |
 | `fill:` | `with:` | `- fill: Amount (SGD)`<br>`  with: 25.00` | Clears the field and types the value. Also fills all boxes of a one-time password |
 | `clear:` |  | `- clear: Comments (optional)` | Empties a field |
-| `select:` | `option:` | `- select: Purpose`<br>`  option: 3` | Opens a dropdown, autocomplete or radio group and picks an option |
+| `select:` | `search:`, `option:` | `- select: Purpose`<br>`  option: 3` | Opens a dropdown, autocomplete or radio group and picks an option |
+| `select:` with `search:` | `search:`, `option:` | `- select: To`<br>`  search: Big TV Prepaid` | For a dropdown that opens a dialog to pick from: types the words into the dialog's search box, when it has one, and picks the option that reads exactly that. An option inside a closed group is found too. With `option:` as well, picks by position among the options the search left |
 | `check:` |  | `- check: I agree` | Turns a checkbox or switch on. Does nothing if already on |
 | `uncheck:` |  | `- uncheck: I agree` | Turns it off |
 | `pick date:` | `date:` | `- pick date: When`<br>`  date: tomorrow` | Chooses a date in a date picker |
@@ -143,6 +144,8 @@ that uses them. They exist for other apps.
 | `press:` | `target:` | `- press: Escape` | Presses a key: `Enter`, `Escape`, `Tab`, arrow keys. Needs no target: the key goes to wherever the focus is. With a `target:` it is pressed in that element, such as Enter in a search box |
 | `hover:` |  | `- hover: Account options` | Moves the mouse over an element |
 | `scroll to:` |  | `- scroll to: Mailing address` | Scrolls the element into view. Rarely needed; other commands scroll by themselves |
+| `scroll to the bottom` | `target:` | `- scroll to the bottom` | Scrolls every box on the screen, and the page, to its end. For a button that turns on only once a box of text has been read to the end; the click after it waits for that |
+| `scroll to the bottom:` | `target:` | `- scroll to the bottom: Terms and conditions` | The same, named. With `target:`, only the box that holds the target |
 <!-- generated:doing-things end -->
 
 ### Checking things
@@ -229,7 +232,7 @@ then skipped.
 <!-- generated:step-lines end -->
 
 <!-- generated:no-target start: written by "autoexplore commands --write", do not edit by hand -->
-Steps that need no `target:`: `open`, `use`, `go back`, `reload`, `press`, `snapshot`, `screenshot`, `wait`, and `on screen` when it has a `route:`.
+Steps that need no `target:`: `open`, `use`, `go back`, `reload`, `press`, `scroll to the bottom`, `snapshot`, `screenshot`, `wait`, and `on screen` when it has a `route:`.
 <!-- generated:no-target end -->
 
 ## 4. Values
@@ -242,13 +245,16 @@ Steps that need no `target:`: `open`, `use`, `go back`, `reload`, `press`, `snap
 | `option:` | `first`, `last` | By position |
 | `option:` | `value=OTH` | The option whose internal value is `OTH` (does not change with language) |
 | `option:` | `random` | A different option each run. The explorer does not write this, because it makes snapshots differ |
+| `search:` | `Big TV Prepaid` | Only for a dropdown that opens a dialog to pick from: typed into the dialog's search box, and the option that reads exactly this is picked (B-56) |
 | `date:` | `today`, `tomorrow`, `in 7 days`, `in 1 month` | Counted from the day the journey runs, so it never goes out of date |
 | `date:` | `2027-01-15` | A fixed date. It will fail once that day has passed |
 | `file:` | `fixtures/statement.pdf` | A path inside the workspace |
 | `route:` | `/payNow`, `/reviewAndConfirm/*` | An address under the app's base URL. `*` stands for any one part |
 
 Options are picked by position or internal value, not by their text, because option text is
-translated. The tool writes the text it saw as a comment so the line is still readable:
+translated. The one exception is `search:`, for a dropdown that opens a dialog with a search
+box: there the options are names, such as billers, that a person searches for by their words.
+The tool writes the text it saw as a comment so the line is still readable:
 
 ```yaml
   - select: Purpose

@@ -268,6 +268,31 @@ describe('turning what a person did into steps', () => {
     ]);
   });
 
+  it('B-56: a chosen event with search writes a select with a search line', () => {
+    const steps = builder();
+    steps.startOn(FORM);
+    steps.push({ type: 'chosen', screen: FORM, element: element('To', ['testid=to'], { kind: 'select' }), search: 'Big TV Prepaid' });
+    expect(lines(steps.finish(FORM))).toEqual(['select: To @ testid=to search=Big TV Prepaid', 'snapshot']);
+  });
+
+  it('B-56: with both search and option, search comes before option', () => {
+    const steps = builder();
+    steps.startOn(FORM);
+    steps.push({ type: 'chosen', screen: FORM, element: element('To', ['testid=to'], { kind: 'select' }), option: '2', search: 'Big' });
+    const written = steps.finish(FORM);
+    expect(Object.keys(written[0]?.details ?? {})).toEqual(['search', 'option']);
+    expect(lines(written)[0]).toBe('select: To @ testid=to search=Big option=2');
+  });
+
+  it('B-56: a chosen event with only an option is written as before', () => {
+    const steps = builder();
+    steps.startOn(FORM);
+    steps.push({ type: 'chosen', screen: FORM, element: element('To', ['testid=to'], { kind: 'select' }), option: 'value=BTV' });
+    const written = steps.finish(FORM);
+    expect(lines(written)[0]).toBe('select: To @ testid=to option=value=BTV');
+    expect(written[0]?.details).toEqual({ option: 'value=BTV' });
+  });
+
   it('keeps only the last day picked in a calendar', () => {
     const steps = builder();
     const when = element('When', ['form > date[1]'], { kind: 'date' });
@@ -356,5 +381,68 @@ describe('"press" with and without a target', () => {
     expect(problems).toEqual([]);
     expect(journey?.steps.map((step) => step.targets.length)).toEqual([0, 1]);
     expect(journey ? inspectJourney(journey).filter((problem) => problem.severity === 'error') : ['not read']).toEqual([]);
+  });
+});
+
+describe('a box scrolled to its end (B-55)', () => {
+  const TERMS: ScreenFacts = { path: '/termsAndConditions', dialog: false, title: 'Terms and conditions' };
+
+  it('B-55: writes "scroll to the bottom", named after the screen, with the box\'s own targets', () => {
+    const steps = builder();
+    steps.push({ type: 'screen', screen: TERMS });
+    steps.push({ type: 'scrolled', screen: TERMS, element: element('Terms box', ['testid=terms-box']) });
+    steps.push({ type: 'click', screen: TERMS, element: element('Accept', ['testid=terms-accept']) });
+    expect(lines(steps.finish(HOME))).toEqual([
+      'on screen: Terms and conditions route=/termsAndConditions',
+      'snapshot',
+      'scroll to the bottom: Terms and conditions @ testid=terms-box',
+      'click: Accept @ testid=terms-accept',
+      'on screen: Accounts route=/accountsDashboard',
+      'snapshot',
+    ]);
+  });
+
+  it('B-55: writes it with no target when the box has none', () => {
+    const steps = builder();
+    steps.startOn(TERMS);
+    steps.push({ type: 'scrolled', screen: TERMS, element: null });
+    steps.push({ type: 'click', screen: TERMS, element: element('Accept', ['testid=terms-accept']) });
+    expect(lines(steps.finish())).toEqual(['scroll to the bottom: Terms and conditions', 'click: Accept @ testid=terms-accept', 'snapshot']);
+  });
+
+  it('B-55: writes one step for two scrolls of the same box in a row, two for different boxes', () => {
+    const steps = builder();
+    steps.startOn(TERMS);
+    const box = element('Terms box', ['testid=terms-box']);
+    steps.push({ type: 'scrolled', screen: TERMS, element: box });
+    steps.push({ type: 'scrolled', screen: TERMS, element: element('Terms box', ['testid=terms-box']) });
+    steps.push({ type: 'scrolled', screen: TERMS, element: null });
+    steps.push({ type: 'scrolled', screen: TERMS, element: null });
+    expect(lines(steps.finish())).toEqual(['scroll to the bottom: Terms and conditions @ testid=terms-box', 'scroll to the bottom: Terms and conditions', 'snapshot']);
+  });
+
+  it('B-55: closes a pending fill first, with its value', () => {
+    const steps = builder();
+    steps.startOn(FORM);
+    const note = element('Note', ['name=note'], { kind: 'textbox' });
+    steps.push({ type: 'typed', screen: FORM, element: note, value: 'Rent' });
+    steps.push({ type: 'scrolled', screen: FORM, element: null });
+    steps.push({ type: 'typed', screen: FORM, element: note, value: 'Rent paid' });
+    expect(lines(steps.finish())).toEqual([
+      'fill: Note @ name=note with=Rent',
+      'scroll to the bottom: Transfer via PayNow',
+      'fill: Note @ name=note with=Rent paid',
+      'snapshot',
+    ]);
+  });
+
+  it('B-55: adds no snapshot for it in a flow, and counts as an action', () => {
+    const steps = builder({ kind: 'flow' });
+    steps.startOn(TERMS);
+    expect(steps.hasActions).toBe(false);
+    steps.push({ type: 'scrolled', screen: TERMS, element: null });
+    expect(steps.hasActions).toBe(true);
+    steps.push({ type: 'click', screen: TERMS, element: element('Accept', ['testid=terms-accept']) });
+    expect(lines(steps.finish(HOME))).toEqual(['scroll to the bottom: Terms and conditions', 'click: Accept @ testid=terms-accept', 'on screen: Accounts route=/accountsDashboard']);
   });
 });

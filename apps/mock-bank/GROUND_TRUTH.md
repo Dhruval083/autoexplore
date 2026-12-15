@@ -11,14 +11,14 @@ is compared with the lists below.
 
 | What | Count |
 | --- | --- |
-| Screens with content (pages) | 33 |
+| Screens with content (pages) | 34 |
 | White pages (no mock data) | 12 |
 | Dialogs and menus | 5 |
 | Positive journeys (every variant counted) | 26 |
 | White-page journeys (reach the page and record it) | 12 |
 | Negative cases on single fields (bad value × screen) | 62 |
 | Rules across fields | 17 |
-| Different test ids in the source | 79 |
+| Different test ids in the source | 80 |
 
 Login: username `demo.user`, password `Demo@1234`. These are sample values, not secrets.
 
@@ -33,6 +33,7 @@ has to be filled in and submitted on the way there.
 | --- | --- | --- | --- | --- |
 | Login | `/auth/` | page | Start address of the app | no |
 | You have been logged out | `/auth/logout` | page | Log out in the top menu (never clicked by the explorer) | no |
+| Terms and conditions | `/termsAndConditions` | page | Shown after every login as terms.user, before the home page (never as demo.user) | no |
 
 ### Accounts
 
@@ -117,7 +118,7 @@ Every journey starts after login, on the accounts dashboard.
 | Transfer to my accounts | Pay & transfer | Accounts dashboard → Pay & transfer → Transfer to my accounts → Review and confirm (my accounts) → Successful (my accounts) | none | 1 | no | Also starts from Transfer on a deposit account card. Uses the date picker. No one-time password. |
 | Transfer to other account | Pay & transfer | Accounts dashboard → Pay & transfer → Transfer to other account → Review and confirm (other account) → Verify yourself (one-time password) → Successful (other account) | Purpose from the list; Purpose "Other" (one more required field) | 2 | yes | Uses the autocomplete for the bank. |
 | Overseas transfer | Pay & transfer | Accounts dashboard → Pay & transfer → Enter payee's details → Review and confirm (overseas) → Verify yourself (one-time password) → Successful (overseas) | Bank country other than China; Bank country China (payee city required) | 2 | yes | Bank country is a stock Material UI Select; the other dropdowns are the sample bank's own. |
-| Pay a bill | Pay & transfer | Accounts dashboard → Pay & transfer → Pay bills → Review and confirm (bill payment) → Verify yourself (one-time password) → Successful (bill payment) | none | 1 | yes | Through the Pay bills tab on Pay & transfer. Also starts from Pay bills on a deposit account card. |
+| Pay a bill | Pay & transfer | Accounts dashboard → Pay & transfer → Pay bills → Review and confirm (bill payment) → Verify yourself (one-time password) → Successful (bill payment) | none | 1 | yes | Through the Pay bills tab on Pay & transfer. Also starts from Pay bills on a deposit account card. The Biller field opens a dialog to pick from, with a search box and groups (B-56). |
 | Save a new payee | Pay & transfer | Accounts dashboard → Pay & transfer → Save new payee → Pay & transfer | none | 1 | no | The new payee appears in the table, with a success message. It is gone after the next login. |
 | Edit a saved payee | Pay & transfer | Accounts dashboard → Pay & transfer → Payee options menu → Edit payee → Pay & transfer | none | 1 | no |  |
 | Delete a saved payee | Pay & transfer | Accounts dashboard → Pay & transfer → Payee options menu → Delete payee? → Pay & transfer | none | 1 | no | A soft delete: the payee is back after the next login. |
@@ -309,6 +310,7 @@ times: a duplicate test id, on purpose. The empty test id is on a layout box of 
 | `srs-from` | 1 | pages/wealth/SrsFormPage.tsx |
 | `srs-info-next` | 1 | pages/wealth/SrsInfoPage.tsx |
 | `srs-next` | 1 | pages/wealth/SrsFormPage.tsx |
+| `terms-accept` | 1 | pages/auth/TermsPage.tsx |
 | `transfer-reference` | 1 | components/flow/ResultScreen.tsx |
 | `transfer-time` | 1 | components/flow/ResultScreen.tsx |
 | `upload-done` | 1 | pages/services/DocumentUploadPage.tsx |

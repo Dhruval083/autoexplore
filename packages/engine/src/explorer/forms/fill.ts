@@ -78,6 +78,8 @@ export function identities(fields: readonly FormField[]): string[] {
 }
 
 const LIST_KINDS = new Set(['select', 'radio', 'autocomplete']);
+/** The identity of a `scroll to the bottom` step among the steps done: it belongs to no field (B-55). */
+const SCROLLED = '(scroll to the bottom)';
 
 export class FormFiller {
   private readonly deps: FillDeps;
@@ -266,6 +268,8 @@ export class FormFiller {
   async fill(): Promise<boolean> {
     let current = await this.read();
     if (!current) return false;
+    current = await this.readToTheEnd(current);
+    if (!current) return false;
     for (let turn = 0; turn < 60; turn += 1) {
       const index = current.ids.findIndex((identity) => !this.handled.has(identity));
       if (index < 0) break;
@@ -278,6 +282,22 @@ export class FormFiller {
     }
     await this.readyUp();
     return true;
+  }
+
+  /**
+   * A box of text not read to its end may keep the main button or fields off, such as terms
+   * and conditions above Accept (B-55). It is scrolled to its end before anything else, and
+   * the step is kept only when that turned something on.
+   */
+  private async readToTheEnd(current: { look: FormLook; ids: string[] }): Promise<{ look: FormLook; ids: string[] } | null> {
+    if (current.look.unread !== true) return current;
+    const turnedOn = (look: FormLook): number => look.fields.filter((field) => field.enabled).length + (look.main?.enabled ? 1 : 0);
+    const before = turnedOn(current.look);
+    const step: WrittenStep = { command: 'scroll to the bottom', name: this.settings.screen, targets: [], details: {} };
+    const result = await this.deps.runStep(step);
+    const after = await this.read();
+    if (result.ok && after && turnedOn(after.look) > before) this.done.push({ identity: SCROLLED, step });
+    return after;
   }
 
   /** The main button is still disabled and nothing is flagged: tick boxes, then make one change. */
@@ -381,7 +401,7 @@ export class FormFiller {
     const present = new Set(this.look ? identities(this.look.fields) : []);
     const last = new Map<string, number>();
     this.done.forEach((entry, index) => last.set(entry.identity, index));
-    return this.done.filter((entry, index) => last.get(entry.identity) === index && present.has(entry.identity)).map((entry) => entry.step);
+    return this.done.filter((entry, index) => last.get(entry.identity) === index && (present.has(entry.identity) || entry.identity === SCROLLED)).map((entry) => entry.step);
   }
 
   /** The decisions known for this form, old and new. */

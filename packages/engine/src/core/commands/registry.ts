@@ -22,6 +22,7 @@ import { pickDate } from './pick-date.js';
 import { press } from './press.js';
 import { reload } from './reload.js';
 import { screenshot } from './screenshot.js';
+import { scrollToBottom } from './scroll-to-bottom.js';
 import { scrollTo } from './scroll-to.js';
 import { select } from './select.js';
 import { snapshot } from './snapshot.js';
@@ -35,7 +36,7 @@ import { wait } from './wait.js';
 
 export const commands: readonly CommandDef[] = [
   onScreen, open, use, goBack, reload,
-  click, fill, clear, select, check, uncheck, pickDate, upload, press, hover, scrollTo,
+  click, fill, clear, select, check, uncheck, pickDate, upload, press, hover, scrollTo, scrollToBottom,
   expectVisible, expectHidden, expectEnabled, expectDisabled, expectErrorOn, expectChecked, expectValue,
   snapshot, screenshot,
   waitFor, waitUntilGone, wait,

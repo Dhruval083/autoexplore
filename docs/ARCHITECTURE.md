@@ -285,7 +285,7 @@ as `css-15v65ck` change between builds and are never used.
 | accordion | `.MuiAccordionSummary-root`, button with `aria-expanded` | click; state from `aria-expanded` |
 | textbox | text-like `input`, `textarea` | clear, type, blur |
 | password | `input[type=password]` | type |
-| select | `.MuiSelect-select`, `[role=combobox]` with a listbox popup | open, wait for `[role=listbox]`, pick `[role=option]` by position or `data-value` |
+| select | `.MuiSelect-select`, `[role=combobox]` with a listbox popup | open, wait for `[role=listbox]`, pick `[role=option]` by position or `data-value`. When a dialog opens instead and holds options, menu items or list buttons, that dialog is the list (B-56): type the `search:` words into its first text box, open the shut group (accordion) that holds the option, click it, wait for the dialog to close |
 | autocomplete | `.MuiAutocomplete-root` | type or open, pick option by position |
 | date | date picker field with a calendar button; or a field a person cannot type into (read-only or `inputmode=none`) with a clickable end adornment, when its name, a calendar icon or the date it holds says so (B-34) | open calendar (its button, its adornment, or the field itself), pick the day by its timestamp attribute or, when days carry none, by the date the app's React component for each day holds (B-35); move months with the arrows; fallback: type into the field |
 | checkbox, switch | `input[type=checkbox]` | set to the wanted state |
@@ -836,6 +836,13 @@ with no main button, such as a search box above a table, are left alone. The mai
 a form is no longer a plain action; the form action presses it. The other buttons of the
 region (Go back, Cancel) stay plain actions.
 
+**A box to read first (B-55).** A region whose main button is off, with no field, and with a
+box of text not scrolled to its end (terms and conditions with Accept below) is a form with
+no fields. Filling any form starts by scrolling such boxes to their end with
+`scroll to the bottom`, when the region has one; the step stays in the journey only when it
+turned on the main button or a field (an "I have read the terms" checkbox), and is dropped
+otherwise. Only boxes count here, not the page itself, so long pages are not scrolled.
+
 **Form actions.** Like any action, a form action belongs to its screen. Its key is the main
 button's key and the sorted keys of the form's fields. So the four tabs of PayNow, each with
 other fields, give four form actions, and a form that only gained a success message keeps
@@ -848,7 +855,9 @@ fills the form once more; a second error makes it a form the tool cannot pass (a
 asked in ask mode, otherwise it is parked). An error in a click marks that action failed.
 Either way the crawl goes on from home. Before a dropdown is opened to count its options, a
 list left open by another field is closed (Escape, then a click on its backdrop), because
-its invisible backdrop takes every click.
+its invisible backdrop takes every click. A dropdown that opens a dialog to pick from has the
+dialog's options counted in page order, those in shut groups too, as `option:` counts them;
+the dialog is then closed with Escape, or its close button (B-56).
 
 **Filling, in order.** A form is filled only where its state's own way leads (the path the
 state was first reached by), because its journey is written along that way. Dialogs that look
@@ -1216,6 +1225,7 @@ journey writer  (core/yaml/write.ts)    writes the YAML text, which is read back
 | Types in a text box, password box, autocomplete or typed date field | One `fill` with the final text, however many keys were pressed |
 | Types a one-time password into its boxes | One `fill` on the first box, with all the digits |
 | Opens a dropdown and picks an option | One `select`. `option: value=...` when the option carries an untranslated value that is unique in its list, otherwise its position |
+| Presses a dropdown that opens a dialog to pick from, perhaps types in its search box or opens a group, and clicks an option (or presses Enter on it) | One `select` on the dropdown, on the screen it was pressed on: `option: value=...` when the option carries a value unique in the dialog, otherwise `search:` with the option's words (its first line) when the dialog has a search box, otherwise `option:` with its position among all the dialog's options. The typing, the groups, scrolling, and giving up (Escape, its close button, a click beside it) write nothing (B-56) |
 | Picks a radio | One `select` on the radio group, by value when the radios have one, otherwise by position |
 | Opens a calendar (by its button, its icon, or the field), moves between months, picks a day | One `pick date`. Today and later are written relative (`today`, `tomorrow`, `in 9 days`). A day in the past is written as that day. A day picked in a calendar that belongs to no date field the tool knows is written as a `click` on the day |
 | Clicks a link that leads to another site or opens a new tab | Nothing. The terminal says `(left out: ...)`, because a replay stays in the app's own tab (B-34) |
@@ -1224,7 +1234,8 @@ journey writer  (core/yaml/write.ts)    writes the YAML text, which is read back
 | Presses Enter in a field, or an arrow key in an autocomplete | `press` with the field as its `target:`. Enter in a form makes the browser click the form's own button: that click is not written, because the person did not make it |
 | Presses Enter or Space on a menu item, an option of an open list, or anything else that is not a real button or link | The same step a click on it gives: `click`, or `select` for an option. The browser makes no click for these, the app acts on the key itself, so the listener hears the key |
 | Presses Escape, or clicks beside an open dialog or menu to close it | `press: Escape` |
-| Clicks plain text or empty space, hovers, scrolls, presses Tab | Nothing |
+| Scrolls a box (or the page) to its end, and a button, checkbox, switch or radio that was off when the scrolling began turns on (or is the next thing clicked) | `scroll to the bottom`, with the box's own test id, id or name as its target when it has one, otherwise with no target. Its name is the screen's name (B-55) |
+| Clicks plain text or empty space, hovers, scrolls in any other way, presses Tab | Nothing |
 | Double-clicks, right-clicks, drags, moves a slider, types into an editable area that is not a field | Nothing yet. None of these was seen on the bank's screens. `probe` lists such elements under "not recognised" |
 
 Screens:
@@ -1241,7 +1252,8 @@ Screens:
 - In a journey every `on screen` is followed by `snapshot`, and the journey always ends with
   a `snapshot`. A shared flow (`--flow`) gets `on screen` steps and no snapshots, and always
   ends with `on screen`, so a flow that led somewhere else fails at its own last step.
-- A calendar or a dropdown list that pops up is not a screen.
+- A calendar or a dropdown list that pops up is not a screen, and neither is a dialog that a
+  dropdown opened to pick from (B-56).
 
 Values:
 

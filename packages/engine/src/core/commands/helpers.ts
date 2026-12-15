@@ -16,7 +16,11 @@ export const optionCheck = z.string().refine((text) => parseOption(text) !== und
   message: 'must be a position such as 1, 2 or 3, or first, last, random, or value=... with the option\'s internal value',
 });
 
-export const dateCheck = z.string().refine((text) => resolveDate(text) !== undefined, {
+export const wordsCheck = z.string().refine((text) => text.trim() !== '', {
+  message: 'must be the words of the option, such as "Big TV Prepaid"',
+});
+
+export const dateCheck =z.string().refine((text) => resolveDate(text) !== undefined, {
   message: 'must be today, tomorrow, "in 7 days", "in 1 month", or a day written as 2027-01-15',
 });
 

@@ -389,7 +389,7 @@ function stepLine(step: Step): string {
 /** What every recording must hold to, whatever was recorded (docs/PLAN.md, the exit of Phase 3). */
 function expectSoundRecording(text: string, kind: 'journey' | 'flow', what: string): Step[] {
   const steps = stepsIn(text, what);
-  const NEEDS_NONE = ['on screen', 'snapshot', 'press', 'open'];
+  const NEEDS_NONE = ['on screen', 'snapshot', 'press', 'open', 'scroll to the bottom'];
   for (const step of steps) {
     const targets = step.targets.map((entry) => entry.target.raw);
     if (!NEEDS_NONE.includes(step.command)) expect(targets.length > 0, `${what}: the step "${stepLine(step)}" has no target.`);
@@ -1803,6 +1803,100 @@ const checks: Check[] = [
       expectIncludes(promoRule(asked), 'use: DEMO-2026', 'the answer must be saved as a rule');
       notes.push('ask mode answered during the crawl: passed, rule saved, nothing parked');
       return notes;
+    },
+  },
+  {
+    id: 'AD',
+    title: 'B-55: a login that ends on a terms page whose Accept turns on only after its box is scrolled to the end is recorded with "scroll to the bottom", replays, and without that step fails with a hint',
+    language: 'en',
+    run: async () => {
+      if (noScreen) return [NO_SCREEN];
+      const workspace = newWorkspace('terms-login');
+      rmSync(path.join(workspace, 'journeys', 'common'), { recursive: true });
+      const user = { AUTOEXPLORE_LOGIN_USERNAME: 'terms.user' };
+
+      const login = await cli(workspace, ['record', '--flow', 'common/login'], { screen: true, env: { ...user, AUTOEXPLORE_RECORD_DRIVER: path.join(drivers, 'terms-login.ts') } });
+      expectEqual(login.code, 0, `record of the login flow as terms.user must answer 0:\n${login.out}`);
+      expect(!login.out.includes(DEMO_PASSWORD), 'record must not print the login password');
+      expect(!login.out.includes('terms.user'), 'record must not print the login user name');
+      const text = journeyText(workspace, 'common/login');
+      expect(!text.includes('terms.user'), 'the saved flow must not hold the user name, only ${login.username}');
+      const steps = expectSoundRecording(text, 'flow', 'login flow of the terms user').map(stepLine);
+      const wanted = [
+        'on screen Terms and conditions [route=/termsAndConditions]',
+        'scroll to the bottom Terms and conditions',
+        'click Accept @ testid=terms-accept',
+        'on screen Home [route=/accountsDashboard]',
+      ];
+      let at = -1;
+      for (const line of wanted) {
+        const found = steps.indexOf(line, at + 1);
+        expect(found > at, `the recorded login must hold "${line}" after step ${at + 1}:\n${steps.join('\n')}`);
+        at = found;
+      }
+      expectIncludes(text, 'with: ${login.username}', 'the user name is written as a name');
+
+      // The recording replays: doctor and one shipped journey log in with it.
+      const journey = 'journeys/manual/pay-and-transfer/own-account/tomorrow-happy.yaml';
+      const pass = await cli(workspace, ['run', journey, '--headless'], { env: user });
+      expectEqual(pass.code, 0, `a shipped journey must pass on the recorded login:\n${pass.out}`);
+      const passed = recordOf(workspace, pass.out);
+      expectAllPassed(passed, 1, 'a shipped journey on the login that scrolls the terms');
+      expectNoSecret(workspace, passed);
+      expect(!pass.out.includes(DEMO_PASSWORD), 'run must not print the login password');
+
+      // The same flow without the scroll line: Accept stays off, and the failure says what to add.
+      const file = path.join(workspace, 'journeys', 'common', 'login.yaml');
+      const without = text.replace(/^\s*- scroll to the bottom.*\n/m, '');
+      expect(without !== text, 'the recorded flow had no scroll line to remove');
+      writeFileSync(file, without, 'utf8');
+      const fail = await cli(workspace, ['run', journey, '--headless'], { env: user });
+      expect(fail.code !== 0, `without the scroll step the run must fail:\n${fail.out}`);
+      const failed = recordOf(workspace, fail.out);
+      expect(resultsOf(failed).every((result) => result.status !== 'passed'), 'no journey may pass without the scroll step');
+      const folder = path.join(workspace, 'reports', failed.id);
+      const results = readFileSync(path.join(folder, 'results.json'), 'utf8');
+      expectIncludes(results, 'A box on this screen is not scrolled to its end', 'results.json holds the hint');
+      expectIncludes(results, '- scroll to the bottom', 'results.json names the step to add');
+      expectIncludes(readFileSync(path.join(folder, 'index.html'), 'utf8'), 'A box on this screen is not scrolled to its end', 'the report page holds the hint');
+      expectNoSecret(workspace, failed);
+      expect(!fail.out.includes(DEMO_PASSWORD), 'run must not print the login password');
+      return ['the login of terms.user recorded as: terms page, scroll to the bottom (no target), click Accept, home; user name written as ${login.username}', 'a shipped journey passes on it; with the scroll line removed the run fails and the report holds the hint', 'no password in the output, the flow, or the reports'];
+    },
+  },
+  {
+    id: 'AE',
+    title: 'B-56: the Biller field of Pay bills opens a dialog with a search box; a recording of searching and clicking a biller is one "select" with "search:", nothing inside the dialog, and replays',
+    language: 'en',
+    run: async () => {
+      if (noScreen) return [NO_SCREEN];
+      const workspace = newWorkspace('record-biller-picker');
+      const { code, out } = await record(workspace, 'bill-picker', ['--name', 'recorded/bills/biller-picker']);
+      expectEqual(code, 0, `record of the bill payment must answer 0:\n${out}`);
+      expect(!out.includes(DEMO_PASSWORD), 'record must not print the login password');
+      const text = journeyText(workspace, 'manual/recorded/bills/biller-picker');
+      const steps = expectSoundRecording(text, 'journey', 'Pay bills with the biller picker');
+
+      const selects = steps.filter((step) => step.command === 'select');
+      const biller = selects.filter((step) => step.targets.some((entry) => entry.target.raw === 'testid=bills-biller'));
+      expectEqual(biller.length, 1, `exactly one select on the Biller field:\n${steps.map(stepLine).join('\n')}`);
+      expectEqual(biller[0]?.details['search'], 'Island Water', 'the select holds the full name of the biller picked, not the part typed');
+      expectEqual(biller[0]?.details['option'], undefined, 'the biller has no value of its own, so there is no option line');
+      expectEqual(selects.length, 2, 'two selects in all: the Biller field and the From field');
+      const inside = steps.filter((step) => step.targets.some((entry) => entry.target.raw.startsWith('dialog')));
+      expectEqual(inside.map(stepLine), [], 'no step may target the dialog');
+      const searchBox = steps.filter((step) => (step.command === 'fill' || step.command === 'clear') && !['Bill reference number', 'Amount'].some((name) => step.name.startsWith(name)));
+      expectEqual(searchBox.map(stepLine), [], 'the search box is neither filled nor cleared');
+      const screens = steps.filter((step) => step.command === 'on screen').map((step) => step.details['route'] ?? step.targets[0]?.target.raw);
+      expect(!screens.includes('dialog'), `the dialog is not a screen of its own: ${screens.join(', ')}`);
+      expectEqual(steps.filter((step) => step.command === 'fill').map((step) => step.details['with']), ['12345678', '80'], 'the reference number and the amount are typed');
+
+      const lint = await cli(workspace, ['lint', 'journeys/manual/recorded']);
+      expectEqual(lint.code, 0, `lint must accept the recording:\n${lint.out}`);
+      const replay = await cli(workspace, ['run', 'journeys/manual/recorded', '--headless']);
+      expectEqual(replay.code, 0, `the recording must replay:\n${replay.out}`);
+      expectAllPassed(recordOf(workspace, replay.out), 1, 'replay of the bill payment');
+      return [`${steps.length} steps: ${stepLine(biller[0] as Step)}; no step in the dialog, no fill of the search box; lint finds nothing; replays`];
     },
   },
 ];

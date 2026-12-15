@@ -20,6 +20,7 @@ import type {
   InvalidField,
   OptionInfo,
   PageFacts,
+  PickerInfo,
   PageState,
   Purpose,
   ResolveResult,
@@ -971,6 +972,181 @@ export function inpageMain(options: InPageOptions): void {
     return nearby ? keep(nearby) : null;
   }
 
+  // ---------------------------------------------------------------- boxes that scroll (B-55)
+
+  /** Dropdown lists, menus and tooltips that pop up: scrolling them is never a step. */
+  const POPPED = '.MuiPopover-root, .MuiPopper-root, [role="listbox"], [role="menu"], [role="tooltip"]';
+
+  /** True when the element scrolls its own content up and down: its content is taller, and its overflow scrolls. */
+  function scrollsItself(element: Element): boolean {
+    if (element === document.documentElement || element === document.body) return false;
+    if (element.scrollHeight - element.clientHeight <= 1) return false;
+    const overflow = getComputedStyle(element).overflowY;
+    return overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay';
+  }
+
+  /** The page's own scroller, when the page is taller than the window and no open dialog holds it still. */
+  function pageScroller(): Element | null {
+    const page = document.scrollingElement ?? document.documentElement;
+    if (page.scrollHeight - page.clientHeight <= 1) return null;
+    const held = [document.documentElement, document.body].some((element) => {
+      const overflow = getComputedStyle(element).overflowY;
+      return overflow === 'hidden' || overflow === 'clip';
+    });
+    return held ? null : page;
+  }
+
+  /** True when the box shows the end of its content. */
+  function atEnd(box: Element): boolean {
+    return box.scrollHeight - box.clientHeight - box.scrollTop <= 1;
+  }
+
+  /** The box that scrolls this element: the element itself when it scrolls, else the nearest one around it, else the page. */
+  function scrollBoxOf(element: Element): Element | null {
+    for (let node: Element | null = element; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      if (scrollsItself(node)) return node;
+    }
+    return pageScroller();
+  }
+
+  /** The open dialog on top, leaving out the popups of dropdowns and calendars. */
+  function topDialog(): Element | null {
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).filter(
+      (dialog) => isVisible(dialog) && !dialog.closest('.MuiPopover-root, .MuiPopper-root'),
+    );
+    return dialogs[dialogs.length - 1] ?? null;
+  }
+
+  /**
+   * The boxes `scroll to the bottom` works on. For an element: the box that scrolls it. For none:
+   * every box of the screen (in the open dialog when there is one, otherwise outside the
+   * header, menu and footer), and the page too when `pageToo` and no dialog is open.
+   */
+  function boxesFor(ref: number | null, pageToo: boolean): Element[] {
+    if (ref !== null) {
+      const element = refs.get(ref);
+      const box = element?.isConnected ? scrollBoxOf(element) : null;
+      return box ? [box] : [];
+    }
+    const dialog = topDialog();
+    const scope = dialog ?? document.body;
+    const boxes = [scope, ...Array.from(scope.querySelectorAll('*'))].filter(
+      (element) => scrollsItself(element) && isVisible(element) && !element.closest(POPPED) && (dialog !== null || !element.closest(SHELL)),
+    );
+    const page = dialog === null && pageToo ? pageScroller() : null;
+    return page ? [...boxes, page] : boxes;
+  }
+
+  /** How many of those boxes are not scrolled to their end. */
+  function unread(ref: number | null, pageToo: boolean): number {
+    return boxesFor(ref, pageToo).filter((box) => !atEnd(box)).length;
+  }
+
+  /** Scrolls each of those boxes that is not at its end to its end, at once (not smoothly). Returns how many moved. */
+  function scrollToEnd(ref: number | null): number {
+    let moved = 0;
+    for (const box of boxesFor(ref, true)) {
+      if (atEnd(box)) continue;
+      box.scrollTo({ top: box.scrollHeight, behavior: 'instant' });
+      moved += 1;
+    }
+    return moved;
+  }
+
+  // ---------------------------------------------------------------- dialogs to pick from (B-56)
+
+  /** What an option of a dialog to pick from may be. */
+  const PICKER_ITEM = '[role="option"], [role="menuitem"], [role="menuitemradio"], .MuiMenuItem-root, .MuiListItemButton-root';
+
+  /**
+   * The control that shows this element when it sits in a group that is shut: an accordion's
+   * summary, a <summary>, or a control whose `aria-controls` names the group and that says it is
+   * not expanded. The outermost one when groups sit in groups. Null when no shut group holds it.
+   */
+  function closedGroupOf(element: Element, within: Element): Element | null {
+    let opener: Element | null = null;
+    for (let node = element.parentElement; node && node !== within && within.contains(node); node = node.parentElement) {
+      if (node.classList.contains('MuiAccordion-root') && !node.classList.contains('Mui-expanded')) {
+        opener = node.querySelector(':scope > .MuiAccordionSummary-root, :scope > * > .MuiAccordionSummary-root') ?? opener;
+      } else if (node.tagName === 'DETAILS' && !(node as HTMLDetailsElement).open) {
+        opener = node.querySelector(':scope > summary') ?? opener;
+      } else if (node.id) {
+        opener = within.querySelector(`[aria-controls~=${quote(node.id)}][aria-expanded="false"]`) ?? opener;
+      }
+    }
+    return opener;
+  }
+
+  /** The options of a dialog to pick from, in page order: those on show, and those inside a shut group. */
+  function pickerItems(dialog: Element): Element[] {
+    return innermost(Array.from(dialog.querySelectorAll(PICKER_ITEM))).filter((item) => isVisible(item) || closedGroupOf(item, dialog) !== null);
+  }
+
+  /** The open dialog on top, when it does not hold the field: what the field may have opened. */
+  function dialogOver(field: Element): Element | null {
+    const dialog = topDialog();
+    return dialog && !dialog.contains(field) ? dialog : null;
+  }
+
+  /** The dialog a dropdown opened instead of a list: the open dialog on top, when it does not hold the field and holds options. */
+  function pickerDialogOf(field: Element): Element | null {
+    const dialog = dialogOver(field);
+    return dialog && pickerItems(dialog).length > 0 ? dialog : null;
+  }
+
+  function pickerItemOf(element: Element, dialog: Element): Element | null {
+    const item = element.closest(PICKER_ITEM);
+    return item && dialog.contains(item) ? item : null;
+  }
+
+  /**
+   * The words of an option: its first line, as a name with a second line under it reads. Text in
+   * a shut group is not rendered, so there it is all of the option's text.
+   */
+  function pickerText(item: Element): string {
+    const lines = ((item as HTMLElement).innerText ?? '').split('\n').map((line) => line.replace(/\s+/g, ' ').trim());
+    return lines.find((line) => line !== '') ?? (item.textContent ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  function pickerOptions(ref: number): PickerInfo | null {
+    const field = refs.get(ref);
+    if (!field?.isConnected) return null;
+    newPass();
+    // Once known, the dialog stays the field's list while a search leaves it with no options:
+    // callers that ask whether a dialog to pick from opened look for options in it.
+    const dialog = dialogOver(field);
+    if (!dialog) return null;
+    // The search box is the dialog's first text box; a dialog to pick from has no other.
+    const search = elementsOfKind(dialog, 'textbox')[0] ?? null;
+    return {
+      dialog: keep(dialog),
+      search: search ? keep(search) : null,
+      options: pickerItems(dialog).map((item) => ({ ...optionInfo(item), text: pickerText(item), shown: isVisible(item) })),
+    };
+  }
+
+  function groupOpener(ref: number): number | null {
+    const item = refs.get(ref);
+    const dialog = item?.closest('[role="dialog"], [role="alertdialog"]');
+    const opener = item && dialog ? closedGroupOf(item, dialog) : null;
+    return opener ? keep(opener) : null;
+  }
+
+  /** Words that name a button closing a dialog, in the languages met so far. */
+  const CLOSE_WORDS = /^(close|cancel|dismiss|tutup|batal|关闭|取消)$/i;
+
+  function pickerCloser(ref: number): number | null {
+    const field = refs.get(ref);
+    const dialog = field?.isConnected ? dialogOver(field) : null;
+    if (!dialog) return null;
+    const buttons = Array.from(dialog.querySelectorAll('button, [role="button"]')).filter((button) => isVisible(button) && !pickerItemOf(button, dialog));
+    const named = buttons.find((button) => CLOSE_WORDS.test((button.getAttribute('aria-label') ?? button.getAttribute('title') ?? shownText(button)).trim()));
+    const title = dialog.querySelector('.MuiDialogTitle-root, h1, h2, h3');
+    const inTitle = buttons.find((button) => kindOf(button) === 'icon button' && title !== null && (title.contains(button) || title.parentElement?.contains(button) === true) && !button.closest('.MuiAccordion-root'));
+    const closer = named ?? inTitle;
+    return closer ? keep(closer) : null;
+  }
+
   // ---------------------------------------------------------------- pictures
 
   function maskOff(): void {
@@ -1077,6 +1253,10 @@ export function inpageMain(options: InPageOptions): void {
     reactsToClicks,
     valueOf,
     contentRoot,
+    scrollBoxOf,
+    atEnd,
+    pickerDialogOf,
+    pickerItemOf,
   };
 
   // These are added by ladder.ts and probe.ts, which are loaded right after this script.
@@ -1111,6 +1291,11 @@ export function inpageMain(options: InPageOptions): void {
     maskOn,
     maskOff,
     facts,
+    unread,
+    scrollToEnd,
+    pickerOptions,
+    groupOpener,
+    pickerCloser,
     describe: later,
     screen: later,
     probe: later,

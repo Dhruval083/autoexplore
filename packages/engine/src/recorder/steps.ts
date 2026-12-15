@@ -203,9 +203,14 @@ export class StepBuilder {
         this.lastClicked = event.element;
         this.add({ command: 'click', name: event.element.label, targets: this.targets(event.element), details: {} });
         return;
-      case 'chosen':
-        this.add({ command: 'select', name: event.element.label, targets: this.targets(event.element), details: { option: event.option } });
+      case 'chosen': {
+        // From a dialog to pick from, the option may be named by its words instead (B-56).
+        const details: Record<string, string> = {};
+        if (event.search !== undefined) details['search'] = event.search;
+        if (event.option !== undefined) details['option'] = event.option;
+        this.add({ command: 'select', name: event.element.label, targets: this.targets(event.element), details });
         return;
+      }
       case 'date': {
         const date = relativeDate(event.time, this.options.today?.() ?? new Date());
         const last = this.steps[this.steps.length - 1];
@@ -235,6 +240,14 @@ export class StepBuilder {
       case 'key':
         this.add({ command: 'press', name: event.key, targets: event.element ? this.targets(event.element) : [], details: {} });
         return;
+      case 'scrolled': {
+        // A box that had to be read to its end before something turned on (B-55).
+        const targets = event.element ? this.targets(event.element) : [];
+        const last = this.steps[this.steps.length - 1];
+        if (last && last.command === 'scroll to the bottom' && last.targets.join('|') === targets.join('|')) return;
+        this.add({ command: 'scroll to the bottom', name: this.nameOf(event.screen), targets, details: {} });
+        return;
+      }
     }
   }
 

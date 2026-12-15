@@ -18,6 +18,8 @@ export interface Person {
   arrive(address: string): Promise<void>;
   /** Waits until this element is on the page. */
   see(selector: string): Promise<void>;
+  /** Turns the mouse wheel over a box, a little at a time, until the box has been scrolled to its end. */
+  scroll(selector: string, index?: number): Promise<void>;
 }
 
 export function personOn(page: Page): Person {
@@ -58,6 +60,19 @@ export function personOn(page: Page): Person {
     async see(selector) {
       await page.locator(selector).first().waitFor();
       await pause(500);
+    },
+    async scroll(selector, index) {
+      const box = at(selector, index);
+      const bounds = await box.boundingBox();
+      if (!bounds) throw new Error(`${selector} is not shown, so it cannot be scrolled.`);
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      const atEnd = (): Promise<boolean> => box.evaluate((element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 2);
+      for (let turn = 0; turn < 100 && !(await atEnd()); turn += 1) {
+        await page.mouse.wheel(0, 120);
+        await page.waitForTimeout(40);
+      }
+      if (!(await atEnd())) throw new Error(`${selector} did not reach its end.`);
+      await pause(450);
     },
   };
 }

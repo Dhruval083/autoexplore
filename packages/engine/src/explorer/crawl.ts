@@ -18,6 +18,7 @@ import {
   targetsToWrite,
   type DataRule,
   type JourneyFile,
+  type OptionInfo,
   type Seed,
   type Workspace,
   type WrittenStep,
@@ -192,12 +193,17 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       // A list left open by another field covers the page: close it first (B-45).
       if (!(await closeOpenMenu(handle))) return null;
       await handle.click({ timeout: Math.min(config.timeouts.step, 5000) });
-      const options = await poll(async () => {
+      // A dropdown may open a dialog to pick from instead of a list. Its options are counted in
+      // page order, those inside a shut group too, as `option:` counts them there (B-56).
+      const options = await poll<OptionInfo[]>(async () => {
         const list = await inpage.call('listboxOptions', found.ref);
-        return list && list.length > 0 ? list : null;
+        if (list && list.length > 0) return list;
+        const picker = found.info.kind === 'select' ? await inpage.call('pickerOptions', found.ref) : null;
+        return picker && picker.options.length > 0 ? picker.options : null;
       }, 3000);
       await page.keyboard.press('Escape');
       await poll(async () => ((await inpage.call('listboxOptions', found.ref)) === null ? true : null), 2000);
+      if (!(await closePicker(found.ref))) return null;
       await closeOpenMenu(handle);
       return options ? counted(options.map((option) => option.enabled)) : null;
     } catch (error) {
@@ -208,6 +214,29 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     } finally {
       await handle.dispose().catch(() => undefined);
     }
+  }
+
+  /**
+   * Closes the dialog a dropdown opened to pick from, without a pick (B-56): Escape, then its
+   * close button. True when none is open.
+   */
+  async function closePicker(ref: number): Promise<boolean> {
+    const { page, inpage } = session.current;
+    const gone = async (): Promise<boolean> => (await poll(async () => ((await inpage.call('pickerOptions', ref)) === null ? true : null), 2000)) === true;
+    if (await gone()) return true;
+    await page.keyboard.press('Escape');
+    if (await gone()) return true;
+    const closer = await inpage.call('pickerCloser', ref);
+    if (closer === null) return false;
+    const button = await inpage.handle(closer);
+    try {
+      await button.click({ timeout: 2000 });
+    } catch {
+      return false;
+    } finally {
+      await button.dispose().catch(() => undefined);
+    }
+    return await gone();
   }
 
   /**

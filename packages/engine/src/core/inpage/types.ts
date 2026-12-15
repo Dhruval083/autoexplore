@@ -74,6 +74,23 @@ export interface OptionInfo {
   selected: boolean;
 }
 
+/** An option of a dialog that a dropdown opens to pick from (B-56). */
+export interface PickerOption extends OptionInfo {
+  /** The words the option shows, spaces tidied: its first line. Read too when it sits in a closed group. */
+  text: string;
+  /** False when the option sits in a closed group (an accordion that is shut). */
+  shown: boolean;
+}
+
+/** A dialog that a dropdown opened instead of a list (B-56). */
+export interface PickerInfo {
+  dialog: number;
+  /** The dialog's search box, when it has one: its first text box. */
+  search: number | null;
+  /** Every option of the dialog in page order, those in closed groups too. */
+  options: PickerOption[];
+}
+
 export interface CalendarInfo {
   /** Day buttons that can be seen right now, with the day each stands for (local midnight, ms). */
   days: Array<{ ref: number; time: number; enabled: boolean }>;
@@ -163,6 +180,17 @@ export interface InPageTools {
   valueOf(element: Element): string | null;
   /** The part of the page that belongs to the current screen. */
   contentRoot(): Element | null;
+  /** The box that scrolls this element: itself when it scrolls, else the nearest one around it, else the page (B-55). */
+  scrollBoxOf(element: Element): Element | null;
+  /** True when the box (or the page's scroller) shows the end of its content. */
+  atEnd(box: Element): boolean;
+  /**
+   * The dialog a dropdown opened instead of a list (B-56): the open dialog on top, when it does
+   * not hold the field and holds options. Null when there is none.
+   */
+  pickerDialogOf(field: Element): Element | null;
+  /** The option of that dialog that holds this element, if any. */
+  pickerItemOf(element: Element, dialog: Element): Element | null;
 }
 
 /** How one element is built, with nothing of what it shows (for `probe`). */
@@ -262,6 +290,24 @@ export interface InPageApi {
   maskOn(refs: number[]): void;
   maskOff(): void;
   facts(): PageFacts;
+  /**
+   * How many boxes are not scrolled to their end (B-55). For a reference: the box that scrolls
+   * that element. For null: every box of the screen (the open dialog's, else the page's outside
+   * header, menu and footer), and the page itself when `pageToo` and no dialog is open.
+   */
+  unread(ref: number | null, pageToo: boolean): number;
+  /** Scrolls the same boxes (the page too, for null) to their end at once. Returns how many moved. */
+  scrollToEnd(ref: number | null): number;
+  /**
+   * The dialog this dropdown opened instead of a list, with its search box and options (B-56):
+   * the open dialog on top, when it does not hold the dropdown. Null when none is open. It is a
+   * dialog to pick from only when it holds options; a search may leave it with none.
+   */
+  pickerOptions(ref: number): PickerInfo | null;
+  /** The control that opens the closed group holding this option. Null when no closed group holds it. */
+  groupOpener(ref: number): number | null;
+  /** A button that closes the dialog over the dropdown without a pick: one named close or cancel, or the icon button of its title. */
+  pickerCloser(ref: number): number | null;
   /**
    * Kind, label and checked targets of an element (ladder.ts). From Node the element is named
    * by its reference; code inside the page passes the element itself.

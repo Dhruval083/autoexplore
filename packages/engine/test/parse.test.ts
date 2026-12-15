@@ -108,6 +108,28 @@ describe('mistakes in a journey file', () => {
     expect(found.some((line) => line.startsWith('sample.yaml, line 11: step "pick date: Day" has no "date:" line.'))).toBe(true);
   });
 
+  it('B-56: select with only a search line parses clean', () => {
+    const { journey: parsed, problems } = read(journey('  - select: To\n    target: testid=to\n    search: Big TV Prepaid\n'));
+    expect(messages(problems)).toEqual([]);
+    expect(parsed?.steps[0]?.details['search']).toBe('Big TV Prepaid');
+  });
+
+  it('B-56: select with both a search line and an option line parses clean', () => {
+    expect(messages(read(journey('  - select: To\n    target: testid=to\n    search: Big\n    option: 2\n')).problems)).toEqual([]);
+  });
+
+  it('B-56: select with neither an option line nor a search line is an error', () => {
+    const found = messages(read(journey('  - select: To\n    target: testid=to\n')).problems);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('sample.yaml, line 4: step "select: To" has neither an "option:" nor a "search:" line.');
+  });
+
+  it('B-56: a search line with an empty value is an error', () => {
+    const found = messages(read(journey('  - select: To\n    target: testid=to\n    search: ""\n')).problems);
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.some((line) => line.includes('search'))).toBe(true);
+  });
+
   it('asks for "use:" in a journey and for a known first line', () => {
     expect(messages(read('journey: T\nsteps:\n  - go back\n').problems)).toEqual([
       'sample.yaml, line 1: the journey has no "use:" line.\n  Add "use: common/login". Write "use: []" only for a journey that must start logged out.',

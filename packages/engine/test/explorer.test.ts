@@ -324,6 +324,28 @@ describe('recording what the crawl saw', () => {
     expect(formOf(observe(look('/x', [buttons[1]!]), 'when weak'))).toBeNull();
   });
 
+  it('B-55: a region with no fields, a disabled main button and a box not read is a form; otherwise it is not', () => {
+    const accept = (enabled: boolean): PageItem => item('button', 'Accept', ['testid=terms-accept'], { primary: true, enabled });
+    const read = (unread: boolean | undefined, enabled: boolean) => observe({ ...look('/terms', [...MENU, accept(enabled)]), ...(unread === undefined ? {} : { unread }) }, 'when weak');
+    const gate = formOf(read(true, false));
+    expect(gate?.main.label).toBe('Accept');
+    expect(gate?.fields).toEqual([]);
+    expect(gate?.key).toMatch(/^form: testid=terms-accept \[[0-9a-f]{8}\]$/);
+    expect(formOf(read(undefined, false))).toBeNull();
+    expect(formOf(read(false, false))).toBeNull();
+    expect(formOf(read(true, true))).toBeNull();
+    // The state notes it as a form action, and the button is not left as a disabled one.
+    const note = recordState(smallCrawl(), read(true, false), 'Terms', [step('Log in', 'testid=login')], OPTIONS);
+    expect(note.screen.actions[gate!.key]).toMatchObject({ kind: 'form', label: 'Accept', status: 'untried' });
+    // A normal form is unchanged by the flag.
+    const fields = [item('textbox', 'Amount', ['testid=amount'], { field: true })];
+    const next = item('button', 'Next', ['testid=next'], { primary: true, enabled: false });
+    const normal = formOf(observe(look('/x', [...fields, next]), 'when weak'));
+    const flagged = formOf(observe({ ...look('/x', [...fields, next]), unread: true }, 'when weak'));
+    expect(normal?.fields).toHaveLength(1);
+    expect(flagged?.key).toBe(normal?.key);
+  });
+
   it('keeps the shortest path to a state, and tries what is too deep once it is met closer to home', () => {
     const crawl = smallCrawl();
     const deep: UpdateOptions = { ...OPTIONS, stepsPerJourney: 2 };

@@ -77,6 +77,16 @@ export const billers: Option[] = [
   { value: 'INS', label: 'biller.insurance' },
 ];
 
+/**
+ * The groups the Pay bills picker shows the billers in, the first one open at first
+ * (DECISIONS B-56). Every biller sits in exactly one group, in the order of `billers`.
+ */
+export const billerGroups: Array<{ id: string; label: StringKey; values: string[] }> = [
+  { id: 'utilities', label: 'bills.group.utilities', values: ['PWR', 'WTR', 'TWN'] },
+  { id: 'internet', label: 'bills.group.internet', values: ['NET'] },
+  { id: 'insurance', label: 'bills.group.insurance', values: ['INS'] },
+];
+
 export const employmentTypes: Option[] = [
   { value: 'EMP', label: 'employment.employed' },
   { value: 'SELF', label: 'employment.self' },

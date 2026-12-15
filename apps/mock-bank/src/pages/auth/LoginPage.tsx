@@ -11,7 +11,6 @@ import Typography from '@mui/material/Typography';
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { useI18n, type Language } from '../../app/i18n';
-import { homePath } from '../../app/screens';
 import { useSession } from '../../app/session';
 import { pageBackground } from '../../theme';
 
@@ -35,8 +34,9 @@ export default function LoginPage() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (login(username, password)) {
-      navigate(homePath);
+    const next = login(username, password);
+    if (next) {
+      navigate(next);
     } else {
       setFailed(true);
       setPassword('');

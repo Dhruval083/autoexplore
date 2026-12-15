@@ -52,6 +52,8 @@ export interface PageLook {
   items: PageItem[];
   /** Items left out because they are later items of a list, past `rows per list`. */
   listed: number;
+  /** True when a box of text in the dialog, or in the page content, is not scrolled to its end (B-55). Left out when false. */
+  unread?: boolean;
 }
 
 export function discoverMain(): void {
@@ -378,6 +380,7 @@ export function discoverMain(): void {
         });
       }
     }
-    return { path, overlay: overlay ? overlay.kind : null, error: errorOf(tools, overlay, root, errorWords), shell, items, listed };
+    const unread = api.unread(null, false) > 0;
+    return { path, overlay: overlay ? overlay.kind : null, error: errorOf(tools, overlay, root, errorWords), shell, items, listed, ...(unread ? { unread } : {}) };
   };
 }

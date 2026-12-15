@@ -24,6 +24,8 @@ export interface DocRow {
 
 export interface DetailLine {
   needed: boolean;
+  /** A needed line that may be left out when the step has this other line instead (`option:` or `search:`). */
+  neededUnless?: string;
   /** Checks the value as written. Its messages are shown to the person. */
   check: z.ZodType<unknown, string>;
 }

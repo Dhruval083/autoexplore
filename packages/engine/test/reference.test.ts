@@ -11,7 +11,7 @@ const page = readFileSync(path.join(repo, 'docs', 'YAML_COMMANDS.md'), 'utf8');
 
 describe('the command registry', () => {
   it('holds every command once', () => {
-    expect(commandNames).toHaveLength(28);
+    expect(commandNames).toHaveLength(29);
     expect(new Set(commandNames).size).toBe(commandNames.length);
     expect(findCommand('Pick  Date')?.name).toBe('pick date');
     expect(findCommand('tap')).toBeUndefined();

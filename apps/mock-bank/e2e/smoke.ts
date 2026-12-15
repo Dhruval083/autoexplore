@@ -193,9 +193,10 @@ async function runLanguage(page: Page, language: Language): Promise<void> {
     await page.fill('[data-testid="own-amount"]', '100');
     const today = new Date();
     const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
-    await page.click('.DsDatePicker-button');
+    // The trigger is the input's end adornment, and the days carry no date attribute (B-35): find the day by its number.
+    await page.click('.DsInput-end');
     if (tomorrow.getMonth() !== today.getMonth()) await page.click('.DsDatePicker-next');
-    await page.click(`.DsDatePicker-day[data-timestamp="${tomorrow.getTime()}"]`);
+    await page.click(`.DsDatePicker-day:text-is("${tomorrow.getDate()}")`);
     await shot(page, language, '06-own-transfer-form');
     await page.click('[data-testid="own-next"]');
     await page.waitForURL('**/reviewAndConfirm/own');
@@ -260,11 +261,16 @@ async function runLanguage(page: Page, language: Language): Promise<void> {
     await page.click('[data-testid="payhub-tab-bills"]');
     await page.click('[data-testid="card-pay-bill"]');
     await page.waitForURL('**/payBills');
-    await pick(page, '[data-testid="bills-biller"]', 'PWR');
+    // The Biller field opens a dialog (B-56): press it, search, click the item, wait for the dialog to close.
+    await page.click('[data-testid="bills-biller"]');
+    const biller = language === 'zh' ? '城市电力' : 'City Power';
+    await page.fill('[role="dialog"] input[type="text"]', biller);
+    await page.locator('[role="dialog"] [role="menuitem"]:visible', { hasText: biller }).click();
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
     await page.fill('input[name="billReference"]', '1234');
     await expectFieldError(page, 'bill reference too short');
     await page.fill('input[name="billReference"]', '12345678');
-    await pick(page, page.locator('.DsSelect-trigger').nth(1), 'acc-1');
+    await pick(page, page.locator('.DsSelect-trigger').nth(0), 'acc-1');
     await page.fill('[data-testid="bills-amount"]', '80');
     await page.click('[data-testid="bills-next"]');
     await page.waitForURL('**/reviewAndConfirm/bills');

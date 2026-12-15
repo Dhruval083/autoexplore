@@ -181,8 +181,13 @@ class Reader {
     }
 
     for (const [key, detail] of Object.entries(command.details)) {
-      if (detail.needed && step.details[key] === undefined) {
-        this.errorAt(step.line, `step "${label}" has no "${key}:" line.`, `Add it under the step. For example:\n  ${(command.docs[0]?.example ?? []).join('\n  ')}`);
+      const instead = detail.neededUnless;
+      if (detail.needed && step.details[key] === undefined && (instead === undefined || step.details[instead] === undefined)) {
+        this.errorAt(
+          step.line,
+          instead === undefined ? `step "${label}" has no "${key}:" line.` : `step "${label}" has neither an "${key}:" nor a "${instead}:" line.`,
+          `Add it under the step. For example:\n  ${(command.docs[0]?.example ?? []).join('\n  ')}`,
+        );
       }
     }
     if (command.target === 'needed' && step.targets.length === 0 && !hasTargetLine) {

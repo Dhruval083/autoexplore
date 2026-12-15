@@ -73,6 +73,7 @@ export const screens: ScreenDef[] = [
   // Auth
   page('login', '/auth/', 'auth', 'Login', 'Start address of the app'),
   page('logout', '/auth/logout', 'auth', 'You have been logged out', 'Log out in the top menu (never clicked by the explorer)'),
+  page('terms', '/termsAndConditions', 'auth', 'Terms and conditions', 'Shown after every login as terms.user, before the home page (never as demo.user)'),
 
   // Accounts
   page('dashboard', '/accountsDashboard', 'accounts', 'Accounts dashboard', 'Shown after login; Accounts in the top menu'),
@@ -133,3 +134,5 @@ export const screens: ScreenDef[] = [
 export const homePath = '/accountsDashboard';
 export const loginPath = '/auth/';
 export const logoutPath = '/auth/logout';
+/** Shown after login to terms.user only, until Accept (DECISIONS B-55). */
+export const termsPath = '/termsAndConditions';

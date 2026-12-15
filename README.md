@@ -385,6 +385,44 @@ name, such as `${login.password}`. Another password is written as a new name, su
 `${recorded.new-password}`, and the terminal tells you the line to add to the secrets file.
 If the file exists already, the old one is kept beside it with `.bak` added.
 
+**A box you must scroll before a button turns on.** Some pages, such as updated terms and
+conditions after login, keep Accept off until a box of text has been scrolled to its end.
+Record it the way you do it: scroll the box all the way down, then click Accept. The
+recorder writes the scroll as its own step, because it saw Accept turn on:
+
+```yaml
+- on screen: Terms and conditions
+  route: /termsAndConditions
+- scroll to the bottom: Terms and conditions
+- click: Accept
+  target: testid=terms-accept
+```
+
+A replay scrolls the box to its end, then the click waits until Accept is on. With no
+`target:` the step scrolls every box on the screen and the page; when the box has a test id,
+the recorder writes it as the target. Scrolling that turns nothing on writes no step. In a
+journey written by hand, add the same line before the click. If you forget, the failure of
+the click says that a box on the screen is not scrolled to its end. `explore` does this by
+itself on such a page. The sample bank shows such a page to the user `terms.user` (password
+`Demo@1234`) after every login.
+
+**A dropdown that opens a dialog to pick from.** Some fields look like a dropdown, but
+pressing them opens a dialog with a search box and groups that open and close, such as a
+billing organisation. Record it the way you do it: press the field, search or open a group,
+click the option. The recorder writes one step for all of that, on the field itself:
+
+```yaml
+- select: To
+  target: select[1]
+  search: Big TV Prepaid
+```
+
+A replay presses the field, types `Big TV Prepaid` into the dialog's search box, clicks the
+option that reads exactly that (opening its group first if it is shut), and checks that the
+dialog closed. Searching, opening groups and closing the dialog without a pick write
+nothing. `option: 3` works too, counting every option of the dialog in page order. `explore`
+fills such a field by itself. On the sample bank, the Biller field of Pay bills is one.
+
 ## 9. Replay journeys: run
 
 ```

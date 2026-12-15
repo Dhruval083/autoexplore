@@ -48,6 +48,8 @@ export interface Observation {
   items: FoundItem[];
   /** Later items of lists, left out. */
   listed: number;
+  /** True when a box of text on the screen is not scrolled to its end (B-55). Not part of the state. Left out when false. */
+  unread?: boolean;
 }
 
 const hash = (text: string, length: number): string => createHash('sha1').update(text).digest('hex').slice(0, length);
@@ -127,7 +129,7 @@ export function observe(look: PageLook, writeFallbacks: 'when weak' | 'always'):
     screenId = `page:${route}`;
     screenKind = 'page';
   }
-  return { path: look.path, route, overlay: look.overlay, error, shell: look.shell, stateId, screenId, screenKind, items, listed: look.listed };
+  return { path: look.path, route, overlay: look.overlay, error, shell: look.shell, stateId, screenId, screenKind, items, listed: look.listed, ...(look.unread ? { unread: true } : {}) };
 }
 
 export function whiteScreenId(route: string): string {

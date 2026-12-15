@@ -17,6 +17,16 @@ npm run mock       starts it on http://localhost:3000
 Log in with username `demo.user` and password `Demo@1234`. Choose English or 中文 on the login
 page, before logging in. Stop it with Ctrl+C.
 
+A second user, `terms.user` with the same password, is first shown "Updated terms and
+conditions" after every login: the terms sit in a box with its own scroll bar, and Accept
+stays off until that box has been scrolled to its end. Accept leads to the home page. It
+copies a page of another country's app (DECISIONS B-55). `demo.user` never sees it.
+
+The Biller field of Pay bills looks like a dropdown, but pressing it opens a dialog to pick
+from: "Billers", with a search box on top and the billers in three groups that open and
+close, the first one open. It copies the owner's "billing organisation" field (DECISIONS
+B-56).
+
 Port 3000 must be free: the sample bank always uses 3000, like the real app's local build.
 
 To start it in Chinese without clicking the language button, set `VITE_DEFAULT_LANGUAGE=zh`:
