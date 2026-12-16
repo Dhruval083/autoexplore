@@ -83,6 +83,8 @@ export class ApplitoolsScreenshots implements VisualProvider {
   private readonly batches = new Map<string, JourneyBatch>();
   /** The one batch of the whole run, when the config names it (`batch name`, B-53). */
   private runBatch?: EyesConfiguration['batch'];
+  /** With `batch per application`: the run's batch of each application (B-59). */
+  private readonly appBatches = new Map<string, EyesConfiguration['batch']>();
   private results: VisualResult[] = [];
   private pending: Array<{ base: Base; result: Promise<VisualResult[]> }> = [];
   /** Hides the key and the addresses from the environment in any error text. */
@@ -195,11 +197,22 @@ export class ApplitoolsScreenshots implements VisualProvider {
     if (!found) {
       const app = applicationName(areaFolder(journey.file, this.options.journeysRoot), this.settings);
       const named = this.settings.batchName;
-      // A batch name in the config: every journey of the run in one batch of that name (B-53).
-      if (named !== '') this.runBatch ??= { id: randomUUID(), name: named, sequenceName: `autoExplore_${this.settings.platform}`, startedAt: journey.startedAt };
+      let shared: EyesConfiguration['batch'] | undefined;
+      if (named !== '' && this.settings.batchPerApplication) {
+        // A batch name and one batch per application: `<batch name>_<application name>` (B-59).
+        shared = this.appBatches.get(app);
+        if (!shared) {
+          shared = { id: randomUUID(), name: `${named}_${app}`, sequenceName: `autoExplore_${app}`, startedAt: journey.startedAt };
+          this.appBatches.set(app, shared);
+        }
+      } else if (named !== '') {
+        // A batch name in the config: every journey of the run in one batch of that name (B-53).
+        this.runBatch ??= { id: randomUUID(), name: named, sequenceName: `autoExplore_${this.settings.platform}`, startedAt: journey.startedAt };
+        shared = this.runBatch;
+      }
       found = {
         app,
-        batch: this.runBatch ?? { id: randomUUID(), name: batchName(journey.title || journey.id, this.settings.platform), sequenceName: `autoExplore_${app}`, startedAt: journey.startedAt },
+        batch: shared ?? { id: randomUUID(), name: batchName(journey.title || journey.id, this.settings.platform), sequenceName: `autoExplore_${app}`, startedAt: journey.startedAt },
         names: new TestNames(journey.title || journey.id, this.settings.testNames),
       };
       this.batches.set(key, found);

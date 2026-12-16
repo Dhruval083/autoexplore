@@ -53,6 +53,8 @@ export interface Config {
     branch: string;
     /** Empty: one batch per journey, named after it. Set: one batch of this name for the whole run (B-53). */
     batchName: string;
+    /** With a batch name: one batch per application, named `<batch name>_<application name>` (B-59). */
+    batchPerApplication: boolean;
     /** Properties sent with every test, after `Platform` and `Application Name`; one of the same name replaces it (B-53). */
     tags: Record<string, string>;
     matchLevel: ApplitoolsMatchLevel;
@@ -315,6 +317,7 @@ const schema = z.strictObject({
       'environment name': optionalText.default(''),
       branch: optionalText.default(''),
       'batch name': optionalText.default(''),
+      'batch per application': yesNo.default(false),
       tags: tags.default({}),
       'match level': matchLevel.default('Layout'),
       accessibility: accessibility.prefault('WCAG 2.1 AA'),
@@ -331,7 +334,7 @@ const KNOWN_KEYS = [
   'targets', 'write fallbacks', 'timeouts', 'step', 'first visit to an area', 'settle quiet time',
   'busy indicators', 'run', 'one at a time', 'reuse login across journeys', 'save a trace on failure',
   'applitools', 'enabled', 'mode', 'browsers', 'server url', 'team', 'platform', 'app name', 'app names', 'test names',
-  'environment name', 'branch', 'batch name', 'tags', 'match level', 'accessibility', 'save new tests', 'at once',
+  'environment name', 'branch', 'batch name', 'batch per application', 'tags', 'match level', 'accessibility', 'save new tests', 'at once',
 ];
 
 export interface LoadedConfig {
@@ -408,6 +411,7 @@ export function parseConfig(yaml: YamlFile): LoadedConfig {
       environmentName: data.applitools['environment name'],
       branch: data.applitools.branch,
       batchName: data.applitools['batch name'],
+      batchPerApplication: data.applitools['batch per application'],
       tags: data.applitools.tags,
       matchLevel: data.applitools['match level'],
       accessibility: data.applitools.accessibility,

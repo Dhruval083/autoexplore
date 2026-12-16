@@ -145,6 +145,21 @@ describe('B-53 batch name and tags', () => {
     expect(workspace.config.applitools.tags).toEqual({});
     expect(readFileSync(path.join(folder, 'autoexplore.config.yaml'), 'utf8')).toMatch(/batch name: ''[\s\S]*tags: \{\}/);
   });
+  it('B-59 batch per application: yes reads as true, the default is false, anything else is a problem', () => {
+    const applitools = (extra: string) => config(`${MINIMAL}applitools:\n${extra}`);
+    expect(config(MINIMAL).config?.applitools.batchPerApplication).toBe(false);
+    expect(loadWorkspace(sampleWorkspace, {}).config.applitools.batchPerApplication).toBe(false);
+    expect(applitools('  batch per application: yes\n').config?.applitools.batchPerApplication).toBe(true);
+    expect(applitools('  batch per application: no\n').config?.applitools.batchPerApplication).toBe(false);
+    const { config: settings, problems } = applitools('  batch per application: sometimes\n');
+    expect(settings).toBeUndefined();
+    const found = problems.map((problem) => formatProblem(problem, 'config'));
+    expect(found.some((line) => line.startsWith('config, line 6: ') && line.includes('batch per application'))).toBe(true);
+    const folder = tempFolder();
+    createWorkspace(folder);
+    expect(loadWorkspace(folder, {}).config.applitools.batchPerApplication).toBe(false);
+    expect(readFileSync(path.join(folder, 'autoexplore.config.yaml'), 'utf8')).toMatch(/batch per application: no/);
+  });
 });
 
 describe('B-54 phones and tablets in browsers', () => {

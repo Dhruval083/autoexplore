@@ -56,6 +56,7 @@ applitools:                  # only "autoexplore run" uploads; docs/ARCHITECTURE
   environment name: ''       # empty: the browser and its size, like chrome1440x900, or iPhoneXS_portrait
   branch: ''
   batch name: ''             # empty: one batch per journey. Set, like SG_ABC1_205: one batch for the whole run
+  batch per application: no  # yes, with a batch name: one batch per application, like SG_ABC1_205_payOrTransfer
   tags: {}                   # sent as Applitools properties, like {Country: SG, Release: R1}
   match level: Layout
   accessibility: no          # or: WCAG 2.1 AA, WCAG 2.1 AAA, WCAG 2.0 AA, WCAG 2.0 AAA

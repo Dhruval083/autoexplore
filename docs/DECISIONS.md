@@ -1556,6 +1556,28 @@ known journey's file and title, and name a deleted one afresh. Unit checks in
 `test/applitools.test.ts` (B-58) group journeys that share test names, and none with
 `screen only`. A habit check runs `lint` and `run` on two journeys with one title.
 
+### B-59 One Applitools batch per application, named after the batch name (16 Dec 2026)
+
+With `batch name` set (B-53), a run of everything went into one Applitools batch. The owner
+asked for the run's pictures to be split by application instead, each batch named
+`<batch name>_<application name>`, and chose a yes/no setting for it, so a run can still go
+into one batch (16 Dec 2026).
+
+`applitools: batch per application` (yes or no, default no; `init` writes `no`). With it on
+and `batch name` set, the first journey of each application in a run opens that
+application's batch: name `<batch name>_<application name>` (`SG_ABC1_205_payOrTransfer`),
+sequence `autoExplore_<application name>` as for a journey's own batch, start time that
+journey's. Every later journey of the same application goes into the same batch. The
+application name is the one the tests carry (`app names`, else the area in camelCase, else
+`app name`), so a batch holds exactly one application's tests. With `batch name` empty the
+setting does nothing: each journey already has its own batch. Tests, tags and baselines are
+unchanged; a batch only groups tests. A resumed run opens new batches, as with B-53.
+
+Checks: a unit check in `test/config.test.ts` (B-59) reads the setting and its default, and
+a habit check in `e2e/habits/applitools.ts` (B-59) runs journeys of two areas with the
+setting on (one batch per application, with the expected names, ids and sequence names) and
+off (one batch for the run, as B-53).
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |

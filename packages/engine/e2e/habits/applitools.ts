@@ -9,6 +9,7 @@
 //  6. B-53: a batch name and tags in the config: one batch for the run, the tags on every test
 //  7. B-54: phones and tablets in browsers: one test per entry, a device sent as chromeEmulationInfo
 //  8. B-58: two journeys with one title: run and lint warn; with different titles they do not
+//  9. B-59: batch per application: one batch per application, named <batch name>_<application>; off: one batch
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -262,6 +263,7 @@ function allText(root: string): string {
 const checks: Array<[string, boolean, string]> = [];
 const add = (name: string, passed: boolean, detail: string): void => void checks.push([`B-46 ${name}`, passed, detail]);
 const add58 = (name: string, passed: boolean, detail: string): void => void checks.push([`B-58 ${name}`, passed, detail]);
+const add59 = (name: string, passed: boolean, detail: string): void => void checks.push([`B-59 ${name}`, passed, detail]);
 const errText = (error: unknown): string => (error instanceof Error ? (error.stack ?? error.message) : String(error));
 const json = (value: unknown): string => JSON.stringify(value);
 
@@ -444,6 +446,35 @@ try {
 
     const screenOnly = await scenario('  test names: screen only\n', fakeSdk(), { env: { APPLITOOLS_API_KEY: KEY }, prepare: twins('Twin check', 'Twin check') });
     add58('run: with test names screen only there is no warning', warnings(screenOnly.logs).length === 0, json(warnings(screenOnly.logs)));
+  }
+  // 9. B-59: one batch per application.
+  {
+    // A second journey in the services area, so that one application has two journeys.
+    const second = (root: string): void => {
+      mkdirSync(path.join(root, 'journeys', 'manual', 'services'), { recursive: true });
+      writeFileSync(
+        path.join(root, 'journeys', 'manual', 'services', 'second.yaml'),
+        `journey: Services again\nuse: common/login\nsteps:\n  - on screen: Home\n    route: /home\n  - click: Services\n    target: testid=nav-services\n  - on screen: Services home\n    route: /services\n  - snapshot\n`,
+      );
+    };
+    const on = fakeSdk();
+    await scenario('  batch name: SG_ABC1_205\n  batch per application: yes\n  app names:\n    Pay & transfer: payOrTransfer\n', on, { env: { APPLITOOLS_API_KEY: KEY }, prepare: second });
+    const tests = on.tests.map((test) => test.configuration);
+    const ofApp = (app: string) => tests.filter((c) => c.appName === app);
+    const idsOf = (list: EyesConfiguration[]) => [...new Set(list.map((c) => c.batch.id))];
+    const apps = ['payOrTransfer', 'services', 'demoApp'];
+    add59('on: tests were made (4 + 1 + 1 + 1 = 7)', tests.length === 7 && ofApp('payOrTransfer').length === 4 && ofApp('services').length === 2 && ofApp('demoApp').length === 1, json(tests.map((c) => c.appName)));
+    add59('on: one batch per application, named SG_ABC1_205_<app>', apps.every((app) => idsOf(ofApp(app)).length === 1 && ofApp(app).every((c) => c.batch.name === `SG_ABC1_205_${app}`)), json(tests.map((c) => c.batch.name)));
+    add59('on: two journeys of one application share one batch id', ofApp('services').length === 2 && idsOf(ofApp('services')).length === 1, json(idsOf(ofApp('services'))));
+    add59('on: different applications have different batch ids', new Set(apps.map((app) => idsOf(ofApp(app))[0])).size === 3 && new Set(tests.map((c) => c.batch.id)).size === 3, json(tests.map((c) => c.batch.id)));
+    add59('on: sequence name autoExplore_<app>', tests.every((c) => c.batch.sequenceName === `autoExplore_${c.appName}`), json([...new Set(tests.map((c) => c.batch.sequenceName))]));
+
+    for (const [label, applitools] of [['no', '  batch name: SG_ABC1_205\n  batch per application: no\n'], ['left out', '  batch name: SG_ABC1_205\n']] as const) {
+      const off = fakeSdk();
+      await scenario(applitools, off, { env: { APPLITOOLS_API_KEY: KEY }, prepare: second });
+      const all = off.tests.map((test) => test.configuration);
+      add59(`${label}: one batch named SG_ABC1_205 for the whole run, as B-53`, all.length === 7 && new Set(all.map((c) => c.batch.id)).size === 1 && all.every((c) => c.batch.name === 'SG_ABC1_205' && c.batch.sequenceName === 'autoExplore_Web'), json([...new Set(all.map((c) => `${c.batch.name}/${c.batch.sequenceName}`))]));
+    }
   }
 } catch (error) {
   add('the check ran', false, errText(error));

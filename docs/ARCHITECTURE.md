@@ -1397,12 +1397,12 @@ also sends a visual check. The names and settings follow the team's standard (DE
   A baseline made in one mode should be compared in the same mode.
 - In both modes a local screenshot is saved for the run report, first; then the visual check
   is sent.
-- **One Applitools batch per journey (or one for the whole run when `batch name` is set, B-53), one Applitools test per `snapshot` step** (B-46):
+- **One Applitools batch per journey (or one for the whole run when `batch name` is set, B-53, or one per application with `batch per application` as well, B-59), one Applitools test per `snapshot` step** (B-46):
 
   | Applitools field | Value | Example |
   |---|---|---|
-  | Batch name | the journey's title, special characters removed, spaces as `_`, then `_<platform>`. With `batch name` set, that name for one batch holding the whole run (B-53) | `Pay_to_cards_happy_Web`, `SG_ABC1_205` |
-  | Sequence name | `autoExplore_<application name>`; with `batch name` set, `autoExplore_<platform>` | `autoExplore_payOrTransfer` |
+  | Batch name | the journey's title, special characters removed, spaces as `_`, then `_<platform>`. With `batch name` set, that name for one batch holding the whole run (B-53). With `batch per application: yes` too, `<batch name>_<application name>` for one batch per application (B-59) | `Pay_to_cards_happy_Web`, `SG_ABC1_205`, `SG_ABC1_205_payOrTransfer` |
+  | Sequence name | `autoExplore_<application name>`; with `batch name` set and no `batch per application`, `autoExplore_<platform>` | `autoExplore_payOrTransfer` |
   | Application name | the journey's area (first folder under `generated/` or `manual/`) looked up in `app names`; otherwise the area's words in camelCase; outside an area, `app name` | `payOrTransfer` |
   | Test name | journey title and snapshot name, each in camelCase, joined by `_`; 2, 3 … for a repeat in one journey. `test names: screen only` leaves out the journey. Two journeys with the same title in one application share these names and so their baselines: `lint` and `run` warn about it (B-58) | `payToCardsHappy_transferResultPayNow` |
   | Baseline environment name | `environment name`, or the browser and its size, or the device and its orientation (B-54) | `chrome1440x900`, `iPhoneXS_portrait` |
@@ -1635,6 +1635,7 @@ applitools:                  # names and sources: section 12 and DECISIONS B-46
   environment name: ''       # empty: the browser and its size, like chrome1440x900
   branch: ''                 # empty: no branch
   batch name: ''             # empty: one batch per journey. Set, like SG_ABC1_205: one batch for the run (B-53)
+  batch per application: no  # yes, with a batch name: one batch per application, <batch name>_<application name> (B-59)
   tags: {}                   # Applitools properties: Country: SG lines, [Country=SG, Release=R1], or Country=SG; Release=R1
   match level: Layout
   accessibility: no         # or: WCAG 2.1 AA, WCAG 2.1 AAA, WCAG 2.0 AA, WCAG 2.0 AAA
