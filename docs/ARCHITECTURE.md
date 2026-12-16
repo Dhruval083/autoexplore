@@ -214,7 +214,8 @@ The workspace for the real bank app lives outside this repository, in its own fo
     coverage.md               screens, journeys, blank pages, stuck forms
     testid-worklist.md        elements that need a test id
   .autoexplore/               machine state: explore graph, run history (not for people)
-  .gitignore                  keeps secrets.local.yaml, .env, reports/ and .autoexplore/ out of git
+  .gitignore                  keeps secrets.local.yaml, .env and .autoexplore/ out of git, and the reports'
+                              pictures/, failures/ and traces/ (B-57); the rest of reports/ is committed
 ```
 
 There is no folder of screen files. Targets are written on the steps of each journey (6.1).
@@ -960,13 +961,19 @@ paused), the journeys are planned from the crawl state.
   such as `{digits(6)}`, become `*`), or with `target: dialog`, and `snapshot`. A menu gets
   neither. A success alert that appeared after a commit becomes `expect visible` on the
   alert's target. A journey always ends with a `snapshot`.
-- The name: `generated/<area>/<flow>/<variant>.yaml` (B-50). Area: the screen's area. Flow:
-  the last breadcrumb item of the first form's screen, else the label of the click that led
-  there, else the name of the leaf's screen. Variant: the tabs and variant options chosen on
-  the way, else `main`. Lower case, words joined with `-`, other characters dropped. Two
-  journeys with the same name get `-2`, `-3`, in signature order. Files written before
-  B-50 end in `-happy`: the next writing renames them in place and updates the index, except
-  where a person's copy in `manual/` has the old name, or the new name is taken.
+- The name: `generated/<area>/<flow>/<variant>.yaml` (B-50, B-58). Area: the screen's area.
+  Flow: the last breadcrumb item of the first form's screen; a journey with no form takes
+  the first screen it opens past the area's start page (the page a top-menu item leads to),
+  not by a tab. Variant: the tabs and variant options chosen on the way, and for a journey
+  with no form the screens it opens after its flow's screen; else `main`. A part named like
+  the area or the flow is left out. Lower case, words joined with `-`, other characters
+  dropped. The title is made from the same words. When a new journey's name is taken, the
+  journey that has it is compared with it: the first move label or screen where their ways
+  split is added, as `-via-<words>` and `, via <words>` in the title. Only journeys whose
+  ways are the same get `-2`, `-3`, in signature order. A known journey keeps its file and
+  its title; one whose file a person deleted is named afresh. Files written before B-50 end
+  in `-happy`: the next writing renames them in place and updates the index, except where a
+  person's copy in `manual/` has the old name, or the new name is taken.
 - The signature is a hash of the text-free path (screen ids and action keys).
   `.autoexplore/journeys.json`, beside the crawl folder so that a new crawl keeps it, maps
   each signature to its file. On a later crawl the same signature keeps the same file, a new
@@ -1397,7 +1404,7 @@ also sends a visual check. The names and settings follow the team's standard (DE
   | Batch name | the journey's title, special characters removed, spaces as `_`, then `_<platform>`. With `batch name` set, that name for one batch holding the whole run (B-53) | `Pay_to_cards_happy_Web`, `SG_ABC1_205` |
   | Sequence name | `autoExplore_<application name>`; with `batch name` set, `autoExplore_<platform>` | `autoExplore_payOrTransfer` |
   | Application name | the journey's area (first folder under `generated/` or `manual/`) looked up in `app names`; otherwise the area's words in camelCase; outside an area, `app name` | `payOrTransfer` |
-  | Test name | journey title and snapshot name, each in camelCase, joined by `_`; 2, 3 … for a repeat in one journey. `test names: screen only` leaves out the journey | `payToCardsHappy_transferResultPayNow` |
+  | Test name | journey title and snapshot name, each in camelCase, joined by `_`; 2, 3 … for a repeat in one journey. `test names: screen only` leaves out the journey. Two journeys with the same title in one application share these names and so their baselines: `lint` and `run` warn about it (B-58) | `payToCardsHappy_transferResultPayNow` |
   | Baseline environment name | `environment name`, or the browser and its size, or the device and its orientation (B-54) | `chrome1440x900`, `iPhoneXS_portrait` |
   | Branch | `branch`, when set | none |
   | Properties | `Platform` and `Application Name`, then each of `tags`; a tag of the same name replaces a built-in one (B-53) | `Web`, `payOrTransfer`, `Country=SG` |

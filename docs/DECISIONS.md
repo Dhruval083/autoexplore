@@ -1487,6 +1487,75 @@ options and writes journeys that replay. Exit check `AE` records the sample bank
 form with the picker and replays it. The sample bank's own smoke script picks the biller
 through the dialog, and its date step was brought up to date with the date picker of B-35.
 
+### B-57 Reports go to git without their pictures (16 Dec 2026)
+
+The owner wants a workspace's reports in git, but not their images. The `.gitignore` that
+`init` writes no longer names `reports/`. It names `reports/**/pictures/`,
+`reports/**/failures/` and `reports/**/traces/` instead: the snapshots of each run, the
+screenshot of each failed journey and the Playwright trace of each failed journey. Failure
+screenshots are pictures too, and a trace holds screenshots and copies of the page, so both
+stay out with the pictures. `index.html`, `results.json`, `coverage.md`, `stuck.md`,
+`testid-worklist.md` and `probe/` are committed. They name screens, fields and buttons, so the
+README says to commit them only where the app's page text may go.
+
+`init` never replaces a `.gitignore` that is already there, so a workspace made before this
+keeps `reports/` until its owner edits that line. The repository's own `.gitignore` follows
+the owner's change on the laptop (`**/reports/**/pictures`), with the failure screenshots and
+traces added the same way. The sample bank's workspace keeps ignoring its whole `reports/`:
+its reports are test output.
+
+Checks: a unit check in `test/config.test.ts` (B-57) makes a workspace with `init` and asks
+git which report files it would leave out.
+
+### B-58 Generated journeys get names that say what they do, and no two share a title (16 Dec 2026)
+
+The owner's crawl of Pay & transfer wrote two journeys that fill no form and both end on
+"Successful": one deletes a transfer, the other edits a recipient and then deletes it. A
+journey with no form was named after the screen it ends on, so both went into the folder
+`successful/` with the same title, and only `-2` told the files apart. Applitools names a test
+from the journey's title and the screen, so the two "Successful" pictures got one test name
+and one baseline, and each was compared with the other.
+
+The owner agreed to this plan, for new journeys only (16 Dec 2026):
+
+- Flow (the folder): the form the journey fills, as before. With no form, the first screen it
+  opens past the area's start page, by a move that is not a tab. The start page is the page
+  the last top-menu move led to; a journey that uses no top-menu item starts on the home
+  page. Menus do not count, since they are not screens.
+- Variant (the file): the tabs and choices, as before; for a journey with no form, then the
+  screens it opens after its flow's screen. A part whose words are the area's or the flow's
+  is left out, and so is a part said already: the owner's "Pay & Transfer" tab repeated the
+  area in nearly every name.
+- The title is made from the same parts, so the owner's two journeys are now
+  `delete-this-transfer/successful.yaml` ("Delete this transfer, Successful") and
+  `edit-this-recipient/delete-recipient-successful.yaml`.
+- When a new journey's name is taken, its way is compared with the way of the journey that
+  has the name. The way is each move's label and each screen it opens, in order. The first
+  entry where they differ is added: `-via-<words>` to the file and `, via <text>` to the
+  title. Two journeys whose ways are the same (the same button on two rows) still get `-2`,
+  `-3`, and the title gets the same number.
+- A known journey keeps its file, as before (B-50), and now also its title, read from its
+  file. Without that the new rules would have renamed every existing journey's Applitools
+  tests, which the owner did not want. A journey whose file is gone from `generated/`,
+  `_unverified/` and `_errors/`, with no copy in `manual/`, was deleted by a person: it is
+  named afresh by these rules. That is how the owner moves one old journey to a new name.
+- `lint` (for the files it checks) and `run` (for the journeys it runs) warn when a journey
+  has the same title as another journey of the same Applitools application, compared in
+  camelCase as the test names are. Only while Applitools is switched on, and not with
+  `test names: screen only`, where a shared baseline per screen is the point. A person's own
+  journeys in `manual/` are covered too: the recorder takes the title from the last part of
+  the name, so two recordings can share one.
+
+Picture folders under `reports/<run>/pictures/` are named after the journey's file, so they
+follow the new names with no change of their own.
+
+Checks: unit checks in `test/journeys.test.ts` (B-58) plan the owner's two journeys from a
+crawl kept in memory and write them under different folders and titles, tell two journeys of
+one name apart by the button where their ways split, give `-2` only to the same way, keep a
+known journey's file and title, and name a deleted one afresh. Unit checks in
+`test/applitools.test.ts` (B-58) group journeys that share test names, and none with
+`screen only`. A habit check runs `lint` and `run` on two journeys with one title.
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |

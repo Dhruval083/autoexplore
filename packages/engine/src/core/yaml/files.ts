@@ -99,6 +99,17 @@ export function collectJourneys(paths: WorkspacePaths, selection: readonly strin
   return { journeys, missing };
 }
 
+/**
+ * Every journey of the workspace that a run of everything would run, with its title: a
+ * manual file in place of its generated twin, no shared flows, no guides (B-58).
+ */
+export function journeyTitles(paths: WorkspacePaths): Array<{ id: string; file: string; title: string }> {
+  return collectJourneys(paths, []).journeys.flatMap((ref) => {
+    const journey = readJourneyFile(ref.file).journey;
+    return journey && journey.kind === 'journey' ? [{ id: ref.id, file: ref.file, title: journey.title }] : [];
+  });
+}
+
 export interface NamedFile {
   /** Absolute path of the file. */
   file: string;

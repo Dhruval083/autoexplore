@@ -10,10 +10,11 @@ import { readJourneyFile, toWrittenSteps } from '../src/core/index.js';
 import { parseJourneyText } from '../src/core/yaml/parse.js';
 import { emptyCrawl, SHELL_SCREEN, type Action, type CrawlState, type PathStep, type Screen } from '../src/explorer/graph/model.js';
 import { planJourneys, routeForStep, slug, type PlannedJourney } from '../src/explorer/journeys/plan.js';
-import { journeyIndexFile, loadJourneyIndex, nameWithoutHappy, writeJourneys } from '../src/explorer/journeys/write.js';
+import { journeyIndexFile, loadJourneyIndex, nameWithoutHappy, whereWaysSplit, writeJourneys } from '../src/explorer/journeys/write.js';
 import { makeVerifier, type Verifier } from '../src/explorer/journeys/verify.js';
 import type { TextMark } from '../src/explorer/journeys/inpage.js';
 import type { JourneyRunner, Session } from '../src/runner/index.js';
+import { TestNames } from '../src/visual/applitools/names.js';
 
 // ---------------------------------------------------------------- a crawl kept in memory
 
@@ -698,5 +699,156 @@ describe('B-52 replaying a filled snapshot', () => {
     expect(result.ignores.get(arrival.step)).toEqual(['testid=title']);
     // Dated, and what changed on arrival; the hint differs from the empty first visit but is not compared.
     expect([...result.ignores.get(filled.step)!].sort()).toEqual(['testid=clock', 'testid=title']);
+  });
+});
+
+// ---------------------------------------------------------------- B-58 names that say what a journey does
+
+/** The owner's case: Home, the top menu "Pay & transfer", a tab of the same name, then two ways to "Successful". */
+function ownerCrawl(): CrawlState {
+  order = 0;
+  const crawl = emptyCrawl(null, new Date('2026-12-16T00:00:00Z'));
+  const shell = crawl.screens[SHELL_SCREEN]!;
+  const home = screen('page:/home', 'page', '/home', 'Home', 'Home');
+  const pay = screen('page:/pay', 'page', '/pay', 'Pay & transfer');
+  const del = screen('dialog:/pay:1', 'dialog', '/pay', 'Delete this transfer');
+  const edit = screen('page:/edit', 'page', '/edit', 'Edit this recipient');
+  const delRecipient = screen('dialog:/edit:1', 'dialog', '/edit', 'Delete recipient');
+  const done = screen('page:/done', 'page', '/done', 'Successful');
+  for (const one of [home, pay, del, edit, delRecipient, done]) crawl.screens[one.id] = one;
+
+  const toPay = click('Pay & transfer', 'testid=nav-pay', 'Home');
+  const tab = click('Pay & transfer', 'testid=tab-pay', 'Pay & transfer');
+  const toDelete = click('Delete', 'testid=delete', 'Pay & transfer');
+  const confirm = click('Confirm', 'testid=confirm', 'Delete this transfer');
+  const toEdit = click('Edit', 'testid=edit', 'Pay & transfer');
+  const toDeleteR = click('Delete', 'testid=delete-r', 'Edit this recipient');
+  const yes = click('Yes', 'testid=yes', 'Delete recipient');
+  const state = (id: string, on: Screen, pathSteps: PathStep[]): void => {
+    order += 1;
+    crawl.states[id] = { id, screen: on.id, path: pathSteps, order };
+    on.states.push(id);
+  };
+  state('h', home, []);
+  state('p1', pay, [toPay]);
+  state('p2', pay, [toPay, tab]);
+  state('d1', del, [toPay, tab, toDelete]);
+  state('ok1', done, [toPay, tab, toDelete, confirm]);
+  state('e1', edit, [toPay, tab, toEdit]);
+  state('d2', delRecipient, [toPay, tab, toEdit, toDeleteR]);
+  state('ok2', done, [toPay, tab, toEdit, toDeleteR, yes]);
+  crawl.home = 'h';
+
+  action(shell, 'testid=nav-pay', 'Pay & transfer', { kind: 'link', from: 'h', to: 'p1', seenIn: ['h', 'p1'] });
+  action(pay, 'testid=tab-pay', 'Pay & transfer', { kind: 'tab', from: 'p1', to: 'p2', seenIn: ['p1'] });
+  action(pay, 'testid=delete', 'Delete', { kind: 'icon button', from: 'p2', to: 'd1', seenIn: ['p2'] });
+  action(del, 'testid=confirm', 'Confirm', { from: 'd1', to: 'ok1', seenIn: ['d1'], primary: true });
+  action(pay, 'testid=edit', 'Edit', { kind: 'icon button', from: 'p2', to: 'e1', seenIn: ['p2'] });
+  action(edit, 'testid=delete-r', 'Delete', { from: 'e1', to: 'd2', seenIn: ['e1'] });
+  action(delRecipient, 'testid=yes', 'Yes', { from: 'd2', to: 'ok2', seenIn: ['d2'], primary: true });
+  return crawl;
+}
+
+describe('B-58 naming journeys that fill no form', () => {
+  it('B-58 the owner\'s two journeys to Successful get their own folders, titles and Applitools test names', () => {
+    const journeys = planJourneys(ownerCrawl());
+    const byName = new Map(journeys.map((journey) => [`${journey.area}/${journey.flow}/${journey.variant}`, journey]));
+    const one = byName.get('pay-and-transfer/delete-this-transfer/successful');
+    const two = byName.get('pay-and-transfer/edit-this-recipient/delete-recipient-successful');
+    expect([...byName.keys()].sort()).toEqual(['pay-and-transfer/delete-this-transfer/successful', 'pay-and-transfer/edit-this-recipient/delete-recipient-successful']);
+    expect(one?.title).toBe('Delete this transfer, Successful');
+    expect(two?.title).toBe('Edit this recipient, Delete recipient, Successful');
+    // The way lists each move's label and each screen it opens.
+    expect(one?.way).toEqual(['Pay & transfer', 'Pay & transfer', 'Pay & transfer', 'Delete', 'Delete this transfer', 'Confirm', 'Successful']);
+    expect(new TestNames(one!.title, 'journey and screen').next('Successful')).not.toBe(new TestNames(two!.title, 'journey and screen').next('Successful'));
+  });
+
+  it('B-58 the names of the sample crawl stay as they were', () => {
+    expect(planJourneys(sampleCrawl()).map((journey) => `${journey.area}/${journey.flow}/${journey.variant}`)).toEqual([
+      'pay-and-transfer/transfer-to-other-account/family',
+      'pay-and-transfer/payee-details/main',
+      'pay-and-transfer/transfer-to-other-account/other',
+      'pay-and-transfer/edit-payee/main',
+    ]);
+  });
+});
+
+describe('B-58 whereWaysSplit', () => {
+  it('B-58 the first differing entry, with case ignored, and nothing for the same way or a start of it', () => {
+    expect(whereWaysSplit(['Pay', 'Delete', 'Row A'], ['Pay', 'Delete', 'Row B'])).toBe('Row A');
+    expect(whereWaysSplit(['Pay', 'Delete'], ['PAY', 'delete'])).toBe('');
+    expect(whereWaysSplit(['Pay', 'Delete'], ['Pay', 'Delete'])).toBe('');
+    expect(whereWaysSplit(['Pay'], ['Pay', 'Delete'])).toBe('');
+    expect(whereWaysSplit(['Pay', 'Delete'], ['Pay'])).toBe('Delete');
+  });
+});
+
+describe('B-58 writing names and titles', () => {
+  let folder = '';
+  afterEach(() => {
+    if (folder) rmSync(folder, { recursive: true, force: true });
+  });
+
+  function workspace(): Workspace {
+    folder = mkdtempSync(path.join(tmpdir(), 'autoexplore-b58-'));
+    const journeys = path.join(folder, 'journeys');
+    mkdirSync(path.join(journeys, 'manual'), { recursive: true });
+    const paths = { root: folder, journeys, generated: path.join(journeys, 'generated'), manual: path.join(journeys, 'manual'), state: path.join(folder, '.autoexplore') };
+    return { paths } as unknown as Workspace;
+  }
+  const write = (ws: Workspace, crawl: CrawlState, journeys: PlannedJourney[]) =>
+    writeJourneys({ workspace: ws, crawl, journeys, verify: null, retire: false, log: () => undefined });
+  const titleOf = (file: string): string => readJourneyFile(file).journey?.title ?? '';
+
+  it('B-58 a second journey with the same name and another way gets -via-<words> and ", via <entry>"', async () => {
+    const ws = workspace();
+    const crawl = sampleCrawl();
+    const [first] = planJourneys(crawl);
+    const a = { ...first!, way: ['Pay', 'Delete', 'Row A'] };
+    const b = { ...first!, signature: 'ffffffffffff', way: ['Pay', 'Delete', 'Row B now please'] };
+    const outcomes = await write(ws, crawl, [a, b]);
+    expect(outcomes.map((outcome) => outcome.file)).toEqual([
+      'journeys/generated/pay-and-transfer/transfer-to-other-account/family.yaml',
+      'journeys/generated/pay-and-transfer/transfer-to-other-account/family-via-row-b-now.yaml',
+    ]);
+    expect(titleOf(path.join(ws.paths.root, outcomes[1]!.file))).toBe(`${first!.title}, via Row B now please`);
+    expect(titleOf(path.join(ws.paths.root, outcomes[0]!.file))).toBe(first!.title);
+  });
+
+  it('B-58 two journeys with the same way get -2 in the file and " 2" in the title', async () => {
+    const ws = workspace();
+    const crawl = sampleCrawl();
+    const [first] = planJourneys(crawl);
+    const outcomes = await write(ws, crawl, [{ ...first!, way: ['A', 'B'] }, { ...first!, signature: 'ffffffffffff', way: ['a', 'b'] }]);
+    expect(outcomes[1]!.file).toBe('journeys/generated/pay-and-transfer/transfer-to-other-account/family-2.yaml');
+    expect(titleOf(path.join(ws.paths.root, outcomes[1]!.file))).toBe(`${first!.title} 2`);
+  });
+
+  it('B-58 a known journey keeps its file and its title when the plan names it otherwise', async () => {
+    const ws = workspace();
+    const crawl = sampleCrawl();
+    const [first] = planJourneys(crawl);
+    const one = await write(ws, crawl, [first!]);
+    const file = path.join(ws.paths.root, one[0]!.file);
+    const changed = { ...first!, flow: 'another-flow', variant: 'another', title: 'Another title' };
+    const two = await write(ws, crawl, [changed]);
+    expect(two[0]!.file).toBe(one[0]!.file);
+    expect(two[0]!.status).toBe('unchanged');
+    expect(readFileSync(file, 'utf8')).toContain(first!.title);
+    expect(readFileSync(file, 'utf8')).not.toContain('Another title');
+    expect(existsSync(path.join(ws.paths.generated, 'pay-and-transfer', 'another-flow'))).toBe(false);
+  });
+
+  it('B-58 a journey whose file was deleted is named afresh and the index follows', async () => {
+    const ws = workspace();
+    const crawl = sampleCrawl();
+    const [first] = planJourneys(crawl);
+    const one = await write(ws, crawl, [first!]);
+    rmSync(path.join(ws.paths.root, one[0]!.file));
+    const two = await write(ws, crawl, [{ ...first!, flow: 'renamed-flow', title: 'Renamed flow' }]);
+    expect(two[0]!.file).toBe('journeys/generated/pay-and-transfer/renamed-flow/family.yaml');
+    expect(existsSync(path.join(ws.paths.root, two[0]!.file))).toBe(true);
+    expect(titleOf(path.join(ws.paths.root, two[0]!.file))).toBe('Renamed flow');
+    expect(loadJourneyIndex(journeyIndexFile(ws.paths.state)).journeys[first!.signature]).toBe('pay-and-transfer/renamed-flow/family.yaml');
   });
 });

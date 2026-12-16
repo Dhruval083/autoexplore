@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import path from 'node:path';
 import { formatJourney, LOGIN_FLOW, readJourneyFile, toWrittenSteps, type Workspace, type WrittenStep } from '../../core/index.js';
 import { ERROR_KIND_WORDS, type CrawlState, type JourneyOutcome } from '../graph/model.js';
-import { isFilledSnapshot, type PlannedJourney } from './plan.js';
+import { isFilledSnapshot, slug, type PlannedJourney } from './plan.js';
 import type { Verifier } from './verify.js';
 
 /** Which file each journey signature is written to, relative to journeys/generated/, with `/`. */
@@ -102,6 +102,27 @@ function textOf(journey: PlannedJourney, steps: WrittenStep[]): string {
   return formatJourney({ kind: 'journey', title: journey.title, about: aboutOf(journey), tags: journey.tags, use: [LOGIN_FLOW], steps });
 }
 
+/** The title of a journey file written before, if there is one: a known journey keeps it (B-58). */
+function titleIn(file: string | null): string | null {
+  if (file === null || !existsSync(file)) return null;
+  const title = readJourneyFile(file).journey?.title ?? '';
+  return title === '' ? null : title;
+}
+
+/**
+ * Where a journey's way first differs from another's: its own entry there, such as the label
+ * of the button it pressed or the screen it opened. Empty when its way is the same as the
+ * other's, or only a start of it (B-58).
+ */
+export function whereWaysSplit(mine: readonly string[], theirs: readonly string[]): string {
+  const plain = (text: string): string => text.normalize('NFKC').toLowerCase();
+  for (let index = 0; index < mine.length; index += 1) {
+    const entry = mine[index] as string;
+    if (plain(entry) !== plain(theirs[index] ?? '')) return entry;
+  }
+  return '';
+}
+
 const read = (file: string): string | null => (existsSync(file) ? readFileSync(file, 'utf8') : null);
 
 function put(file: string, text: string): void {
@@ -152,24 +173,56 @@ export async function writeJourneys(options: WriteJourneysOptions): Promise<Jour
   }
   if (renamedCount > 0) log(`  ${renamedCount} journey ${renamedCount === 1 ? 'file was' : 'files were'} renamed: generated names no longer end in "-happy".`);
 
-  // Names: a journey keeps the file its signature had; a new one gets the first free name.
+  // Names: a journey keeps the file its signature had, and its title. One whose file a person
+  // deleted, and a new one, get a name from the plan (B-58). When that name is taken, the
+  // journey that holds it is compared with this one, and the first move or screen where their
+  // ways split goes into the name and the title (`-via-...`). Only two journeys with the same
+  // way get -2, -3 (B-50).
   const names = new Map<string, string>();
+  const titles = new Map<string, string>();
   const taken = new Set(Object.values(index.journeys));
+  const holders = new Map<string, PlannedJourney>();
+  const present = (relative: string): boolean => existsSync(inManual(relative)) || ['', UNVERIFIED, ERRORS].some((folder) => existsSync(inGenerated(relative, folder)));
   for (const journey of journeys) {
     const known = index.journeys[journey.signature];
-    if (known !== undefined) names.set(journey.signature, known);
+    if (known === undefined) continue;
+    if (!present(known)) {
+      taken.delete(known);
+      continue;
+    }
+    names.set(journey.signature, known);
+    holders.set(known, journey);
+    const kept = titleIn(inGenerated(known)) ?? titleIn(inGenerated(known, UNVERIFIED)) ?? titleIn(inGenerated(known, ERRORS));
+    if (kept !== null) titles.set(journey.signature, kept);
   }
   for (const journey of [...journeys].filter((entry) => !names.has(entry.signature)).sort((a, b) => a.signature.localeCompare(b.signature))) {
     const base = `${journey.area}/${journey.flow}/${journey.variant}`;
     let relative = `${base}.yaml`;
-    for (let count = 2; taken.has(relative); count += 1) relative = `${base}-${count}.yaml`;
+    let title = journey.title;
+    if (taken.has(relative)) {
+      const holder = holders.get(relative);
+      const split = holder ? whereWaysSplit(journey.way, holder.way) : '';
+      const words = slug(split, 3);
+      if (words !== '' && !taken.has(`${base}-via-${words}.yaml`)) {
+        relative = `${base}-via-${words}.yaml`;
+        title = `${journey.title}, via ${split}`;
+      } else {
+        let count = 2;
+        while (taken.has(`${base}-${count}.yaml`)) count += 1;
+        relative = `${base}-${count}.yaml`;
+        title = `${journey.title} ${count}`;
+      }
+    }
     taken.add(relative);
+    holders.set(relative, journey);
     names.set(journey.signature, relative);
+    titles.set(journey.signature, title);
   }
 
   const outcomes: JourneyOutcome[] = [];
   let replayed = 0;
-  for (const journey of journeys) {
+  for (const planned of journeys) {
+    const journey: PlannedJourney = { ...planned, title: titles.get(planned.signature) ?? planned.title };
     const relative = names.get(journey.signature) as string;
     index.journeys[journey.signature] = relative;
     const file = inGenerated(relative);

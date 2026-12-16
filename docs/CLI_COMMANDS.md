@@ -101,7 +101,7 @@ autoexplore init my-bank
 | `journeys/common/go-home.yaml` | The click that leads back to the home screen (`testid=navbar-link-accounts`, B-54). Record it again with `record` if it fails |
 | `journeys/generated/`, `journeys/manual/`, `guides/`, `reports/`, `fixtures/` | Empty folders. `fixtures/` is where the sample file for uploads goes |
 | `fixtures/sample-upload.pdf` | A one-page PDF for the seed's `upload file` |
-| `.gitignore` | Keeps `secrets.local.yaml`, `.env`, `reports/` and the tool's own state out of git. The Applitools key, server and proxy go in the environment or in a `.env` next to the config (ARCHITECTURE 12) |
+| `.gitignore` | Keeps `secrets.local.yaml`, `.env` and the tool's own state out of git. Reports go to git without their `pictures/`, `failures/` and `traces/` (B-57). The Applitools key, server and proxy go in the environment or in a `.env` next to the config (ARCHITECTURE 12) |
 
 With no folder name it sets up the folder you are in. A file that is already there is never
 overwritten: it is listed as "kept", so `init` is safe to run twice.
@@ -368,6 +368,12 @@ and where it led. Those lines show the app's text, like the output of `record`.
   before 10 Dec 2026 end in `-happy`; the next crawl renames them in place, except one whose
   copy under `journeys/manual/` has the old name. A generated file renamed by hand is not
   recognised: the crawl writes it again under its own name.
+- A journey with no form is named after the first screen it opens past the area's start
+  page, then the screens it goes on to, such as
+  `pay-and-transfer/delete-this-transfer/successful.yaml`. A new journey whose name is taken
+  gets the first button or screen where its way differs (`-via-<words>`); `-2` only when the
+  ways are the same. A known journey keeps its file and its title. Delete a generated file to
+  have its journey named afresh by the next crawl (B-58).
 - An error screen is a screen that shows an error instead of its content: a dialog or a page
   message with one of the `error words` of `explore.seed.yaml` ("Something went wrong",
   "Unable to", ...), the app crashing under the development overlay ("Uncaught runtime
@@ -429,6 +435,9 @@ autoexplore run --resume
   journey, nor does an upload error; both are listed separately. The results arrive at the
   end of the run (or before a pause), so the last line can take a minute while Applitools
   finishes drawing.
+- With Applitools on, it first warns about each journey of the run whose title another
+  journey of the same application also has: their tests would get the same names and share
+  baselines (B-58). The run goes on; give one of them another title.
 - On a failure it stops that journey, saves a screenshot, a trace and the reason, and moves
   to the next.
 - A journey whose shared flow fails (for example the login) is marked **blocked**. After
@@ -592,7 +601,10 @@ that is not in the workspace; broken indentation, tabs, and a line written twice
 
 **As warnings:** `text=` targets, because they work in one language only; raw `css=` targets;
 `go back`, `reload` and (after login) `open` steps while the config says they log the session
-out; a fixed date that has already passed.
+out; a fixed date that has already passed; and, while Applitools is switched on, a journey
+with the same title as another one in the same application (punctuation aside), since
+their Applitools tests would get the same names and share baselines (B-58). `run` gives the
+same warning before it starts, for the journeys it is about to run.
 
 Every message has the file and the line, and most say how to fix it:
 

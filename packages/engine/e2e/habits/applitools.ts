@@ -8,11 +8,13 @@
 //  5. classic mode
 //  6. B-53: a batch name and tags in the config: one batch for the run, the tags on every test
 //  7. B-54: phones and tablets in browsers: one test per entry, a device sent as chromeEmulationInfo
+//  8. B-58: two journeys with one title: run and lint warn; with different titles they do not
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ElementHandle } from 'playwright';
+import { lintCommand } from '../../src/cli/lint.js';
 import { loadWorkspace } from '../../src/core/index.js';
 import { runJourneys, type RunOutcome } from '../../src/runner/index.js';
 import { ApplitoolsScreenshots, type EyesCheck, type EyesConfiguration, type EyesSdk, type EyesTestResult } from '../../src/visual/index.js';
@@ -210,8 +212,9 @@ interface Scenario {
   fake: Fake;
   logs: string[];
 }
-async function scenario(applitools: string, fake: Fake, sources: { env: NodeJS.ProcessEnv; home?: string }): Promise<Scenario> {
+async function scenario(applitools: string, fake: Fake, sources: { env: NodeJS.ProcessEnv; home?: string; prepare?: (root: string) => void }): Promise<Scenario> {
   const root = workspaceFolder(applitools);
+  sources.prepare?.(root);
   const home = sources.home ?? mkdtempSync(path.join(tmpdir(), 'b46-home-'));
   roots.push(home);
   const workspace = loadWorkspace(root);
@@ -258,6 +261,7 @@ function allText(root: string): string {
 
 const checks: Array<[string, boolean, string]> = [];
 const add = (name: string, passed: boolean, detail: string): void => void checks.push([`B-46 ${name}`, passed, detail]);
+const add58 = (name: string, passed: boolean, detail: string): void => void checks.push([`B-58 ${name}`, passed, detail]);
 const errText = (error: unknown): string => (error instanceof Error ? (error.stack ?? error.message) : String(error));
 const json = (value: unknown): string => JSON.stringify(value);
 
@@ -398,6 +402,48 @@ try {
     add('B-54 devices: iPhone XS portrait is sent as chromeEmulationInfo', iphone.length === 6 && iphone.every((c) => json(c.browsersInfo) === json([{ chromeEmulationInfo: { deviceName: 'iPhone XS', screenOrientation: 'portrait' } }])), json(iphone[0]?.browsersInfo));
     add('B-54 devices: Pixel 5 landscape is sent as chromeEmulationInfo', pixel.length === 6 && pixel.every((c) => json(c.browsersInfo) === json([{ chromeEmulationInfo: { deviceName: 'Pixel 5', screenOrientation: 'landscape' } }])), json(pixel[0]?.browsersInfo));
     add('B-54 devices: the same test names and checks for every entry', json([...new Set(desktop.map((c) => c.testName))].sort()) === json([...new Set(iphone.map((c) => c.testName))].sort()) && json([...new Set(desktop.map((c) => c.testName))].sort()) === json([...new Set(pixel.map((c) => c.testName))].sort()) && fake.tests.every((test) => test.checks.length === 1), json(iphone.map((c) => c.testName)));
+  }
+  // 8. B-58: two journeys with one title.
+  {
+    const twin = (title: string): string => `journey: ${title}\nuse: common/login\nsteps:\n  - on screen: Home\n    route: /home\n  - click: Direct\n    target: testid=nav-direct\n  - on screen: Direct page\n    route: /direct\n  - snapshot\n`;
+    const twins = (first: string, second: string) => (root: string): void => {
+      mkdirSync(path.join(root, 'journeys', 'manual', 'twins'), { recursive: true });
+      writeFileSync(path.join(root, 'journeys', 'manual', 'twins', 'one.yaml'), twin(first));
+      writeFileSync(path.join(root, 'journeys', 'manual', 'twins', 'two.yaml'), twin(second));
+    };
+    const warnings = (logs: string[]): string[] => logs.filter((line) => line.includes('Warning:'));
+    const lintOf = (root: string): { code: number; text: string } => {
+      const written: string[] = [];
+      const original = process.stdout.write.bind(process.stdout);
+      process.stdout.write = ((chunk: string | Uint8Array): boolean => {
+        written.push(String(chunk));
+        return true;
+      }) as typeof process.stdout.write;
+      let code: number;
+      try {
+        code = lintCommand([], { workspace: root });
+      } finally {
+        process.stdout.write = original;
+      }
+      return { code, text: written.join('') };
+    };
+    const one = 'journeys/manual/twins/one.yaml';
+    const two = 'journeys/manual/twins/two.yaml';
+
+    const same = await scenario('', fakeSdk(), { env: { APPLITOOLS_API_KEY: KEY }, prepare: twins('Twin check', 'Twin check') });
+    const said = warnings(same.logs);
+    add58('run: one Warning line for the twins, with both files and "same title"', said.length === 1 && said[0]!.includes(one) && said[0]!.includes(two) && said[0]!.includes('same title'), json(said));
+    add58('run: the journeys still pass', Object.values(same.outcome.run.results).length === 5 && Object.values(same.outcome.run.results).every((result) => result.status === 'passed'), Object.values(same.outcome.run.results).map((result) => `${result.title}:${result.status}`).join(', '));
+    const linted = lintOf(same.root);
+    add58('lint: a warning for the twins, counted, and exit code 0', linted.code === 0 && linted.text.includes('same title') && linted.text.includes(one) && linted.text.includes(two) && /1 warning\b/.test(linted.text), `${linted.code}: ${linted.text}`);
+
+    const differ = await scenario('', fakeSdk(), { env: { APPLITOOLS_API_KEY: KEY }, prepare: twins('Twin check', 'Twin check again') });
+    add58('run: titles that differ give no Warning line', warnings(differ.logs).length === 0, json(warnings(differ.logs)));
+    const lintedDiffer = lintOf(differ.root);
+    add58('lint: titles that differ give no same-title warning, exit code 0', lintedDiffer.code === 0 && !lintedDiffer.text.includes('same title'), `${lintedDiffer.code}: ${lintedDiffer.text}`);
+
+    const screenOnly = await scenario('  test names: screen only\n', fakeSdk(), { env: { APPLITOOLS_API_KEY: KEY }, prepare: twins('Twin check', 'Twin check') });
+    add58('run: with test names screen only there is no warning', warnings(screenOnly.logs).length === 0, json(warnings(screenOnly.logs)));
   }
 } catch (error) {
   add('the check ran', false, errText(error));

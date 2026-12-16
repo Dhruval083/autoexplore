@@ -29,6 +29,8 @@ import {
   outcomeOf,
   readEnvFile,
   redactor,
+  sharedTestNames,
+  sharedTestNamesWarning,
   TestNames,
   testProperties,
   unpackTgz,
@@ -590,5 +592,51 @@ describe('B-54 devices', () => {
     ];
     expect(new Configuration({ browsersInfo: info }).getBrowsersInfo()).toEqual(info);
     expect(new Eyes(new ClassicRunner(), { browsersInfo: info }).getConfiguration().getBrowsersInfo()).toEqual(info);
+  });
+});
+
+describe('B-58 sharedTestNames', () => {
+  const root = path.join(path.sep, 'ws', 'journeys');
+  const at = (area: string, name: string, title: string) => ({ id: `${area}/${name}`, file: path.join(root, 'generated', area, `${name}.yaml`), title });
+  const config = { appName: 'AutoExplore', appNames: {}, testNames: 'journey and screen' as const };
+
+  it('B-58 the same title in one area is one group with both files', () => {
+    const one = at('pay-and-transfer', 'a/main', 'Delete this transfer');
+    const two = at('pay-and-transfer', 'b/main', 'Delete this transfer');
+    const other = at('pay-and-transfer', 'c/main', 'Edit this recipient');
+    const groups = sharedTestNames([one, two, other], root, config);
+    expect(groups).toEqual([{ title: 'Delete this transfer', files: [one.file, two.file] }]);
+  });
+
+  it('B-58 titles that differ only in case and punctuation are grouped, as their camelCase is the same', () => {
+    const one = at('pay-and-transfer', 'a/main', 'Delete this transfer');
+    const two = at('pay-and-transfer', 'b/main', 'delete this - transfer!');
+    expect(camelName(one.title, 'x')).toBe(camelName(two.title, 'x'));
+    const groups = sharedTestNames([one, two], root, config);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.title).toBe('Delete this transfer');
+    expect(groups[0]!.files).toEqual([one.file, two.file]);
+  });
+
+  it('B-58 the same title in two different areas is no group', () => {
+    expect(sharedTestNames([at('pay-and-transfer', 'a/main', 'Successful'), at('wealth', 'a/main', 'Successful')], root, config)).toEqual([]);
+  });
+
+  it('B-58 two areas mapped to one name by app names are grouped', () => {
+    const mapped = { ...config, appNames: { 'Pay & transfer': 'bank', Wealth: 'bank' } };
+    const groups = sharedTestNames([at('pay-and-transfer', 'a/main', 'Successful'), at('wealth', 'a/main', 'Successful')], root, mapped);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.files).toHaveLength(2);
+  });
+
+  it('B-58 test names screen only gives no group', () => {
+    const same = [at('pay-and-transfer', 'a/main', 'Successful'), at('pay-and-transfer', 'b/main', 'Successful')];
+    expect(sharedTestNames(same, root, { ...config, testNames: 'screen only' })).toEqual([]);
+  });
+
+  it('B-58 the warning names both files and says same title', () => {
+    const text = sharedTestNamesWarning({ title: 'Successful', files: ['/x/a.yaml', '/x/b.yaml'] }, (file) => path.basename(file));
+    expect(text).toContain('a.yaml and b.yaml');
+    expect(text).toContain('same title');
   });
 });

@@ -3,9 +3,9 @@
 // (docs/ARCHITECTURE.md, sections 8 and 8.1).
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { collectJourneys, journeyRef, readJourneyFile, SetupError, type Workspace } from '../core/index.js';
+import { collectJourneys, journeyRef, journeyTitles, readJourneyFile, SetupError, type Workspace } from '../core/index.js';
 import { exitCodeOf, totalsOf, writeRunReport, type JourneyResult, type ReportPaths, type RunRecord } from '../report/index.js';
-import { visualProviderFor, type VisualProvider } from '../visual/index.js';
+import { sharedTestNames, sharedTestNamesWarning, visualProviderFor, type VisualProvider } from '../visual/index.js';
 import { JourneyRunner } from './executor.js';
 import { launchBrowser, Session } from './session.js';
 import { latestRun, listRuns, newRunId, saveRun } from './state.js';
@@ -94,6 +94,19 @@ function unfinishedRun(workspace: Workspace): RunRecord {
   return open;
 }
 
+/**
+ * Warns about journeys of this run whose Applitools tests get the same names as another
+ * journey's in the workspace, run now or later: their pictures would share baselines (B-58).
+ */
+function warnSharedTestNames(workspace: Workspace, run: RunRecord, hooks: RunHooks): void {
+  const { paths, config } = workspace;
+  const planned = new Set(run.plan.map((entry) => entry.file));
+  const shown = (file: string): string => path.relative(paths.root, file).split(path.sep).join('/');
+  for (const group of sharedTestNames(journeyTitles(paths), paths.journeys, config.applitools)) {
+    if (group.files.some((file) => planned.has(file))) hooks.log(`Warning: ${sharedTestNamesWarning(group, shown)}`);
+  }
+}
+
 export interface RunDependencies {
   /** A stand-in for the visual provider, for checks. */
   visual?: VisualProvider;
@@ -127,6 +140,7 @@ export async function runJourneys(workspace: Workspace, options: RunOptions, con
   run.status = 'running';
   delete run.endedEarly;
   saveRun(paths, run);
+  if (config.applitools.enabled && !options.noVisual) warnSharedTestNames(workspace, run, hooks);
 
   const report = { workspaceRoot: paths.root, reportsFolder: paths.reports, mask: (text: string) => workspace.values.mask(text) };
   const reportFolder = path.join(paths.reports, run.id);

@@ -102,6 +102,44 @@ export function checkBrowsers(config: Pick<Config, 'applitools' | 'browser'>): A
   return [{ name: 'chrome', ...config.browser.windowSize }];
 }
 
+/** Journeys whose Applitools tests would get the same names, and so share one baseline each. */
+export interface SharedTestNames {
+  /** The title as the first of them writes it. */
+  title: string;
+  /** Their files, in the order given. */
+  files: string[];
+}
+
+/**
+ * Journeys whose Applitools tests get the same names (B-58): the same application name and
+ * the same title in camelCase, so a picture of one is compared with the other's baseline.
+ * None when test names are the screen's alone, where a shared baseline is the point.
+ */
+export function sharedTestNames(
+  journeys: ReadonlyArray<{ id: string; file: string; title: string }>,
+  journeysRoot: string,
+  config: Pick<ApplitoolsConfig, 'appName' | 'appNames' | 'testNames'>,
+): SharedTestNames[] {
+  if (config.testNames === 'screen only') return [];
+  const groups = new Map<string, SharedTestNames>();
+  for (const journey of journeys) {
+    const title = journey.title || journey.id;
+    const key = `${applicationName(areaFolder(journey.file, journeysRoot), config)}\u0000${camelName(title, 'journey')}`;
+    const group = groups.get(key) ?? { title, files: [] };
+    group.files.push(journey.file);
+    groups.set(key, group);
+  }
+  return [...groups.values()].filter((group) => group.files.length > 1);
+}
+
+/** What `lint` and `run` say about journeys that share their Applitools test names (B-58). */
+export function sharedTestNamesWarning(group: SharedTestNames, shown: (file: string) => string): string {
+  return (
+    `${group.files.map(shown).join(' and ')} have the same title, "${group.title}", so their Applitools tests get the same names and their pictures are compared with one baseline. ` +
+    'Give each its own title: copy a generated journey to the same place under journeys/manual/ and change the title there, or delete the generated file and explore again to have it named anew.'
+  );
+}
+
 /** Gives each snapshot of one run of a journey its test name, with 2, 3 … for a repeat. */
 export class TestNames {
   private readonly used = new Map<string, number>();

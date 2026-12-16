@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -389,5 +390,42 @@ describe('the sample workspace', () => {
       'wealth/srs/contribute-happy',
     ]);
     expect(journeys.every((journey) => journey.origin === 'manual')).toBe(true);
+  });
+});
+
+describe('B-57 reports go to git without their pictures', () => {
+  it('leaves out pictures, failures, traces and secrets, and keeps the rest of a report', () => {
+    const folder = tempFolder();
+    createWorkspace(folder);
+    const git = (args: string[]) => spawnSync('git', ['-c', 'core.excludesFile=/dev/null', ...args], { cwd: folder, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+    const init = git(['init', '-q']);
+    expect(init.status, init.stderr).toBe(0);
+
+    const ignored = [
+      'reports/2026-12-16-0900/pictures/pay-and-transfer_successful_delete/01-pay-transfer.png',
+      'reports/2026-12-16-0900/pictures/flows/01-login.png',
+      'reports/2026-12-16-0900/failures/x.png',
+      'reports/2026-12-16-0900/traces/x.zip',
+      'secrets.local.yaml',
+      '.env',
+      '.autoexplore/journeys.json',
+      'journeys/manual/a/b.yaml.bak',
+    ];
+    const kept = [
+      'reports/2026-12-16-0900/index.html',
+      'reports/2026-12-16-0900/results.json',
+      'reports/coverage.md',
+      'reports/stuck.md',
+      'reports/testid-worklist.md',
+      'reports/probe/payNow.txt',
+      '.env.example',
+      'journeys/manual/a/b.yaml',
+    ];
+    const status = (file: string) => git(['check-ignore', '-q', file]).status;
+    const wrong = [
+      ...ignored.filter((file) => status(file) !== 0).map((file) => `${file} should be ignored by git but is not`),
+      ...kept.filter((file) => status(file) !== 1).map((file) => `${file} should go to git but is ignored`),
+    ];
+    expect(wrong).toEqual([]);
   });
 });

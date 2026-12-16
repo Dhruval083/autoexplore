@@ -14,8 +14,11 @@ secrets.local.yaml
 # the one exception: the sample bank's login is public (docs/DECISIONS.md, B-06 and B-10)
 !workspaces/mock-bank/secrets.local.yaml
 
-# run output and machine state of any workspace
-reports/
+# run output and machine state of any workspace: reports are kept without their pictures,
+# failure screenshots and traces (docs/DECISIONS.md, B-57)
+**/reports/**/pictures/
+**/reports/**/failures/
+**/reports/**/traces/
 .autoexplore/
 test-results/
 # the copy "autoexplore record" keeps of a journey file it replaced

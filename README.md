@@ -173,7 +173,7 @@ it sets up the folder you are in. It then prints the next steps.
 | `data-rules.yaml` | Sample values for form fields: amount, mobile number, email | Add rules when a form needs a special value |
 | `secrets.local.yaml` | The login | Replace `YOUR_USERNAME` and `YOUR_PASSWORD`. Never committed to git |
 | `.env.example` | A sample `.env` for Applitools: key, server, proxy | For Applitools only: copy it to `.env` and fill it in |
-| `.gitignore` | Keeps `secrets.local.yaml`, `.env`, `reports/` and the tool's own state out of git | Nothing |
+| `.gitignore` | Keeps `secrets.local.yaml`, `.env` and the tool's own state out of git. Reports go to git without their pictures, failure screenshots and traces | Nothing |
 | `journeys/common/login.yaml` | A starter login flow: username and password by their test ids, the log in button, the one-time password dialog, then the home page | Run `doctor`; if its login check fails, record it again (section 6) |
 | `journeys/common/go-home.yaml` | A starter flow back to the home page: a click on the Accounts menu item | Same: record it again if `doctor` says it fails |
 | `journeys/generated/`, `journeys/manual/`, `guides/`, `reports/` | Empty folders (section 14) | Nothing |
@@ -308,12 +308,23 @@ With an unfinished crawl saved, plain `explore` is refused: add `--resume` to co
 | Rules learned from you | `data-rules.yaml` |
 | The crawl's own memory (not for people) | `.autoexplore/explore/`, `.autoexplore/journeys.json` |
 
-The name is made from the path: `<area>` is the top menu item, `<flow>` is the last
-breadcrumb of the first form's screen (else the label of the click that led there, else the
-last screen's name), and `<variant>` is the tab or option chosen on the way (else `main`).
-Lower case, words joined with `-`, `&` written as `and`. So PayNow to a mobile number becomes
-`journeys/generated/pay-and-transfer/paynow/mobile.yaml`. Two journeys with the same name get
-`-2`, `-3`.
+The name is made from the path. `<area>` is the top menu item. `<flow>` is what the journey
+does: the last breadcrumb of the form it fills, or, when it fills no form, the first screen
+it opens past the area's start page. `<variant>` is how it differs: the tab or option chosen
+on the way, and for a journey with no form the screens it goes on to (else `main`). A part
+named like the area or the flow is left out. Lower case, words joined with `-`, `&` written
+as `and`. So PayNow to a mobile number becomes
+`journeys/generated/pay-and-transfer/paynow/mobile.yaml`, and a journey that opens "Delete
+this transfer" and ends on "Successful" becomes
+`journeys/generated/pay-and-transfer/delete-this-transfer/successful.yaml`. The title uses
+the same words ("Delete this transfer, Successful"), so each journey's Applitools tests have
+their own names.
+
+When two journeys would get the same name, the second gets the first button or screen where
+its way differs, such as `successful-via-remove.yaml`. Only two journeys through exactly the
+same buttons and screens get `-2`, `-3`. A journey keeps its file and its title from crawl to
+crawl. To have one named again by these rules, delete its file in `journeys/generated/` and
+explore again (B-58).
 
 **What a form journey looks like.** A journey through a form always goes on to the end of
 the flow: fill the form, `snapshot: <screen> (filled)`, Next, the review screen, Confirm, the
@@ -765,7 +776,7 @@ workspaces/my-bank/
 | `journeys/manual/` | Yours. No tool ever writes here except `record`. A file here replaces the generated one with the same path |
 | `guides/` | For the `guide` command, which is not built yet |
 | `fixtures/` | The file every upload field gets |
-| `reports/` | Everything to read: one folder per run, `coverage.md`, `stuck.md`, `testid-worklist.md`, `probe/`. Can hold page content, so it is git-ignored |
+| `reports/` | Everything to read: one folder per run, `coverage.md`, `stuck.md`, `testid-worklist.md`, `probe/`. Git keeps it without the runs' `pictures/`, `failures/` and `traces/`. The rest can still name screens, fields and buttons, so commit it only to a repository where the app's page text may go |
 | `.autoexplore/` | The crawl's memory and the run history. Not for people, git-ignored. Delete it only to forget everything; `explore --fresh` is the gentler way |
 
 ## 15. probe, and the other commands

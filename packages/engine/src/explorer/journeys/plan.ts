@@ -32,11 +32,16 @@ const givesValue = (step: { command?: string }): boolean => VALUE_COMMANDS.has(s
 export interface PlannedJourney {
   /** Hash of the text-free path: screen ids and action keys. The same journey keeps it from crawl to crawl. */
   signature: string;
-  /** Parts of the file name: `<area>/<flow>/<variant>.yaml`, before duplicates get -2 (B-50). */
+  /** Parts of the file name: `<area>/<flow>/<variant>.yaml`, before a twin's name is told apart (B-50, B-58). */
   area: string;
   flow: string;
   variant: string;
   title: string;
+  /**
+   * What the journey does, in order: the label of each move and the screen it opens. Two
+   * journeys planned under one name are told apart by the first entry where they differ (B-58).
+   */
+  way: string[];
   tags: string[];
   steps: WrittenStep[];
   checkpoints: Checkpoint[];
@@ -253,14 +258,41 @@ function signatureOf(crawl: CrawlState, hops: readonly Hop[]): string {
   return createHash('sha1').update(parts.join('\n')).digest('hex').slice(0, 12);
 }
 
-/** Names the journey: area, flow and variant, and its title (7.14). */
-function nameOf(crawl: CrawlState, hops: readonly Hop[]): Pick<PlannedJourney, 'area' | 'flow' | 'variant' | 'title' | 'tags'> {
+/**
+ * Names the journey: area, flow and variant, and its title (7.14, B-58). A journey through a
+ * form is named after the form, then the tabs and choices it took. A journey with no form is
+ * named after the first screen it opens past the area's start page (the page a top-menu item
+ * leads to), then the screens it goes on to. A part named like the area or the flow is left
+ * out: it would only say the folder again.
+ */
+function nameOf(crawl: CrawlState, hops: readonly Hop[]): Pick<PlannedJourney, 'area' | 'flow' | 'variant' | 'title' | 'tags' | 'way'> {
   const screenOf = (state: string): Screen | undefined => crawl.screens[crawl.states[state]?.screen ?? ''];
+  const topMenu = crawl.screens[SHELL_SCREEN]?.actions ?? {};
   const firstForm = hops.find((hop) => hop.action?.form);
   const end = screenOf(hops[hops.length - 1]?.to ?? '');
   const formScreen = firstForm ? screenOf(firstForm.from) : undefined;
-  const flowName = formScreen ? (formScreen.breadcrumb ?? formScreen.name) : (end?.name ?? 'journey');
-  const areaName = (formScreen ?? end)?.area ?? 'Home';
+  // The screens opened past the area's start page, by moves that are not tabs; and the way.
+  const opened: Screen[] = [];
+  const way: string[] = [];
+  for (const hop of hops) {
+    const before = screenOf(hop.from);
+    const after = screenOf(hop.to);
+    const label = titleText(hop.action?.label ?? hop.steps[hop.steps.length - 1]?.label ?? '');
+    if (label !== '') way.push(label);
+    const moved = after !== undefined && after.id !== before?.id && (after.kind === 'page' || after.kind === 'dialog');
+    if (moved) way.push(titleText(after.name));
+    if (hop.action !== undefined && topMenu[hop.action.key] === hop.action) {
+      opened.length = 0;
+      continue;
+    }
+    if (hop.action?.kind === 'tab') continue;
+    if (moved) opened.push(after);
+  }
+  const task = opened[0];
+  const flowName = formScreen ? (formScreen.breadcrumb ?? formScreen.name) : (task?.name ?? end?.name ?? 'journey');
+  const areaName = (formScreen ?? task ?? end)?.area ?? 'Home';
+  const area = slug(areaName) || 'home';
+  const flow = slug(flowName) || 'journey';
   const parts: string[] = [];
   for (const hop of hops) {
     const action = hop.action;
@@ -269,16 +301,21 @@ function nameOf(crawl: CrawlState, hops: readonly Hop[]): Pick<PlannedJourney, '
     else if (action.form?.variant) parts.push(action.form.variant.shown);
     else if (action.form?.chosen) parts.push(action.form.chosen.shown);
   }
-  const variant = slug(parts.map((part) => slug(part, 3)).join(' '), 6) || 'main';
-  const area = slug(areaName) || 'home';
-  const flow = slug(flowName) || 'journey';
-  const shown = parts.map(titleText).filter((part) => part !== '');
+  if (!formScreen && task) parts.push(...opened.slice(1).map((screen) => screen.name));
+  const shown: string[] = [];
+  for (const part of parts) {
+    const words = slug(part);
+    if (words === '' || words === area || words === flow || shown.some((one) => slug(one) === words)) continue;
+    shown.push(titleText(part));
+  }
+  const variant = slug(shown.map((part) => slug(part, 3)).join(' '), 6) || 'main';
   return {
     area,
     flow,
     variant,
     title: `${titleText(flowName) || flow}${shown.length > 0 ? `, ${shown.join(', ')}` : ''}`,
     tags: [area, flow, 'generated', 'positive'],
+    way,
   };
 }
 

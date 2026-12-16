@@ -30,7 +30,7 @@ busy indicators: []          # extra targets that mean "still loading", e.g. [te
 run:
   one at a time: yes
   reuse login across journeys: yes   # no = a fresh login for every journey, same as --fresh-login
-  save a trace on failure: yes       # a trace can hold page content; it stays in reports/
+  save a trace on failure: yes       # a trace can hold page content; it stays in reports/, out of git
 applitools:                  # only "autoexplore run" uploads; docs/ARCHITECTURE.md, section 12
   enabled: no
   mode: ultrafast grid       # or: classic (picture taken on the laptop)
@@ -178,11 +178,18 @@ HTTPS_PROXY=PROXY_URL
 APPLITOOLS_PROXY_AUTH=negotiate
 `;
 
-const GITIGNORE = `# Secrets, reports and machine state stay on this machine.
+/**
+ * The workspace's .gitignore. Reports go to git without their pictures, failure screenshots
+ * and traces, which are large and can show account data (B-57).
+ */
+const GITIGNORE = `# Secrets and machine state stay on this machine.
 ${SECRETS_FILE}
 .env
-reports/
 .autoexplore/
+# Reports are kept, but not their pictures, failure screenshots and traces.
+reports/**/pictures/
+reports/**/failures/
+reports/**/traces/
 # The copy "autoexplore record" keeps of a journey file it replaced.
 *.yaml.bak
 `;
