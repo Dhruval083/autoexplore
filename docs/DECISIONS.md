@@ -1678,6 +1678,58 @@ record, replay and `explore --area Wealth` through Savings bonds. The exit check
 19 pages reachable without a form and 27 positive journeys; the sample bank's smoke picks the
 white page Unit trusts by its new place and visits the documents page.
 
+### B-62 doctor gives a slow login page time (18 Dec 2026)
+
+The owner had to run `doctor` two or three times on the bank laptop: when the login page
+took a while to load, a check failed, and the next run passed. Two waits were too short.
+"The app answers" fetched the login page with a fixed 8 s limit that ignored the config, and
+when it failed every check that needs a page was skipped. The login check ran the login flow
+once with the normal `step` wait (15 s by default), so a login form that came later than
+that stopped the flow at its first `fill`. The next run passed because the app was warm by
+then.
+
+Decision:
+- "The app answers" waits up to `first visit to an area` (60 s by default). When the first
+  try gets no answer or a status of 500 or more and time is left, it asks once more after
+  2 s. Both tries together stay within the limit, so an app that is not running is still
+  reported in about 2 s. The check says when the app answered only on the second try, and
+  what the first try got (no answer, or the status).
+- When the login flow fails, doctor tries it once more if the failure is one a page still
+  loading explains: the failing step is in the login flow's own file, at or before the first
+  step that types a secret value, and the reason is not "Journey file error" or "Unexpected
+  validation error". A login flow that types no secret is tried again only when it stopped
+  at its first step. In the second try every step waits up to `first visit to an area`, and
+  the checks after it keep that wait.
+- No second try after the password was typed. A bank account can lock after a few wrong
+  passwords, and a wrong password must not count twice because of doctor.
+- The Login lines say what happened: passed on the second try, or failed twice, with the
+  first try's file, line, command and reason. Nothing from the page. When it passed on the
+  second try, a line says to raise `step` or add the loader to `busy indicators` if runs
+  also stop at the login. When it failed twice before the password, the fix says to raise
+  `first visit to an area` or add the loader to `busy indicators`, instead of pointing at the
+  password.
+- Runs and explore are not changed. The owner raised `settle quiet time` and uses
+  `busy indicators` for the bank's loading layer, and asked for no extra wait or pause there.
+
+Checks: `test/doctor.test.ts` (B-62) starts a real local HTTP server and tests `askTheApp`. A
+503 followed by a 200 gives both statuses, and a 200 at once gives one try. A refused
+connection gives two empty answers well before the limit. A server that never answers gives
+one empty answer at about the limit, because no time is left for a second try. A first
+answer that takes 1.2 s with a 3 s limit gives a 200, so the check waits and does not give
+up. The same file tests `mayTryLoginAgain` on a login flow shaped like the sample bank's: it
+allows a second try for a failure at the open step, the user name and the password step, and
+refuses it after the password, at the last step, in another file, at line 0, and for the
+reasons "Journey file error" and "Unexpected validation error". A flow with no secret step
+allows a second try only at its first step. A habit, `e2e/habits/doctor-slow.ts`, runs the
+real doctor with a real browser against a tiny app in three modes. In "slow login" the login
+form appears 4.5 s after load, longer than `step`, on the first two loads only, and doctor
+must report Login ok, say it passed on the second try, say to raise `step`, and print no text
+from the page. In "slow answer" the first answer to the login page is held 9 s, longer than
+the old fixed 8 s, and "The app answers" must be ok. In "wrong password" the login button
+leads nowhere, and doctor must report a Login problem with no second try and send exactly one
+login attempt. Without the fix, 8 of the 16 unit tests and 4 of the 8 habit checks fail; the
+others check that the second try is not made where it must not be, so they pass either way.
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |

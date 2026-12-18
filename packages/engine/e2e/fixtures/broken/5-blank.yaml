@@ -10,7 +10,7 @@ steps:
   - on screen: Wealth
     route: /wealthHome
   - click: Unit trusts
-    target: main > card[2]
+    target: main > card[3]
   - on screen: Unit trusts
     route: /unitTrusts
   - snapshot

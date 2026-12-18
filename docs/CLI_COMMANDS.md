@@ -132,8 +132,16 @@ autoexplore doctor --details
 4. The workspace files exist and are valid. A login value in `secrets.local.yaml` that is
    still the sample `YOUR_...` value is a problem: the check names the key, never a value
    (B-51).
-5. The app answers at the base URL.
+5. The app answers at the base URL. It waits up to `first visit to an area` for the
+   login page, because the first request after the app starts can be slow. When there is
+   no answer or a server error and time is left, it asks once more after 2 s, and says so
+   (B-62).
 6. The login flow works and reaches the home page, and `common/go-home` leads back to it.
+   When the flow stops before it types the password (a field not there yet, a blank page,
+   a page that never went quiet), the login page was probably still loading: it tries once
+   more, and in that try every step waits up to `first visit to an area`. It says when the
+   login passed only on the second try. A flow that stops after the password is typed is
+   not tried again, so a wrong password never counts twice against the account (B-62).
 7. The page is React and Material UI, how many elements have a test id, and how many test
    ids are empty or used twice (a count; `--details` lists them).
 8. Components: which kinds the tool recognises on the login and home pages (buttons, cards,

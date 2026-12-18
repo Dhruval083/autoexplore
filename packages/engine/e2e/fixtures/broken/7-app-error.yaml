@@ -10,6 +10,6 @@ steps:
   - on screen: Wealth
     route: /wealthHome
   - click: Insurance
-    target: main > card[4]
+    target: main > card[5]
   - on screen: Insurance
     route: /insuranceHome

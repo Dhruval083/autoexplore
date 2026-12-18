@@ -4,6 +4,8 @@
 // as its reason from the fixed list, the file, the line and the command. Only with
 // `details` does it add the lines that can quote the page, marked as not for sharing.
 // The twelve checks are listed in docs/CLI_COMMANDS.md, section 3.2.
+// A slow app is given time (B-62): "The app answers" waits up to `first visit to an area` and
+// asks twice, and a login flow that stops before the password is typed gets a second try.
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -19,11 +21,13 @@ import {
   lintFile,
   loadWorkspace,
   LOGIN_FLOW,
+  readJourneyFile,
   SECRETS_FILE,
   SEED_FILE,
   SetupError,
   settle,
   workspacePaths,
+  type JourneyFile,
   type PageFacts,
   type Workspace,
 } from '../core/index.js';
@@ -68,6 +72,56 @@ function describeKinds(facts: PageFacts): string {
 
 /** Shown before every line that can quote the page. */
 export const DETAIL_MARK = 'detail:';
+
+/** The pause before doctor asks the app a second time (B-62). */
+export const ASK_AGAIN_AFTER_MS = 2000;
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Asks the app for its login page, for "The app answers" (B-62). The first request after the
+ * app starts can be slow, so the wait is `limitMs` (`first visit to an area`), not a fixed 8 s.
+ * When a try gets no answer or a server error and there is time left, it asks once more after
+ * `pauseMs`. The two tries together stay within `limitMs`. One entry for each try: the status,
+ * or null when nothing answered.
+ */
+export async function askTheApp(url: string, limitMs: number, pauseMs = ASK_AGAIN_AFTER_MS): Promise<Array<number | null>> {
+  const deadline = Date.now() + limitMs;
+  const answers: Array<number | null> = [];
+  for (;;) {
+    let status: number | null;
+    try {
+      const reply = await fetch(url, { signal: AbortSignal.timeout(Math.max(deadline - Date.now(), 1)), redirect: 'manual' });
+      status = reply.status;
+      await reply.body?.cancel().catch(() => undefined);
+    } catch {
+      status = null;
+    }
+    answers.push(status);
+    const answered = status !== null && status < 500;
+    // A second try needs the pause and at least a second of its own before the limit.
+    if (answered || answers.length === 2 || deadline - Date.now() < pauseMs + 1000) return answers;
+    await sleep(pauseMs);
+  }
+}
+
+/** Failures that say something about the flow or the data, not about a page still loading. */
+const NOT_SLOWNESS = new Set(['Journey file error', 'Unexpected validation error']);
+
+/**
+ * True when the login flow may be tried once more (B-62): it stopped at a step of its own file,
+ * at or before the first step that types a secret value, for a reason a page that was still
+ * loading explains. The password was then never sent, so the app has seen no login attempt and
+ * a second try cannot count against the account, as a wrong password would. A flow that types
+ * no secret is tried again only when it stopped at its first step.
+ */
+export function mayTryLoginAgain(failure: FailureInfo, login: Pick<JourneyFile, 'file' | 'steps'>, usesSecret: (text: string) => boolean): boolean {
+  if (NOT_SLOWNESS.has(failure.cause ?? failure.reason)) return false;
+  if (failure.step.line <= 0 || path.resolve(failure.step.file) !== path.resolve(login.file)) return false;
+  const secret = login.steps.find((step) => usesSecret(step.name) || Object.values(step.details).some(usesSecret));
+  const last = secret ?? login.steps[0];
+  return last !== undefined && failure.step.line <= last.line;
+}
 
 /** "line 9", "lines 9 and 12", "lines 9, 12 and 14". */
 function lineList(lines: number[]): string {
@@ -130,12 +184,14 @@ export async function runDoctor(workspaceRoot: string, options: DoctorOptions, l
    * the step is given as its file, line and command. The message, the detail lines and the
    * step as written can quote the page, so they come only with `details`.
    */
-  const failed = (what: string, failure: FailureInfo): string[] => {
+  const where = (failure: FailureInfo): string => {
+    const file = path.relative(paths.root, failure.step.file).split(path.sep).join('/');
+    return `${file}, line ${failure.step.line}${failure.step.command ? `, command "${failure.step.command}"` : ''}`;
+  };
+  const failed = (what: string, failure: FailureInfo, more: string[] = []): string[] => {
     const lines = [`${what} failed. Reason: ${failure.cause ?? failure.reason}.`];
-    if (failure.step.line > 0) {
-      const file = path.relative(paths.root, failure.step.file).split(path.sep).join('/');
-      lines.push(`Failing step: ${file}, line ${failure.step.line}${failure.step.command ? `, command "${failure.step.command}"` : ''}.`);
-    }
+    if (failure.step.line > 0) lines.push(`Failing step: ${where(failure)}.`);
+    lines.push(...more);
     if (!details) return [...lines, HOW_TO_READ_MORE];
     lines.push(`${DETAIL_MARK} ${failure.message}`, ...failure.detail.map((line) => `${DETAIL_MARK} ${line}`));
     if (failure.step.label) lines.push(`${DETAIL_MARK} the step as written is "${failure.step.label}".`);
@@ -208,13 +264,21 @@ export async function runDoctor(workspaceRoot: string, options: DoctorOptions, l
   let appAnswers = false;
   if (workspace) {
     const url = `${workspace.config.app.baseUrl}${workspace.config.app.loginPage}`;
-    try {
-      const reply = await fetch(url, { signal: AbortSignal.timeout(8000), redirect: 'manual' });
-      appAnswers = reply.status < 500;
-      if (appAnswers) add('The app answers', 'ok', [`${url} answered with status ${reply.status}.`]);
-      else add('The app answers', 'problem', [`${url} answered with status ${reply.status}.`], 'Check the app on localhost. It is running but reports a server error.');
-    } catch {
-      add('The app answers', 'problem', [`Nothing answered at ${url}.`], 'Start the app on localhost, or correct "base url" in the config.');
+    const limit = Math.round(workspace.config.timeouts.firstVisit / 1000);
+    const answers = await askTheApp(url, workspace.config.timeouts.firstVisit);
+    const last = answers[answers.length - 1] ?? null;
+    appAnswers = last !== null && last < 500;
+    const first = answers[0] === null ? 'got no answer' : `got status ${answers[0]}`;
+    const earlier = answers.length > 1 ? [`${appAnswers ? 'It answered on the second try' : 'It was asked twice'}. The first try ${first}.`] : [];
+    if (appAnswers) add('The app answers', 'ok', [`${url} answered with status ${last}.`, ...earlier]);
+    else if (last !== null) add('The app answers', 'problem', [`${url} answered with status ${last}.`, ...earlier], 'Check the app on localhost. It is running but reports a server error.');
+    else {
+      add(
+        'The app answers',
+        'problem',
+        [`Nothing answered at ${url} within ${limit} s ("first visit to an area").`, ...earlier],
+        'Start the app on localhost, or correct "base url" in the config. If the app is only slow to start, raise "first visit to an area".',
+      );
     }
   } else {
     skip('The app answers', 'the workspace settings could not be read.');
@@ -226,15 +290,17 @@ export async function runDoctor(workspaceRoot: string, options: DoctorOptions, l
     for (const title of needsPage) skip(title, why);
   } else {
     const session = new Session(workspace.config, choice);
-    const runner = new JourneyRunner({
-      workspace,
-      session,
-      visual: new LocalScreenshots(),
-      freshLogin: false,
-      noVisual: true,
-      reportFolder: path.join(paths.state, 'doctor'),
-      log: () => undefined,
-    });
+    const runnerFor = (used: Workspace): JourneyRunner =>
+      new JourneyRunner({
+        workspace: used,
+        session,
+        visual: new LocalScreenshots(),
+        freshLogin: false,
+        noVisual: true,
+        reportFolder: path.join(paths.state, 'doctor'),
+        log: () => undefined,
+      });
+    let runner = runnerFor(workspace);
     const { config } = workspace;
     const quiet = async (): Promise<void> => {
       const { inpage, network } = session.current;
@@ -259,27 +325,51 @@ export async function runDoctor(workspaceRoot: string, options: DoctorOptions, l
       }
 
       // 6. Login and the way home
-      const login = await runner.tryFlows([LOGIN_FLOW], true);
+      let login = await runner.tryFlows([LOGIN_FLOW], true);
+      /** What the first try did, when the login flow had a second (B-62). */
+      const tries: string[] = [];
+      const loginFile = flowFile(paths, LOGIN_FLOW);
+      const loginFlow = !login.ok && existsSync(loginFile) ? readJourneyFile(loginFile).journey : undefined;
+      if (!login.ok && loginFlow && mayTryLoginAgain(login.failure, loginFlow, (text) => workspace.values.usesSecret(text))) {
+        // The login page was probably still loading. One more try, in which every step waits up
+        // to `first visit to an area`. The checks after it keep that wait, since the app is slow.
+        const firstTry = login.failure;
+        const patience = Math.max(config.timeouts.step, config.timeouts.firstVisit);
+        runner = runnerFor({ ...workspace, config: { ...config, timeouts: { ...config.timeouts, step: patience } } });
+        login = await runner.tryFlows([LOGIN_FLOW], true);
+        const wait = `each step waited up to ${Math.round(patience / 1000)} s${config.timeouts.firstVisit > config.timeouts.step ? ' ("first visit to an area")' : ''}`;
+        tries.push(
+          login.ok
+            ? `It passed on the second try, in which ${wait}. The first try stopped at ${where(firstTry)}. Reason: ${firstTry.cause ?? firstTry.reason}. The login page was probably still loading.`
+            : `It failed twice. The first try stopped at ${where(firstTry)}. Reason: ${firstTry.cause ?? firstTry.reason}. In the second try ${wait}.`,
+        );
+      }
       let loggedIn = false;
       let homeFacts: PageFacts | undefined;
       if (!login.ok) {
-        // A blank page on the very first step is the address, not the password (B-34).
+        // A blank page on the very first step is the address, not the password (B-34). Two
+        // tries that both stopped before the password point at a slow page (B-62).
         const hint =
           (login.failure.cause ?? login.failure.reason) === 'Blank page' && login.failure.step.command === 'open'
             ? `The login page showed nothing at ${config.app.baseUrl}${config.app.loginPage}. Check "base url" and "login page" in ${CONFIG_FILE}, and that the app is running there.`
-            : `Check the login in ${SECRETS_FILE}. Then correct journeys/${LOGIN_FLOW}.yaml, or record it again with "autoexplore record --flow ${LOGIN_FLOW}".`;
-        add('Login', 'problem', failed('The login flow', login.failure), hint);
+            : tries.length > 0 && loginFlow && mayTryLoginAgain(login.failure, loginFlow, (text) => workspace.values.usesSecret(text))
+              ? `If the login page is still loading at that step, raise "first visit to an area" in ${CONFIG_FILE}, or add its loader to "busy indicators". If it has loaded, correct journeys/${LOGIN_FLOW}.yaml, or record it again with "autoexplore record --flow ${LOGIN_FLOW}".`
+              : `Check the login in ${SECRETS_FILE}. Then correct journeys/${LOGIN_FLOW}.yaml, or record it again with "autoexplore record --flow ${LOGIN_FLOW}".`;
+        add('Login', 'problem', failed('The login flow', login.failure, tries), hint);
       } else if (!(await atHome())) {
-        add('Login', 'problem', [`The login flow passed but did not end on the home page ${config.app.homePage}.`], 'Check "home page" in the config and the last step of the login flow.');
+        add('Login', 'problem', [`The login flow passed but did not end on the home page ${config.app.homePage}.`, ...tries], 'Check "home page" in the config and the last step of the login flow.');
       } else {
         loggedIn = true;
         // Counted once the home page is quiet, like probe does, so late parts are in the count.
         await quiet();
         homeFacts = await session.current.inpage.call('facts');
+        const works = ['The login flow works and reaches the home page.', ...tries];
+        // Runs give each step the "step" wait, so a slow login page can stop them too.
+        const slow = tries.length > 0 ? ['If runs stop at the login too, raise "step" in the config, or add the login page\'s loader to "busy indicators".'] : [];
         const home = existsSync(flowFile(paths, HOME_FLOW)) ? await runner.tryFlows([HOME_FLOW], false) : undefined;
-        if (!home) add('Login', 'problem', ['The login flow works and reaches the home page.', `journeys/${HOME_FLOW}.yaml is missing.`], 'Record it with "autoexplore record --flow common/go-home --after common/login".');
-        else if (!home.ok) add('Login', 'problem', ['The login flow works and reaches the home page.', ...failed(`The flow ${HOME_FLOW}`, home.failure)], `Correct journeys/${HOME_FLOW}.yaml, or record it again with "autoexplore record --flow ${HOME_FLOW} --after ${LOGIN_FLOW}".`);
-        else add('Login', 'ok', ['The login flow works and reaches the home page.', `${HOME_FLOW} leads back to the home page by clicking.`]);
+        if (!home) add('Login', 'problem', [...works, `journeys/${HOME_FLOW}.yaml is missing.`], 'Record it with "autoexplore record --flow common/go-home --after common/login".');
+        else if (!home.ok) add('Login', 'problem', [...works, ...failed(`The flow ${HOME_FLOW}`, home.failure)], `Correct journeys/${HOME_FLOW}.yaml, or record it again with "autoexplore record --flow ${HOME_FLOW} --after ${LOGIN_FLOW}".`);
+        else add('Login', 'ok', [...works, `${HOME_FLOW} leads back to the home page by clicking.`, ...slow]);
       }
 
       // 7. React, Material UI and test ids

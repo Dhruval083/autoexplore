@@ -220,6 +220,12 @@ when Applitools is switched on, the key, server, proxy, Kerberos and a connectio
 Without `--details` the output holds no page text, no values, no test ids and no names, so a
 photo of it is safe to share. It ends with code 0 when nothing is wrong and 2 otherwise.
 
+A slow login page does not make `doctor` fail. It waits up to `first visit to an area` for
+the app to answer. If the login flow stops before the password is typed, it tries the login
+once more, giving every step that same longer wait, and tells you it passed only on the
+second try. If your runs also stop at the login, raise `step` in the config, or add the
+login page's loader to `busy indicators`.
+
 ## 6. Record the login and the way home
 
 `init` already writes a login and a way home: open `/`, the username and password by their

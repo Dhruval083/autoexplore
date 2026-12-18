@@ -1561,6 +1561,18 @@ the line and the command of the failing step. The message, the targets that were
 the step as written can quote the page, so they are printed only with `--details`, each
 line marked `detail:`, under a notice that this output is not for passing on (B-32).
 
+A slow app gets time in `doctor` (B-62). "The app answers" (`askTheApp`) waits up to
+`first visit to an area`, not a fixed 8 s, and asks a second time after 2 s when the first
+try got no answer or a status of 500 or more, as long as both tries fit in that limit. The
+login check runs the login flow once with the normal waits. When it fails,
+`mayTryLoginAgain` decides on a second try: the failing step is in the login flow's own file,
+at or before the first step that types a secret value (with no such step, only the first
+step), and the reason is not "Journey file error" or "Unexpected validation error". The
+password was then never sent, so a second try cannot count against the account. The second
+try, and every check after it, uses a runner whose `step` wait is raised to
+`first visit to an area`. The Login lines say what the first try did, as its file, line,
+command and reason, never page text.
+
 `probe` describes how one page is built and writes no page content. It exists so adapter
 problems on the bank machine can be diagnosed without sharing what the page shows. Built in
 Phase 3: `core/inpage/probe.ts` reads the page, `runner/probe.ts` opens the popups, and
