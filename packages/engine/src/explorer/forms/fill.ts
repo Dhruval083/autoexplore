@@ -5,7 +5,8 @@
 //
 // This folder imports only the core and the runner, so the guide compiler can use it too.
 import type { DataRule, WrittenStep } from '../../core/index.js';
-import type { FormField, FormLook } from './inpage.js';
+import type { ElementDescription } from '../../core/inpage/types.js';
+import type { FormDocument, FormField, FormLook } from './inpage.js';
 import { formShape, groupByShape, spreadPositions, variantsOf, type ChoiceDecision, type ProbedOption } from './shapes.js';
 import { choiceValue, DATE_LADDER, firstChoice, ladderFor, optionLadder, seededPosition, type Choice, type ChoiceContext, type ChoiceSource } from './values.js';
 
@@ -16,8 +17,10 @@ export interface FillDeps {
   readForm(): Promise<FormLook | null>;
   /** Opens a dropdown or autocomplete, counts its options and closes it again. Null when it does not open. */
   countOptions(field: FormField, target: string): Promise<OptionCount | null>;
-  /** Turns a field's description into the targets a step writes, best first. */
-  targetsOf(field: FormField): string[];
+  /** Turns a field's description, or a document link's, into the targets a step writes, best first. */
+  targetsOf(field: FormField | FormDocument): string[];
+  /** False when the do-not-click list names a document link (B-61). */
+  mayClick(description: ElementDescription): boolean;
 }
 
 export interface FillSettings {
@@ -80,6 +83,10 @@ export function identities(fields: readonly FormField[]): string[] {
 const LIST_KINDS = new Set(['select', 'radio', 'autocomplete']);
 /** The identity of a `scroll to the bottom` step among the steps done: it belongs to no field (B-55). */
 const SCROLLED = '(scroll to the bottom)';
+/** The identities of the clicks that opened documents begin with this: they belong to no field (B-61). */
+const OPENED = '(opened) ';
+/** True for the steps done that belong to no field, which the form's fields cannot drop. */
+const ownStep = (identity: string): boolean => identity === SCROLLED || identity.startsWith(OPENED);
 
 export class FormFiller {
   private readonly deps: FillDeps;
@@ -270,6 +277,8 @@ export class FormFiller {
     if (!current) return false;
     current = await this.readToTheEnd(current);
     if (!current) return false;
+    current = await this.openDocuments(current);
+    if (!current) return false;
     for (let turn = 0; turn < 60; turn += 1) {
       const index = current.ids.findIndex((identity) => !this.handled.has(identity));
       if (index < 0) break;
@@ -297,6 +306,34 @@ export class FormFiller {
     const result = await this.deps.runStep(step);
     const after = await this.read();
     if (result.ok && after && turnedOn(after.look) > before) this.done.push({ identity: SCROLLED, step });
+    return after;
+  }
+
+  /**
+   * A form with no fields whose main button is off, and links on it that lead to no other page,
+   * such as terms in PDFs a person must open before Continue (B-61). Each link is clicked once,
+   * in page order; a tab one opens is closed by the session. The clicks are kept only when they
+   * turned something on.
+   */
+  private async openDocuments(current: { look: FormLook; ids: string[] }): Promise<{ look: FormLook; ids: string[] } | null> {
+    const documents = current.look.documents ?? [];
+    if (current.look.fields.length > 0 || !current.look.main || current.look.main.enabled || documents.length === 0) return current;
+    const turnedOn = (look: FormLook): number => look.fields.filter((field) => field.enabled).length + (look.main?.enabled ? 1 : 0);
+    const before = turnedOn(current.look);
+    const opened: Array<{ identity: string; step: WrittenStep }> = [];
+    for (const [index, document] of documents.entries()) {
+      if (!this.deps.mayClick(document.description)) continue;
+      const targets = this.deps.targetsOf(document);
+      if (targets.length === 0) continue;
+      const step: WrittenStep = { command: 'click', name: document.description.label, targets, details: {} };
+      const result = await this.deps.runStep(step);
+      if (result.ok) opened.push({ identity: `${OPENED}${index + 1}`, step });
+      // A link that opened a dialog, or left the page, ends the round: what shows now is read as it is.
+      const now = await this.read();
+      if (!now || now.look.region !== current.look.region || !now.look.main) return now;
+    }
+    const after = await this.read();
+    if (after && turnedOn(after.look) > before) this.done.push(...opened);
     return after;
   }
 
@@ -401,7 +438,7 @@ export class FormFiller {
     const present = new Set(this.look ? identities(this.look.fields) : []);
     const last = new Map<string, number>();
     this.done.forEach((entry, index) => last.set(entry.identity, index));
-    return this.done.filter((entry, index) => last.get(entry.identity) === index && (present.has(entry.identity) || entry.identity === SCROLLED)).map((entry) => entry.step);
+    return this.done.filter((entry, index) => last.get(entry.identity) === index && (present.has(entry.identity) || ownStep(entry.identity))).map((entry) => entry.step);
   }
 
   /** The decisions known for this form, old and new. */

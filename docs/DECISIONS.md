@@ -1615,6 +1615,69 @@ value, and the old `batch per application` line with its message; a unit check i
 `batch split: area` (one batch per area folder, named and sequenced as above, a journey
 outside an area in `<batch name>` alone) and `no`.
 
+### B-61 Documents to open before Continue: links with no address, and tabs the app opens (18 Dec 2026)
+
+The owner met a page on the bank, "Read these before you continue", with three documents.
+Each has Unread or Read beside it, and Continue turns on only once all three were opened. A
+document opens as a PDF in a new tab. His picture of the page's code showed each title as an
+`<a>` of Material UI's `Link` with no `href` and no `target`, and the status as a `<div>`
+whose text turns from Unread to Read. The tool counted an `<a>` as a link only with an
+`href`, so the recorder wrote nothing for these clicks, the explorer never clicked them, and
+a replay stopped at a disabled Continue. He chose to build the support (18 Dec 2026).
+
+What changed:
+
+- **A link with no address.** An `<a>` with no `href` is a link when the app's code answers
+  its clicks: a React `onClick` on the `<a>` itself, or a pointer cursor of its own (the
+  same test as for cards). One that only styles some text is still nothing. Its address is
+  empty, so `external links`, `links that open a new tab` and `route:` lines never match it,
+  and `target="_blank"` on it means nothing; a `do not click` line with its label or target
+  does. `linkPath` gives no address for it (before, it read as the page's own address). The
+  recorder writes a `click` for it instead of leaving it out. Text in any `<a>` no longer
+  counts as error text on a screen (B-49), as text in a link with an address already did.
+- **Tabs the app opens.** The session already closed any other tab the moment it opened, in
+  `run`, `explore` and `doctor`, and every step acts on the first tab, so a replay never
+  leaves the app's tab. A journey that opened one got a warning; now the step that opened it
+  gets a remark instead, and only a tab no step accounts for is a warning, so a journey
+  through such a page is not flagged on every run. `record` keeps the tab open for the
+  person, behind the app's tab, which comes back to the front; nothing done in it is
+  recorded. The tab is closed without waiting for it to load. If an app turned a document
+  Read only once its PDF had loaded, that would not do; the owner is checking his.
+- **Explore.** A region whose main button is off, with no field, and with links that lead to
+  no other page (no address, an empty one or `#...`, not `target="_blank"`) is a form with
+  no fields, like the box to scroll of B-55. Filling it clicks each such link once, in page
+  order, and keeps the clicks only when they turned the main button (or a field) on. These
+  links are not plain actions of the screen, also when it is seen later with the button on:
+  clicked one by one, they would leave the button on for the form action, whose journey would
+  then miss them. A link on the do-not-click list is not clicked; a click that opens a dialog
+  or leaves the page ends the round. Forms with fields are not changed.
+- **The sample bank.** Wealth has a seventh card, Savings bonds: "Read these before you
+  continue" (`/savingsBonds`) with three documents whose titles are links with no address and
+  no test id. Each opens a PDF of the sample bank's own (`public/documents/`) with
+  `window.open` and turns Read; Continue turns on once all three are read and leads to "Ready
+  to subscribe" (`/savingsBondsReady`). Every visit starts unread. GROUND_TRUTH.md has the
+  two screens and the flow.
+
+Not done: anything inside the other tab (a PDF is not read or checked), and documents on a
+form that also has fields.
+
+Checks: unit checks in `test/explorer.test.ts` (B-61) for `formOf` and `leadsNowhere` (a
+fieldless form with documents; none with the main button on, or for a link with an address
+or one that opens a new tab), for `recordState` (documents are no plain actions, also on a
+later visit with the button on; a link with an address still is) and for `verdictFor` on a
+link with no address (blocked by a label or target line, not by `route:`, `external links`
+or `links that open a new tab`); in `test/forms.test.ts` (B-61) for opening documents (in
+order, kept only when the main button turned on, a refused one skipped, nothing done with
+fields or with the button on, the round ended when the region changed). A habit,
+`e2e/habits/documents.ts`, on a tiny app: recording keeps the tabs open and writes the three
+clicks but nothing for an `<a>` that only styles text; replay passes with the remarks and one
+tab left, and fails on a disabled Continue without the clicks; a crawl passes the form and
+its journey replays clean, a do-not-click line for one document leaves the form stuck; a tab
+a page opens in a normal session is closed and counted. Exit check AF on the sample bank:
+record, replay and `explore --area Wealth` through Savings bonds. The exit checks now count
+19 pages reachable without a form and 27 positive journeys; the sample bank's smoke picks the
+white page Unit trusts by its new place and visits the documents page.
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |

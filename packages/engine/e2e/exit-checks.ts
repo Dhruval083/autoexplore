@@ -505,7 +505,7 @@ function groundTruth(): { pages: string[]; overlays: Map<string, number>; white:
   const overlays = new Map<string, number>();
   for (const row of reachable.filter((entry) => entry.kind === 'dialog')) overlays.set(row.address, (overlays.get(row.address) ?? 0) + 1);
   const white = reachable.filter((row) => row.kind.startsWith('white')).map((row) => row.address);
-  expectEqual([pages.length, Array.from(overlays.values()).reduce((a, b) => a + b, 0), white.length], [18, 4, 12], 'GROUND_TRUTH.md must list 18 pages, 4 dialogs and menus and 12 white pages reachable without a form');
+  expectEqual([pages.length, Array.from(overlays.values()).reduce((a, b) => a + b, 0), white.length], [19, 4, 12], 'GROUND_TRUTH.md must list 19 pages, 4 dialogs and menus and 12 white pages reachable without a form');
   return { pages, overlays, white, rows };
 }
 
@@ -539,7 +539,7 @@ function truthJourneys(): Array<{ name: string; screens: string[]; count: number
     if (cells.length < 8 || cells[1] === 'Journey' || cells[1]?.startsWith('---')) continue;
     found.push({ name: cells[1] ?? '', screens: (cells[3] ?? '').split('→').map((name) => name.trim()), count: Number(cells[5]) });
   }
-  expectEqual(found.reduce((sum, journey) => sum + journey.count, 0), 26, 'GROUND_TRUTH.md must list 26 positive journeys, variants counted');
+  expectEqual(found.reduce((sum, journey) => sum + journey.count, 0), 27, 'GROUND_TRUTH.md must list 27 positive journeys, variants counted');
   return found;
 }
 
@@ -1691,8 +1691,8 @@ const checks: Check[] = [
         found += Math.min(matching, entry.count);
         if (matching < entry.count) short.push(`${entry.names.join(' / ')}: ${matching} of ${entry.count}`);
       }
-      expect(found / 26 >= 0.9, `journeys must be written for at least 90% of the 26 positive journeys; ${found} were. Short: ${short.join('; ')}`);
-      notes.push(`${found} of 26 positive journeys written${short.length > 0 ? ` (short: ${short.join('; ')})` : ''}; ${written.length} journeys in all, none unverified`);
+      expect(found / 27 >= 0.9, `journeys must be written for at least 90% of the 27 positive journeys; ${found} were. Short: ${short.join('; ')}`);
+      notes.push(`${found} of 27 positive journeys written${short.length > 0 ? ` (short: ${short.join('; ')})` : ''}; ${written.length} journeys in all, none unverified`);
 
       const lint = await cli(workspace, ['lint', 'journeys/generated']);
       expectEqual(lint.code, 0, `lint must find nothing wrong in the written journeys:\n${lint.out}`);
@@ -1897,6 +1897,46 @@ const checks: Check[] = [
       expectEqual(replay.code, 0, `the recording must replay:\n${replay.out}`);
       expectAllPassed(recordOf(workspace, replay.out), 1, 'replay of the bill payment');
       return [`${steps.length} steps: ${stepLine(biller[0] as Step)}; no step in the dialog, no fill of the search box; lint finds nothing; replays`];
+    },
+  },
+  {
+    id: 'AF',
+    title: 'B-61: Savings bonds asks for three documents, each a link with no address opening a PDF in a new tab; a recording writes three clicks and keeps the tabs, replay notes each tab on its step, and explore opens them before Continue',
+    language: 'en',
+    run: async () => {
+      if (noScreen) return [NO_SCREEN];
+      const titles = ['General terms and conditions', 'Subscription terms and conditions', 'Product information memo'];
+      const workspace = newWorkspace('record-bonds');
+      const { code, out } = await record(workspace, 'bonds', ['--name', 'recorded/wealth/bonds']);
+      expectEqual(code, 0, `record of the savings bonds must answer 0:\n${out}`);
+      expect(!out.includes(DEMO_PASSWORD), 'record must not print the login password');
+      const text = journeyText(workspace, 'manual/recorded/wealth/bonds');
+      const steps = expectSoundRecording(text, 'journey', 'Subscribe to savings bonds');
+      const clicks = steps.filter((step) => step.command === 'click' && titles.includes(step.name));
+      expectEqual(clicks.map((step) => step.name), titles, `one click per document, in order:\n${steps.map(stepLine).join('\n')}`);
+      expect(clicks.every((step) => step.targets[0]?.target.raw.startsWith('main > link[')), `each document is found by its place among the links:\n${clicks.map(stepLine).join('\n')}`);
+      const names = steps.map((step) => step.name);
+      expect(names.lastIndexOf('Continue') > names.lastIndexOf(titles[2] as string), 'Continue is written after the documents');
+
+      const replay = await cli(workspace, ['run', 'journeys/manual/recorded/wealth', '--headless']);
+      expectEqual(replay.code, 0, `the recording must replay:\n${replay.out}`);
+      const played = recordOf(workspace, replay.out);
+      expectAllPassed(played, 1, 'replay of the savings bonds');
+      const result = resultsOf(played)[0] as JourneyResult;
+      const noted = result.steps.filter((step) => step.remarks.some((remark) => remark.includes('which the tool closed at once')));
+      expectEqual(noted.map((step) => step.label), titles.map((title) => `click: ${title}`), 'each document step carries the tab remark');
+      expectEqual(result.warnings.filter((warning) => warning.includes('opened another tab')), [], 'no tab warning on the journey');
+
+      const area = newWorkspace('explore-bonds');
+      const explore = await cli(area, ['explore', '--headless', '--area', 'Wealth']);
+      expectEqual(explore.code, 0, `explore --area Wealth must answer 0:\n${explore.out}`);
+      const written = filesUnder(path.join(area, 'journeys', 'generated')).filter((file) => file.endsWith('.yaml') && !/[\\/]_(retired|unverified|errors)[\\/]/.test(file));
+      const journey = written.map((file) => readFileSync(file, 'utf8')).find((body) => body.includes('route: /savingsBondsReady'));
+      expect(journey !== undefined, `a journey must end on /savingsBondsReady; written: ${written.join(', ')}`);
+      const at = titles.map((title) => (journey as string).indexOf(`click: ${title}`));
+      expect(at.every((index) => index >= 0) && at[0]! < at[1]! && at[1]! < at[2]!, `the journey holds the three clicks in order:\n${journey}`);
+      expect(at[2]! < (journey as string).indexOf('click: Continue'), 'Continue comes after the documents');
+      return [`recorded ${steps.length} steps with the three clicks (${clicks.map((step) => step.targets[0]?.target.raw).join(', ')}); replays with a remark on each, no warning`, `explore --area Wealth wrote a journey through Continue to /savingsBondsReady with the three clicks`];
     },
   },
 ];

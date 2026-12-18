@@ -49,7 +49,8 @@ export function inpageMain(options: InPageOptions): void {
   const KIND_FILTER: Partial<Record<Kind, string>> = {
     button: 'button, [role="button"], input, .MuiButton-root',
     'icon button': 'button, [role="button"]',
-    link: 'a[href], [role="link"]',
+    // An <a> with no address counts when the app's code answers its clicks (B-61): kindOf decides.
+    link: 'a, [role="link"]',
     tab: '[role="tab"]',
     chip: '.MuiChip-clickable',
     textbox: 'input, textarea',
@@ -377,6 +378,9 @@ export function inpageMain(options: InPageOptions): void {
       if (classes.contains('MuiIconButton-root') || holdsOnlyAnIcon(element)) return 'icon button';
       return 'button';
     }
+    // An <a> with no address that the app's own code answers, such as a document title whose
+    // click opens a PDF in a new tab (B-61). One that only styles some text is no link.
+    if (tag === 'A' && reactsToClicks(element)) return 'link';
     if (tag === 'TR' || role === 'row') return isDataRow(element) ? 'row' : null;
     return isCard(element) ? 'card' : null;
   }
@@ -412,6 +416,8 @@ export function inpageMain(options: InPageOptions): void {
   }
 
   function linkPath(anchor: HTMLAnchorElement): string | null {
+    // With no address, `anchor.href` is empty and would read as the page's own address (B-61).
+    if (!anchor.hasAttribute('href')) return null;
     let url: URL;
     try {
       url = new URL(anchor.href, location.href);

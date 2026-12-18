@@ -69,8 +69,13 @@ export class Session {
   /** Addresses (path only) this session has shown. The first visit to one gets the longer limit. */
   private readonly seen = new Set<string>();
   readonly appErrors: AppError[] = [];
-  /** Tabs or windows the app opened by itself. They are closed at once. */
+  /** Tabs or windows the app opened by itself, such as a document a link opens. They are closed at once. */
   extraPagesClosed = 0;
+  /**
+   * While a person records, a tab the app opens stays open for them to look at, behind the
+   * app's tab, which comes back to the front; nothing done in it is recorded (B-61).
+   */
+  keepOtherTabs = false;
   /** Requests to other sites stopped in the browser (`block other sites`). Only a count is kept. */
   blockedRequests = 0;
   /** Set once the app opened another page than home after a login: later logins check briefly (B-42). */
@@ -123,6 +128,13 @@ export class Session {
     const page = await context.newPage();
     context.on('page', (other) => {
       if (other === page) return;
+      if (this.keepOtherTabs) {
+        // The browser may bring the new tab forward only after it says it opened it: once more later.
+        void page.bringToFront().catch(() => undefined);
+        setTimeout(() => void page.bringToFront().catch(() => undefined), 500);
+        return;
+      }
+      // Closed the moment it opens: nothing waits for it to load, and the steps go on in the first tab.
       this.extraPagesClosed += 1;
       void other.close().catch(() => undefined);
     });

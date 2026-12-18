@@ -119,10 +119,17 @@ type Item = Observation['items'][number];
 const isFormField = (item: Item): boolean => item.field && item.region !== 'shell' && item.kind !== 'button' && item.kind !== 'icon button';
 
 /**
+ * A link that leads to no other page: no address, an empty one, or a spot on the same page.
+ * The app's own code does what its click does, such as opening a document in a new tab (B-61).
+ */
+export const leadsNowhere = (item: Item): boolean => item.kind === 'link' && item.link !== null && item.link.address === '' && !item.link.newTab;
+
+/**
  * The form the state shows, if any (7.14): fields and a main button in the same region. The main
  * button is the last `contained` or submit button of the region. A main button that is off,
- * with no field but a box of text not read to its end, is a form with no fields too: the
- * box has to be scrolled first, like terms and conditions above Accept (B-55).
+ * with no field, is a form with no fields too when something on the screen has to be done
+ * first: a box of text not read to its end, like terms and conditions above Accept (B-55), or
+ * documents to open, links that lead to no other page, like terms in PDFs above Continue (B-61).
  */
 export function formOf(observation: Observation): { main: Item; fields: Item[]; key: string } | null {
   const region = observation.overlay ? 'overlay' : 'main';
@@ -130,7 +137,8 @@ export function formOf(observation: Observation): { main: Item; fields: Item[]; 
   const primary = observation.items.filter((item) => item.region === region && item.primary && !item.field);
   const main = primary[primary.length - 1];
   if (!main) return null;
-  if (fields.length === 0 && (main.enabled || observation.unread !== true)) return null;
+  const documents = observation.items.some((item) => item.region === region && item.enabled && leadsNowhere(item));
+  if (fields.length === 0 && (main.enabled || (observation.unread !== true && !documents))) return null;
   const keys = Array.from(new Set(fields.map((item) => `${item.kind}:${item.textFreeKey}`))).sort();
   const shape = createHash('sha1').update(keys.join('\n')).digest('hex').slice(0, 8);
   return { main, fields, key: `form: ${main.key} [${shape}]` };
@@ -192,6 +200,10 @@ export function recordState(crawl: CrawlState, observation: Observation, title: 
   const counted = isFormField;
   for (const item of observation.items) if (counted(item)) fieldCounts.set(item.kind, (fieldCounts.get(item.kind) ?? 0) + 1);
   const form = formOf(observation);
+  // A form with no fields, seen now or on an earlier visit while its main button was still off:
+  // the links on it that lead to no other page are its documents (B-61).
+  const fieldless = (action: Action): boolean => action.kind === 'form' && (action.form?.fields.length ?? 0) === 0;
+  const documentsRegion = form ? (form.fields.length === 0 ? form.main.region : null) : Object.values(screen.actions).some(fieldless) ? (observation.overlay ? 'overlay' : 'main') : null;
 
   // An error screen is a dead end: what it shows is recorded, never tried (7.15, B-49). The
   // home page after login never is one: an error there is listed, and the crawl goes on.
@@ -241,6 +253,10 @@ export function recordState(crawl: CrawlState, observation: Observation, title: 
       noteSkipped(crawl, verdict.list, owner, item.label, verdict.why, item.link?.address);
       continue;
     }
+    // The documents of a form with no fields belong to it: the form action opens them before its
+    // main button. Opened one by one on their own, they would leave the button on for the form
+    // action, and its journey would miss them (B-61).
+    if (documentsRegion !== null && item.region === documentsRegion && leadsNowhere(item)) continue;
 
     const action = addAction(crawl, owner, { key: item.key, label: item.label, kind: item.kind, targets: item.targets }, statusFor(item), state.id);
     if (item.primary && item.region !== 'shell') action.primary = true;

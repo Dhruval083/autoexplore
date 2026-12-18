@@ -11,14 +11,14 @@ is compared with the lists below.
 
 | What | Count |
 | --- | --- |
-| Screens with content (pages) | 34 |
+| Screens with content (pages) | 36 |
 | White pages (no mock data) | 12 |
 | Dialogs and menus | 5 |
-| Positive journeys (every variant counted) | 26 |
+| Positive journeys (every variant counted) | 27 |
 | White-page journeys (reach the page and record it) | 12 |
 | Negative cases on single fields (bad value × screen) | 62 |
 | Rules across fields | 17 |
-| Different test ids in the source | 80 |
+| Different test ids in the source | 82 |
 
 Login: username `demo.user`, password `Demo@1234`. These are sample values, not secrets.
 
@@ -79,6 +79,8 @@ has to be filled in and submitted on the way there.
 | Contribute to SRS Account (form) | `/contributeToSRS/precapture` | page | Next on the information page | no |
 | Review and confirm (SRS) | `/investmentsReviewConfirm` | page | Next on the SRS form | yes |
 | Submitted (SRS) | `/investmentsAcknowledgement` | page | Confirm on the SRS review screen | yes |
+| Read these before you continue | `/savingsBonds` | page | Savings bonds card on Wealth | no |
+| Ready to subscribe (savings bonds) | `/savingsBondsReady` | page | Continue on Read these before you continue, once all three documents are open | yes |
 | Unit trusts | `/unitTrusts` | white (empty) | Unit trusts card on Wealth | no |
 | Fixed deposits | `/fixedDeposits` | white (empty) | Fixed deposits card on Wealth | no |
 | Insurance | `/insuranceHome` | white (error) | Insurance card on Wealth | no |
@@ -123,6 +125,7 @@ Every journey starts after login, on the accounts dashboard.
 | Edit a saved payee | Pay & transfer | Accounts dashboard → Pay & transfer → Payee options menu → Edit payee → Pay & transfer | none | 1 | no |  |
 | Delete a saved payee | Pay & transfer | Accounts dashboard → Pay & transfer → Payee options menu → Delete payee? → Pay & transfer | none | 1 | no | A soft delete: the payee is back after the next login. |
 | Contribute to SRS | Wealth | Accounts dashboard → Wealth → Contribute to SRS Account (information) → Contribute to SRS Account (form) → Review and confirm (SRS) → Submitted (SRS) | none | 1 | no | Wealth is the slow area: about 2.5 seconds on its first visit, with its own loader. |
+| Open the savings bond documents | Wealth | Accounts dashboard → Wealth → Read these before you continue → Ready to subscribe (savings bonds) | none | 1 | no | Each of the three document titles is a link with no address and no test id. Its click opens a PDF in a new tab and marks it Read. Continue turns on once all three are read (B-61). |
 | Manage notifications | Services | Accounts dashboard → Services → Manage notifications | Bill payments; Fund transfers; Card transactions | 3 | no | Each section is an accordion that is closed at first. A success message appears after Save. |
 | Change password | Services | Accounts dashboard → Services → Change password | none | 1 | no | A success message appears after Save. The demo password itself never changes. |
 | Upload a document | Services | Accounts dashboard → Services → Upload a document | none | 1 | no | The file input is hidden inside the "Choose file" button. A success message with a reference number appears. |
@@ -246,6 +249,7 @@ times: a duplicate test id, on purpose. The empty test id is on a layout box of 
 | `bills-amount` | 1 | pages/pay/PayBillsPage.tsx |
 | `bills-biller` | 1 | pages/pay/PayBillsPage.tsx |
 | `bills-next` | 1 | pages/pay/PayBillsPage.tsx |
+| `bonds-continue` | 1 | pages/wealth/BondDocumentsPage.tsx |
 | `card-employment` | 1 | pages/services/CardApplyPage.tsx |
 | `card-next-1` | 1 | pages/services/CardApplyPage.tsx |
 | `card-pay-bill` | 1 | pages/pay/PayHubPage.tsx |
@@ -318,6 +322,7 @@ times: a duplicate test id, on purpose. The empty test id is on a layout box of 
 | `upload-reference` | 1 | pages/services/DocumentUploadPage.tsx |
 | `upload-submit` | 1 | pages/services/DocumentUploadPage.tsx |
 | `upload-type` | 1 | pages/services/DocumentUploadPage.tsx |
+| `wealth-bonds` | 1 | pages/wealth/WealthHomePage.tsx |
 | `wealth-fixed-deposits` | 1 | pages/wealth/WealthHomePage.tsx |
 | `wealth-robo` | 1 | pages/wealth/WealthHomePage.tsx |
 | `wealth-srs` | 1 | pages/wealth/WealthHomePage.tsx |

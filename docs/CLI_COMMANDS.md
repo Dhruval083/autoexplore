@@ -354,7 +354,10 @@ and where it led. Those lines show the app's text, like the output of `record`.
 
 - Press Ctrl+C once to pause after the click in progress; the crawl state is saved after
   every click. A second Ctrl+C ends at once, and `--resume` then does that click again.
-- It never clicks Log out, external links, or links that open a new tab.
+- It never clicks Log out, external links, or links that open a new tab. A link with no
+  address that the app's code answers is clicked like a button; a tab it opens is closed at
+  once. On a screen whose main button is off and that has no field, it opens each such link
+  first, like documents before Continue (B-61).
 - It fills forms and presses their main button, and clicks every other enabled button it
   meets, Save and Delete in a dialog included. Put anything that must never be clicked on
   the app you test into the do-not-click list of `explore.seed.yaml`.
@@ -532,7 +535,8 @@ Ctrl+C ends the recording without saving.
   and `snapshot` again. Delete the ones you do not want checked.
 - A click on plain text or empty space is not written. Neither are hovering and scrolling.
 - Not recorded yet: a double-click, a right-click, dragging, a slider, and what you do in
-  another tab that a link opened.
+  another tab that a link opened. Such a tab stays open for you, behind the app's tab; the
+  click that opened it is written, and a replay closes the tab at once (B-61).
 
 **Passwords and other secrets.**
 

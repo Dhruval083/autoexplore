@@ -46,9 +46,21 @@ export interface FormAlert {
   targets: ElementDescription['targets'];
 }
 
+/**
+ * A link in the form's region that leads to no other page, such as the title of a document a
+ * person must open before the main button turns on (B-61).
+ */
+export interface FormDocument {
+  description: ElementDescription;
+  /** The link's own test id, name and id, when the app wrote them. */
+  ids: FormField['ids'];
+}
+
 export interface FormLook {
   region: 'overlay' | 'main';
   fields: FormField[];
+  /** Links that lead to no other page, in page order (B-61). Left out by stand-ins in tests: none. */
+  documents?: FormDocument[];
   /** The last `contained` or submit button of the region. Null: the region holds no form. */
   main: { description: ElementDescription; enabled: boolean } | null;
   alerts: FormAlert[];
@@ -76,6 +88,26 @@ export function formMain(): void {
   function ownId(tools: InPageTools, value: string | null): string | null {
     if (value === null || value.trim() === '' || tools.looksGenerated(value)) return null;
     return value;
+  }
+
+  function idsOf(tools: InPageTools, element: Element): FormField['ids'] {
+    return {
+      testId: ownId(tools, tools.testIdOf(element)),
+      name: ownId(tools, element.getAttribute('name')),
+      id: ownId(tools, element.getAttribute('id')),
+    };
+  }
+
+  /**
+   * An <a> that leads to no other page: no address, an empty one, or a spot on the same page.
+   * What its click does is the app's own code, such as opening a document (B-61).
+   */
+  function leadsNowhere(element: Element): boolean {
+    if (element.tagName !== 'A') return false;
+    const href = element.getAttribute('href');
+    if (href === null) return true;
+    const where = href.trim();
+    return (where === '' || where.startsWith('#')) && (element.getAttribute('target') ?? '').toLowerCase() !== '_blank';
   }
 
   function numberOf(value: string | null): number | null {
@@ -154,6 +186,7 @@ export function formMain(): void {
     const root = region.element;
 
     const fields: FormField[] = [];
+    const documents: FormDocument[] = [];
     const groups = new Set<Element>();
     const buttons: Element[] = [];
     for (const element of Array.from(root.querySelectorAll('*'))) {
@@ -162,6 +195,13 @@ export function formMain(): void {
       if (kind === null) continue;
       if (kind === 'button') {
         if (tools.isVisible(element) && !element.closest(FIELD_ROOT)) buttons.push(element);
+        continue;
+      }
+      if (kind === 'link') {
+        if (leadsNowhere(element) && tools.isVisible(element) && tools.isEnabled(element) && !element.closest(FIELD_ROOT)) {
+          const description = api.describe(element, 'click');
+          if (description) documents.push({ description, ids: idsOf(tools, element) });
+        }
         continue;
       }
       if (!FIELD_KINDS.has(kind)) continue;
@@ -217,11 +257,7 @@ export function formMain(): void {
       fields.push({
         kind,
         description,
-        ids: {
-          testId: ownId(tools, tools.testIdOf(element)),
-          name: ownId(tools, element.getAttribute('name')),
-          id: ownId(tools, element.getAttribute('id')),
-        },
+        ids: idsOf(tools, element),
         filled,
         invalid: tools.isInvalid(element),
         required: isRequired(element),
@@ -252,6 +288,7 @@ export function formMain(): void {
     return {
       region: region.region,
       fields,
+      documents,
       main: last && mainDescription ? { description: mainDescription, enabled: tools.isEnabled(last) } : null,
       alerts,
       breadcrumb: crumb ? tidy(crumb.textContent ?? '') || null : null,

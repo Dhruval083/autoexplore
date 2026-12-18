@@ -106,6 +106,8 @@ export const screens: ScreenDef[] = [
   page('srsForm', '/contributeToSRS/precapture', 'wealth', 'Contribute to SRS Account (form)', 'Next on the information page'),
   page('srsReview', '/investmentsReviewConfirm', 'wealth', 'Review and confirm (SRS)', 'Next on the SRS form', true),
   page('srsAck', '/investmentsAcknowledgement', 'wealth', 'Submitted (SRS)', 'Confirm on the SRS review screen', true),
+  page('bondDocuments', '/savingsBonds', 'wealth', 'Read these before you continue', 'Savings bonds card on Wealth'),
+  page('bondReady', '/savingsBondsReady', 'wealth', 'Ready to subscribe (savings bonds)', 'Continue on Read these before you continue, once all three documents are open', true),
   white('unitTrusts', '/unitTrusts', 'wealth', 'Unit trusts', 'Unit trusts card on Wealth'),
   white('fixedDeposits', '/fixedDeposits', 'wealth', 'Fixed deposits', 'Fixed deposits card on Wealth'),
   white('insuranceHome', '/insuranceHome', 'wealth', 'Insurance', 'Insurance card on Wealth', 'error'),

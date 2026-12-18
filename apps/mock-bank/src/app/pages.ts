@@ -34,6 +34,8 @@ export const pageComponents: Record<string, PageComponent> = {
   srsForm: lazyPage('wealth', () => import('../pages/wealth/SrsFormPage')),
   srsReview: lazyPage('wealth', () => import('../pages/wealth/SrsReviewPage')),
   srsAck: lazyPage('wealth', () => import('../pages/wealth/SrsAckPage')),
+  bondDocuments: lazyPage('wealth', () => import('../pages/wealth/BondDocumentsPage')),
+  bondReady: lazyPage('wealth', () => import('../pages/wealth/BondReadyPage')),
 
   servicesHome: lazyPage('services', () => import('../pages/services/ServicesHomePage')),
   notifications: lazyPage('services', () => import('../pages/services/NotificationsPage')),

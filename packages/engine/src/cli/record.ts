@@ -106,6 +106,8 @@ export async function recordCommand(options: RecordCliOptions): Promise<number> 
   const choice = await launchBrowser(config, false);
   if (choice.note) say(choice.note);
   const session = new Session(config, choice);
+  // A document the app opens in a new tab stays for the person to look at (B-61).
+  session.keepOtherTabs = true;
   const runner = new JourneyRunner({
     workspace,
     session,

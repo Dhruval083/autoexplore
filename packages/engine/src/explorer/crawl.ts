@@ -26,7 +26,7 @@ import {
 import type { ElementHandle, JSHandle } from 'playwright';
 import type { JourneyRunner, Session } from '../runner/index.js';
 import { discoverMain, type PageLook } from './actions/inpage.js';
-import { forbiddenRoute } from './actions/rules.js';
+import { forbiddenRoute, verdictFor } from './actions/rules.js';
 import { FormFiller, type FillDeps, type FillSettings, type OptionCount } from './forms/fill.js';
 import { formMain, type FormField, type FormLook } from './forms/inpage.js';
 import type { ChoiceDecision } from './forms/shapes.js';
@@ -294,6 +294,11 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     readForm,
     countOptions,
     targetsOf: (field) => targetsToWrite(field.description, config.targets.writeFallbacks),
+    // A document link is one more link to click: the do-not-click list applies to it too (B-61).
+    mayClick: (description) => {
+      const targets = targetsToWrite(description, config.targets.writeFallbacks);
+      return verdictFor({ label: description.label, targets, link: { newTab: false, external: false, path: null, address: '' } }, seed.doNotClick).click;
+    },
   };
 
   /** What the page shows now. Retried while the page is still being replaced. */

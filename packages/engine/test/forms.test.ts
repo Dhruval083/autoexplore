@@ -280,6 +280,7 @@ class FakeForm {
       readForm: async () => this.look(),
       countOptions: async (subject) => (subject.ids.testId === 'purpose' ? { total: this.purposes, disabled: this.headings } : null),
       targetsOf: (subject) => (subject.ids.testId ? [`testid=${subject.ids.testId}`] : []),
+      mayClick: () => true,
     };
   }
 }
@@ -507,6 +508,7 @@ class GateForm {
       readForm: async () => this.look(),
       countOptions: async () => null,
       targetsOf: (subject) => (subject.ids.testId ? [`testid=${subject.ids.testId}`] : []),
+      mayClick: () => true,
     };
   }
 }
@@ -548,5 +550,101 @@ describe('a form behind a box that must be scrolled to its end (B-55)', () => {
       expect(names(form.steps)).not.toContain('scroll to the bottom');
       expect(names(filler.steps())).not.toContain('scroll to the bottom');
     }
+  });
+});
+
+// ---------------------------------------------------------------- documents to open before Continue (B-61)
+
+/** A form with no fields and links that lead nowhere; Continue turns on once all of them were clicked. */
+class DocsForm {
+  steps: WrittenStep[] = [];
+  clicked = new Set<string>();
+  region: 'main' | 'overlay' = 'main';
+
+  constructor(
+    private readonly titles: string[],
+    private readonly opts: { turnsOn?: boolean; fields?: boolean; mainOn?: boolean; leaveAfter?: string } = {},
+  ) {}
+
+  look(): FormLook {
+    const turnsOn = this.opts.turnsOn ?? true;
+    const on = this.opts.mainOn === true || (turnsOn && this.titles.every((title) => this.clicked.has(title)));
+    return {
+      region: this.region,
+      fields: this.opts.fields ? [field('textbox', 'Note', { testId: 'note', filled: true })] : [],
+      documents: this.titles.map((title) => ({
+        description: { kind: 'link', label: title, targets: [], text: null, secret: false },
+        ids: { testId: null, name: null, id: null },
+      })),
+      main: { description: { kind: 'button', label: 'Continue', targets: [], text: null, secret: false }, enabled: on },
+      alerts: [],
+      breadcrumb: 'Documents',
+    };
+  }
+
+  deps(mayClick: (label: string) => boolean = () => true): FillDeps {
+    return {
+      runStep: async (step) => {
+        this.steps.push(step);
+        const title = step.name;
+        this.clicked.add(title);
+        if (title === this.opts.leaveAfter) this.region = 'overlay';
+        return { ok: true };
+      },
+      readForm: async () => this.look(),
+      countOptions: async () => null,
+      targetsOf: (subject) => (subject.ids.testId ? [`testid=${subject.ids.testId}`] : [`main > link[${this.titles.indexOf(subject.description.label) + 1}]`]),
+      mayClick: (description) => mayClick(description.label),
+    };
+  }
+}
+
+describe('documents to open before Continue (B-61)', () => {
+  const TITLES = ['General terms', 'Subscription terms', 'Product memo'];
+  const labels = (steps: WrittenStep[]): string[] => steps.map((step) => step.name);
+
+  it('B-61: clicks each document in order and keeps the steps when the main button turns on', async () => {
+    const form = new DocsForm(TITLES);
+    const filler = new FormFiller(form.deps(), SETTINGS);
+    expect(await filler.fill()).toBe(true);
+    expect(form.steps.map((step) => step.command)).toEqual(['click', 'click', 'click']);
+    expect(labels(form.steps)).toEqual(TITLES);
+    expect(filler.look?.main?.enabled).toBe(true);
+    expect(labels(filler.steps())).toEqual(TITLES);
+    expect(filler.steps().map((step) => step.targets[0])).toEqual(['main > link[1]', 'main > link[2]', 'main > link[3]']);
+  });
+
+  it('B-61: drops the clicks when nothing turned on', async () => {
+    const form = new DocsForm(TITLES, { turnsOn: false });
+    const filler = new FormFiller(form.deps(), SETTINGS);
+    await filler.fill();
+    expect(form.steps).toHaveLength(3);
+    expect(filler.steps()).toEqual([]);
+  });
+
+  it('B-61: skips a document the do-not-click list names, and the form stays off', async () => {
+    const form = new DocsForm(TITLES);
+    const filler = new FormFiller(form.deps((label) => label !== 'Subscription terms'), SETTINGS);
+    await filler.fill();
+    expect(labels(form.steps)).toEqual(['General terms', 'Product memo']);
+    expect(filler.look?.main?.enabled).toBe(false);
+    expect(filler.steps()).toEqual([]);
+  });
+
+  it('B-61: clicks nothing when the form has fields, or the main button is already on', async () => {
+    for (const opts of [{ fields: true }, { mainOn: true }]) {
+      const form = new DocsForm(TITLES, opts);
+      const filler = new FormFiller(form.deps(), SETTINGS);
+      await filler.fill();
+      expect(form.steps.filter((step) => step.command === 'click' && TITLES.includes(step.name))).toEqual([]);
+    }
+  });
+
+  it('B-61: stops after a click when the region changes', async () => {
+    const form = new DocsForm(TITLES, { leaveAfter: 'General terms' });
+    const filler = new FormFiller(form.deps(), SETTINGS);
+    await filler.fill();
+    expect(labels(form.steps)).toEqual(['General terms']);
+    expect(filler.steps()).toEqual([]);
   });
 });

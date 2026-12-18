@@ -9,7 +9,7 @@ export type Verdict =
 
 const plain = (text: string): string => text.trim().replace(/\s+/g, ' ').toLowerCase();
 
-export function verdictFor(item: FoundItem, rules: readonly DoNotClick[]): Verdict {
+export function verdictFor(item: Pick<FoundItem, 'label' | 'targets' | 'link'>, rules: readonly DoNotClick[]): Verdict {
   if (item.link?.newTab) return { click: false, why: 'opens a new tab', list: 'new tab' };
   if (item.link?.external) return { click: false, why: 'leads to another site', list: 'skipped' };
   const label = plain(item.label);

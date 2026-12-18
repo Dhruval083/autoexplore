@@ -463,8 +463,11 @@ export function recorderMain(): void {
   function leadsAway(element: Element): LeftOutReason | null {
     const anchor = element.closest('a');
     if (!anchor) return null;
-    if ((anchor.getAttribute('target') ?? '').toLowerCase() === '_blank') return 'a link that opens a new tab';
     const href = anchor.getAttribute('href');
+    // With no address, a click is the app's own code at work, such as opening a document: it
+    // is written, and the tab it may open is closed on replay (B-61).
+    if (href === null) return null;
+    if ((anchor.getAttribute('target') ?? '').toLowerCase() === '_blank') return 'a link that opens a new tab';
     if (!href) return null;
     try {
       const url = new URL(href, location.href);

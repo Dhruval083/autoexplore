@@ -103,6 +103,15 @@ export const flows: FlowDef[] = [
     notes: 'Wealth is the slow area: about 2.5 seconds on its first visit, with its own loader.',
   },
   {
+    id: 'bonds-documents',
+    name: 'Open the savings bond documents',
+    area: 'wealth',
+    path: ['dashboard', 'wealthHome', 'bondDocuments', 'bondReady'],
+    otp: false,
+    notes:
+      'Each of the three document titles is a link with no address and no test id. Its click opens a PDF in a new tab and marks it Read. Continue turns on once all three are read (B-61).',
+  },
+  {
     id: 'notifications-save',
     name: 'Manage notifications',
     area: 'services',

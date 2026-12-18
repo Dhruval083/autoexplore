@@ -18,7 +18,7 @@ import { observe, routePattern, type FoundItem } from '../src/explorer/graph/fin
 import { nearestState, openActions, pickNext } from '../src/explorer/graph/frontier.js';
 import { emptyCrawl, ERROR_KIND_WORDS, pathText, samePath, SHELL_SCREEN, type CrawlState, type ErrorMark, type PathStep } from '../src/explorer/graph/model.js';
 import { appendLog, crawlFiles, loadCrawl, readLog, repairLog, saveCrawl, setAside } from '../src/explorer/graph/store.js';
-import { areaOf, formOf, isSubsequence, recordState, type UpdateOptions } from '../src/explorer/graph/update.js';
+import { areaOf, formOf, isSubsequence, leadsNowhere, recordState, type UpdateOptions } from '../src/explorer/graph/update.js';
 
 // ---------------------------------------------------------------- helpers
 
@@ -171,6 +171,20 @@ describe('the do-not-click rules', () => {
     const byTarget: DoNotClick[] = [{ kind: 'target', target: danger.target, line: 9 }];
     expect(verdictFor(found('Close account', ['testid=danger']), byTarget)).toMatchObject({ click: false });
     expect(verdictFor(found('PayNow', ['testid=card-paynow']), RULES)).toEqual({ click: true });
+  });
+
+  it('B-61: a link with no address is blocked by a label rule and a target rule, and not by the new-tab, external or route rules', () => {
+    const bare = (label: string, target: string): FoundItem => observe(look('/x', [item('link', label, [target], { link: link('', { path: null }) })]), 'when weak').items[0]!;
+    const general = bare('General terms', 'main > link[2]');
+    const parsed = parseTarget('main > link[2]');
+    if (!parsed.ok) throw new Error(parsed.message);
+    expect(verdictFor(general, [])).toEqual({ click: true });
+    expect(verdictFor(general, [{ kind: 'label', label: ' general  TERMS', line: 3 }])).toMatchObject({ click: false, why: 'on the do-not-click list (line 3)' });
+    expect(verdictFor(general, [{ kind: 'target', target: parsed.target, line: 4 }])).toMatchObject({ click: false, list: 'skipped' });
+    // The rules that need an address never match it.
+    expect(verdictFor(general, [{ kind: 'route', route: '/x', line: 5 }, { kind: 'route', route: '', line: 6 }])).toEqual({ click: true });
+    expect(verdictFor(general, RULES)).toEqual({ click: true });
+    expect(verdictFor(bare('Other', 'link[7]'), RULES)).toEqual({ click: true });
   });
 
   it('does not click what nothing finds again', () => {
@@ -344,6 +358,36 @@ describe('recording what the crawl saw', () => {
     const flagged = formOf(observe({ ...look('/x', [...fields, next]), unread: true }, 'when weak'));
     expect(normal?.fields).toHaveLength(1);
     expect(flagged?.key).toBe(normal?.key);
+  });
+
+  it('B-61: a region with no fields, a disabled main button and links that lead nowhere is a form; its documents are not plain actions, now or later', () => {
+    const nowhere = (label: string, at: number): PageItem => item('link', label, [`main > link[${at}]`], { link: link('', { path: null }) });
+    const docs = [nowhere('General terms', 1), nowhere('Product memo', 2)];
+    const go = (enabled: boolean): PageItem => item('button', 'Continue', ['testid=bonds-continue'], { primary: true, enabled });
+    const seen = (items: PageItem[]) => observe(look('/savingsBonds', [...MENU, ...items]), 'when weak');
+    expect(leadsNowhere(seen(docs).items.find((one) => one.label === 'General terms')!)).toBe(true);
+    const gate = formOf(seen([...docs, go(false)]));
+    expect(gate?.main.label).toBe('Continue');
+    expect(gate?.fields).toEqual([]);
+    // The button is already on: no form. A link with an address, or one that opens a tab, is not a document.
+    expect(formOf(seen([...docs, go(true)]))).toBeNull();
+    expect(formOf(seen([item('link', 'Terms', ['main > link[1]'], { link: link('/terms') }), go(false)]))).toBeNull();
+    expect(formOf(seen([item('link', 'Terms', ['main > link[1]'], { link: link('', { path: null, newTab: true }) }), go(false)]))).toBeNull();
+    expect(formOf(seen([go(false)]))).toBeNull();
+
+    const crawl = smallCrawl();
+    const way = [step('Wealth', 'testid=nav-wealth')];
+    const withLink = item('link', 'Fund list', ['main > link[9]'], { link: link('/funds') });
+    const first = recordState(crawl, seen([...docs, withLink, go(false)]), 'Read these', way, OPTIONS);
+    expect(first.screen.actions[gate!.key]).toMatchObject({ kind: 'form', label: 'Continue' });
+    expect(Object.values(first.screen.actions).map((action) => action.label).sort()).toEqual(['Continue', 'Fund list']);
+    // Seen again with the button on, the screen still has its form action: the documents stay out.
+    const later = recordState(crawl, seen([...docs, withLink, go(true)]), 'Read these', way, OPTIONS);
+    expect(later.screen.id).toBe(first.screen.id);
+    const labelsLater = Object.values(later.screen.actions).map((action) => action.label);
+    expect(labelsLater).toContain('Fund list');
+    expect(labelsLater).not.toContain('General terms');
+    expect(labelsLater).not.toContain('Product memo');
   });
 
   it('keeps the shortest path to a state, and tries what is too deep once it is met closer to home', () => {

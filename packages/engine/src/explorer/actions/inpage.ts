@@ -18,7 +18,7 @@ export interface PageItem {
   description: ElementDescription;
   /** True when the element carries a usable test id of its own. */
   testId: boolean;
-  /** Set for a link: where it leads, and whether it opens a new tab or another site. */
+  /** Set for a link: where it leads, and whether it opens a new tab or another site. An empty address: no other page (B-61). */
   link: { newTab: boolean; external: boolean; path: string | null; address: string } | null;
   /** Set for an item of a list (7.7): how many items the list has, and which one this is, from 0. */
   list: { size: number; index: number } | null;
@@ -76,7 +76,7 @@ export function discoverMain(): void {
   const CRASH_OVERLAYS = '#webpack-dev-server-client-overlay, vite-error-overlay';
   /** Text inside these never makes an error screen: fields, their labels and messages (validation), buttons and links (B-49). */
   const NOT_ERROR_TEXT = [
-    'label', 'legend', 'input', 'textarea', 'select', 'option', 'button', 'a[href]',
+    'label', 'legend', 'input', 'textarea', 'select', 'option', 'button', 'a',
     '[role="button"]', '[role="link"]', '[role="tab"]', '[role="option"]', '[role="listbox"]', '[role="combobox"]', '[role="menuitem"]',
     '.MuiFormHelperText-root', '.MuiFormControl-root', '.MuiInputBase-root', '.MuiAutocomplete-root', '.MuiFormLabel-root', '.MuiInputLabel-root',
   ].join(', ');
@@ -173,7 +173,10 @@ export function discoverMain(): void {
 
   function linkOf(tools: InPageTools, element: Element): PageItem['link'] {
     const anchor = (element.tagName === 'A' ? element : element.closest('a[href]')) as HTMLAnchorElement | null;
-    if (!anchor || !anchor.hasAttribute('href')) return null;
+    if (!anchor) return null;
+    // An <a> with no address leads to no other page: the app's code does what its click does,
+    // such as opening a document in a tab that is closed again (B-61). Its target means nothing.
+    if (!anchor.hasAttribute('href')) return { newTab: false, external: false, path: null, address: '' };
     const href = anchor.getAttribute('href') ?? '';
     let external: boolean;
     let address = href;

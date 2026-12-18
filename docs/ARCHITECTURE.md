@@ -530,6 +530,24 @@ app. It is still recorded: the coverage report lists each one with its screen an
 under "new-tab links skipped", so nothing disappears silently. The recorder does not follow
 them either. Following new tabs can be added later without changing the journey format.
 
+**Links with no address (B-61).** An `<a>` with no `href` is a link when the app's own code
+answers its clicks: a React `onClick` on the `<a>` itself, or a pointer cursor of its own
+(rules 3 and 4 above). A title whose click opens a PDF through the page's script is one. One
+that only styles some text is not. Such a link leads to no other page, so `external links`,
+`links that open a new tab` and `route:` lines never match it; a `do not click` line with its
+label or target does. A `target="_blank"` on it means nothing without an address, so it is
+clicked like any other. Its targets are a test id or id when it has one, otherwise its place
+or its text.
+
+**Tabs the app opens.** One browser context, one tab: every step acts on the first tab. When
+the app opens another tab or window (a document, a help page), the session closes it the
+moment it appears, without waiting for it to load, in `run`, `explore` and `doctor`. The step
+that opened it gets the remark "It opened another tab, which the tool closed at once"; a tab
+that no step accounts for is a warning for the journey. An explore action gets the note "It
+opened another tab, which was closed." While a person records, the tab stays open behind the
+app's tab, which comes back to the front, so they can look at it; nothing done in it is
+recorded (B-61).
+
 ### 7.4 Kinds of action
 
 | Group | Examples | How it is explored |
@@ -844,6 +862,17 @@ no fields. Filling any form starts by scrolling such boxes to their end with
 turned on the main button or a field (an "I have read the terms" checkbox), and is dropped
 otherwise. Only boxes count here, not the page itself, so long pages are not scrolled.
 
+**Documents to open first (B-61).** A region whose main button is off, with no field, and with
+links that lead to no other page (no address, an empty one, or `#...`, not `target="_blank"`)
+is a form with no fields too: Read these before you continue, with Unread or Read beside each
+document and Continue below. Filling it clicks each such link once, in page order, after any
+box was scrolled; the tab a link opens is closed by the session. The clicks stay in the
+journey only when they turned the main button (or a field) on; otherwise the form is stuck
+with "The main button stayed disabled". A link on the `do not click` list is not clicked. A
+click that opened a dialog or left the page ends the round. These links are not plain actions
+of the screen: clicked one by one, they would leave the main button on for the form action,
+and its journey would miss them. Forms with fields are not changed by this.
+
 **Form actions.** Like any action, a form action belongs to its screen. Its key is the main
 button's key and the sorted keys of the form's fields. So the four tabs of PayNow, each with
 other fields, give four form actions, and a form that only gained a success message keeps
@@ -1132,7 +1161,9 @@ and `test/journeys.test.ts`, each named B-49.
    - `--fresh-login`, or `reuse login across journeys: no` in the config, gives every journey
      its own fresh login.
 3. For each step: find the element through the step's `target:` line, trying each target in
-   order; work out its kind from the page (6.2) and pick the adapter; act; settle.
+   order; work out its kind from the page (6.2) and pick the adapter; act; settle. A tab the
+   app opens is closed at once and the steps go on in the first tab; the step gets a remark
+   that says so (B-61, 7.3).
 4. On failure: stop the journey, take a screenshot, save a Playwright trace, and classify the
    reason with fixed rules.
 
@@ -1223,6 +1254,7 @@ journey writer  (core/yaml/write.ts)    writes the YAML text, which is read back
 - Only the top page is listened to. Content inside an `iframe` is not recorded.
 - Only the window the recording started in is recorded. When a link opens another tab, the
   click is written and what happens in the other tab is not (new tabs are not followed yet).
+  The other tab stays open for the person, and the app's tab comes back to the front (B-61).
 
 ### 9.2 What becomes which step
 
@@ -1236,6 +1268,7 @@ journey writer  (core/yaml/write.ts)    writes the YAML text, which is read back
 | Picks a radio | One `select` on the radio group, by value when the radios have one, otherwise by position |
 | Opens a calendar (by its button, its icon, or the field), moves between months, picks a day | One `pick date`. Today and later are written relative (`today`, `tomorrow`, `in 9 days`). A day in the past is written as that day. A day picked in a calendar that belongs to no date field the tool knows is written as a `click` on the day |
 | Clicks a link that leads to another site or opens a new tab | Nothing. The terminal says `(left out: ...)`, because a replay stays in the app's own tab (B-34) |
+| Clicks a link with no address that the app's code answers, such as a document title that opens a PDF in a new tab | `click`. A replay closes the tab it opens at once and goes on in the app's tab (B-61) |
 | Ticks or clears a checkbox or switch | `check` or `uncheck`, by the state it ends in |
 | Chooses a file | `upload` with no `file:` line, so a replay attaches the workspace's sample file. The click that opened the file window is not written |
 | Presses Enter in a field, or an arrow key in an autocomplete | `press` with the field as its `target:`. Enter in a form makes the browser click the form's own button: that click is not written, because the person did not make it |

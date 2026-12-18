@@ -163,7 +163,7 @@ export interface InPageTools {
   elementsOfKind(scope: Element, kind: Kind): Element[];
   /** The element a target leads to for a purpose, or null when it does not lead to exactly one. */
   resolveElement(segments: Segment[], purpose: Purpose): Element | null;
-  /** The address a link leads to, when it stays inside the app. */
+  /** The address a link leads to, when it has one and it stays inside the app. */
   linkPath(anchor: HTMLAnchorElement): string | null;
   /** All boxes of the one-time password an input belongs to, or null for a normal field. */
   otpGroup(input: HTMLInputElement): HTMLInputElement[] | null;

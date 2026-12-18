@@ -12,9 +12,13 @@ interface WealthCard {
   variant?: ActionCardProps['variant'];
 }
 
-/** Six cards. Only the first one leads to a page with mock data; the other five are white. */
+/**
+ * Seven cards. Contribute to SRS and Savings bonds lead to pages with mock data; the other five
+ * are white. Savings bonds has documents to open before Continue (DECISIONS B-61).
+ */
 const cards: WealthCard[] = [
   { label: 'wealth.srs', description: 'wealth.srs.text', to: '/contributeToSRS', testId: 'wealth-srs' },
+  { label: 'wealth.bonds', description: 'wealth.bonds.text', to: '/savingsBonds', testId: 'wealth-bonds' },
   { label: 'wealth.unitTrusts', description: 'wealth.unitTrusts.text', to: '/unitTrusts' },
   { label: 'wealth.fixedDeposits', description: 'wealth.fixedDeposits.text', to: '/fixedDeposits', testId: 'wealth-fixed-deposits' },
   { label: 'wealth.insurance', description: 'wealth.insurance.text', to: '/insuranceHome', variant: 'button' },

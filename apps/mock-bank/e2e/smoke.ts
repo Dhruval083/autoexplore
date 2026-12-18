@@ -452,10 +452,32 @@ async function runLanguage(page: Page, language: Language): Promise<void> {
     await page.waitForURL('**/auth/logout');
   });
 
+  await step('savings bonds: Continue turns on once the three documents were opened (B-61)', async () => {
+    await login(page, language);
+    await openWealth(page);
+    await page.click('[data-testid="wealth-bonds"]');
+    await page.waitForURL('**/savingsBonds');
+    const next = page.locator('[data-testid="bonds-continue"]');
+    await next.waitFor();
+    assert.equal(await next.isDisabled(), true, 'Continue is off at first');
+    const titles = page.locator('main a:not([href])');
+    assert.equal(await titles.count(), 3, 'three titles that are links with no address');
+    const tabs: string[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      const [opened] = await Promise.all([page.context().waitForEvent('page'), titles.nth(index).click()]);
+      tabs.push(opened.url());
+      await opened.close();
+    }
+    assert.ok(tabs.every((address) => address.includes('/documents/') && address.endsWith('.pdf')), `each opens a PDF: ${tabs.join(', ')}`);
+    await page.waitForFunction(() => !(document.querySelector('[data-testid="bonds-continue"]') as HTMLButtonElement).disabled);
+    await next.click();
+    await page.waitForURL('**/savingsBondsReady');
+  });
+
   await step('a white page shows nothing at all', async () => {
     await login(page, language);
     await openWealth(page);
-    await page.locator('.DemoCard').nth(1).click();
+    await page.locator('.DemoCard').nth(2).click();
     await page.waitForURL('**/unitTrusts');
     // The address changes a moment before the page does, so wait for the top menu to go.
     await page.waitForSelector('header', { state: 'detached' });

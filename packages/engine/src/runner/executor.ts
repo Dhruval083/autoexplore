@@ -99,10 +99,24 @@ class Execution implements StepContext {
   private previousCommand = '';
   private readonly options: JourneyRunnerOptions;
   private readonly pictureFolder: string;
+  /** Tabs the app opened and the session closed, as counted when the last step ended (B-61). */
+  tabsNoted: number;
 
   constructor(options: JourneyRunnerOptions, pictureFolder: string) {
     this.options = options;
     this.pictureFolder = pictureFolder;
+    this.tabsNoted = options.session.extraPagesClosed;
+  }
+
+  /**
+   * A tab the app opened during a step, such as a document a link opens, was closed at once
+   * by the session: a remark on that step, not a warning for the journey (B-61).
+   */
+  private noteTabs(result: StepResult): void {
+    const closed = this.options.session.extraPagesClosed;
+    const opened = closed - this.tabsNoted;
+    if (opened > 0) result.remarks.push(opened === 1 ? 'It opened another tab, which the tool closed at once.' : `It opened ${opened} other tabs, which the tool closed at once.`);
+    this.tabsNoted = closed;
   }
 
   get page(): Page {
@@ -358,6 +372,7 @@ class Execution implements StepContext {
       } catch (error) {
         this.result = result;
         result.durationMs = Date.now() - started;
+        this.noteTabs(result);
         if (error instanceof SkipStep) {
           result.status = 'skipped';
           result.remarks.push('Optional step: the element was not there, so the step was skipped.');
@@ -369,6 +384,7 @@ class Execution implements StepContext {
         throw new StopJourney(asStepFailure(error), step, file.file, flow);
       }
       result.durationMs = Date.now() - started;
+      this.noteTabs(result);
       this.recordMatch(result, step);
       if (this.screen) result.screen = this.screen;
       this.previousCommand = step.command;
@@ -568,10 +584,11 @@ export class JourneyRunner {
     if (!failure && seen.length > 0) {
       execution.warnings.push(`The app reported ${seen.length === 1 ? 'an error' : `${seen.length} errors`} while the journey ran: ${seen[0]?.text ?? ''}`);
     }
-    if (session.extraPagesClosed > 0) {
+    // A tab that opened during a step is a remark on that step (B-61). One no step accounts for is worth knowing.
+    if (session.extraPagesClosed > execution.tabsNoted) {
       execution.warnings.push('The app opened another tab or window. The tool closed it and stayed on the first one.');
-      session.extraPagesClosed = 0;
     }
+    session.extraPagesClosed = 0;
     // After a failure nothing about the page can be trusted: the next journey starts from a fresh login.
     if (failure) await session.end();
 

@@ -363,8 +363,9 @@ form validation and never count.
 | `reports/testid-worklist.md` | For each screen, the elements with no usable test id, with a suggested one. Elements found only by their visible text come first. Hand it to the developers. `run` rewrites it too |
 
 It never clicks Log out, external links or links that open a new tab. It does click every
-other enabled button, Save and Delete in a dialog included, so put anything that must never
-be clicked into `do not click` in the seed.
+other enabled button, Save and Delete in a dialog included, and links with no address that
+the app's code answers, so put anything that must never be clicked into `do not click` in the
+seed. A tab the app opens anyway, such as a document, is closed at once (B-61).
 
 Exit code 0 when the crawl finished or stopped at its budget or a limit, 1 when it could not
 start (the login failed), 2 for a wrong use, 130 after Ctrl+C.
@@ -416,6 +417,41 @@ journey written by hand, add the same line before the click. If you forget, the 
 the click says that a box on the screen is not scrolled to its end. `explore` does this by
 itself on such a page. The sample bank shows such a page to the user `terms.user` (password
 `Demo@1234`) after every login.
+
+**Documents you must open before Continue turns on.** Some pages list documents, such as
+terms in PDFs, with Unread or Read beside each, and keep Continue off until every one was
+opened. Their titles are often links with no address: the page's own code opens the PDF in a
+new tab. Record it the way you do it: click each title, then Continue. Each click is written,
+and the PDF tab stays open for you to look at, behind the app's tab. With no test id, a
+title is found by its place among the links of the page (`link[1]` there is the breadcrumb),
+and then by its text:
+
+```yaml
+- on screen: Read these before you continue
+  route: /savingsBonds
+- click: General terms and conditions
+  target:
+    - main > link[2]
+    - text=General terms and conditions
+- click: Subscription terms and conditions
+  target:
+    - main > link[3]
+    - text=Subscription terms and conditions
+- click: Product information memo
+  target:
+    - main > link[4]
+    - text=Product information memo
+- click: Continue
+  target: testid=bonds-continue
+```
+
+A replay clicks each title, closes the tab it opens at once without waiting for it to load,
+and goes on in the app's tab; the report shows a remark on that step, not a warning. Then the
+click on Continue waits until it is on. `explore` does this by itself: on a screen whose main
+button is off, with no field, it clicks every link with no address once, and keeps the clicks
+when the main button turned on. `do not click` lines with a title still apply. The do-not-click
+lines `links that open a new tab` and `external links` never match such links, because they
+have no address. The sample bank has such a page: Wealth, then Savings bonds (B-61).
 
 **A dropdown that opens a dialog to pick from.** Some fields look like a dropdown, but
 pressing them opens a dialog with a search box and groups that open and close, such as a
