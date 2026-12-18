@@ -35,6 +35,14 @@ export function batchName(title: string, platform: string): string {
 }
 
 /**
+ * The part a run's batch name gets for an area with `batch split: area` (B-60): the area
+ * folder's words in camelCase, so `pay-and-transfer` gives `payAndTransfer`.
+ */
+export function batchAreaPart(area: string): string {
+  return camelName(area, area);
+}
+
+/**
  * The properties of every test: `Platform` and `Application Name`, then the config's `tags`
  * in order. A tag named like a built-in property (any case) replaces it (B-53).
  */

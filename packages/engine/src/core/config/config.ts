@@ -53,8 +53,11 @@ export interface Config {
     branch: string;
     /** Empty: one batch per journey, named after it. Set: one batch of this name for the whole run (B-53). */
     batchName: string;
-    /** With a batch name: one batch per application, named `<batch name>_<application name>` (B-59). */
-    batchPerApplication: boolean;
+    /**
+     * With a batch name: `no` puts the whole run in one batch (B-53); `area` gives each area its
+     * batch, `<batch name>_<area>` (B-60); `application` each application, `<batch name>_<application name>` (B-59).
+     */
+    batchSplit: 'no' | 'area' | 'application';
     /** Properties sent with every test, after `Platform` and `Application Name`; one of the same name replaces it (B-53). */
     tags: Record<string, string>;
     matchLevel: ApplitoolsMatchLevel;
@@ -317,7 +320,7 @@ const schema = z.strictObject({
       'environment name': optionalText.default(''),
       branch: optionalText.default(''),
       'batch name': optionalText.default(''),
-      'batch per application': yesNo.default(false),
+      'batch split': oneOf(['no', 'area', 'application']).default('no'),
       tags: tags.default({}),
       'match level': matchLevel.default('Layout'),
       accessibility: accessibility.prefault('WCAG 2.1 AA'),
@@ -327,6 +330,11 @@ const schema = z.strictObject({
     .prefault({}),
 });
 
+/** Settings that were renamed: what to write instead (B-60). */
+const RENAMED_KEYS: Record<string, string> = {
+  'batch per application': 'It is now "batch split": write "batch split: application" for one batch per application, or "batch split: area" for one per area (B-60).',
+};
+
 /** Every setting name, for "did you mean". */
 const KNOWN_KEYS = [
   'app', 'base url', 'login page', 'home page', 'back and reload log out',
@@ -334,7 +342,7 @@ const KNOWN_KEYS = [
   'targets', 'write fallbacks', 'timeouts', 'step', 'first visit to an area', 'settle quiet time',
   'busy indicators', 'run', 'one at a time', 'reuse login across journeys', 'save a trace on failure',
   'applitools', 'enabled', 'mode', 'browsers', 'server url', 'team', 'platform', 'app name', 'app names', 'test names',
-  'environment name', 'branch', 'batch name', 'batch per application', 'tags', 'match level', 'accessibility', 'save new tests', 'at once',
+  'environment name', 'branch', 'batch name', 'batch split', 'tags', 'match level', 'accessibility', 'save new tests', 'at once',
 ];
 
 export interface LoadedConfig {
@@ -360,7 +368,8 @@ export function parseConfig(yaml: YamlFile): LoadedConfig {
       const name = path.filter((part) => typeof part === 'string').join(' > ');
       if (issue.code === 'unrecognized_keys') {
         for (const key of issue.keys) {
-          problems.push({ file: yaml.file, line: yaml.lineOfKey(path, key), severity: 'error', message: `unknown setting "${key}".${didYouMean(key, KNOWN_KEYS)}` });
+          const renamed = RENAMED_KEYS[key];
+          problems.push({ file: yaml.file, line: yaml.lineOfKey(path, key), severity: 'error', message: `unknown setting "${key}".${renamed ? ` ${renamed}` : didYouMean(key, KNOWN_KEYS)}` });
         }
       } else if (issue.code === 'invalid_type' && yaml.lineAt(path) === 0) {
         // Point at the section the setting belongs in, or at the top of the file.
@@ -411,7 +420,7 @@ export function parseConfig(yaml: YamlFile): LoadedConfig {
       environmentName: data.applitools['environment name'],
       branch: data.applitools.branch,
       batchName: data.applitools['batch name'],
-      batchPerApplication: data.applitools['batch per application'],
+      batchSplit: data.applitools['batch split'],
       tags: data.applitools.tags,
       matchLevel: data.applitools['match level'],
       accessibility: data.applitools.accessibility,

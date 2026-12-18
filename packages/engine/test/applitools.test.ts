@@ -14,6 +14,7 @@ import {
   applicationName,
   applitoolsSettings,
   areaFolder,
+  batchAreaPart,
   batchName,
   blockedByMacOs,
   CLEAR_QUARANTINE,
@@ -54,6 +55,14 @@ function tempFolder(): string {
 }
 afterEach(() => {
   for (const folder of temp.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+describe('B-60 batchAreaPart', () => {
+  it('B-60 is the area folder\'s words in camelCase', () => {
+    expect(batchAreaPart('pay-and-transfer')).toBe('payAndTransfer');
+    expect(batchAreaPart('services')).toBe('services');
+    expect(batchAreaPart('Pay & Transfer')).toBe('payTransfer');
+  });
 });
 
 describe('B-53 testProperties', () => {

@@ -551,7 +551,7 @@ name. The "init writes" values are those of a new workspace.
 | `applitools: environment name` | Text, or `''` (`''`) | The baseline environment name. Empty: the browser and size, like `chrome1440x900`. Only with one browser |
 | `applitools: branch` | Text, or `''` (`''`) | An Applitools branch for the baselines. Empty: none |
 | `applitools: batch name` | Text, or `''` (`''`) | Empty: one batch per journey, named after it. Set, such as `SG_ABC1_205`: the whole run goes into one batch of that name |
-| `applitools: batch per application` | yes, no (no) | With `batch name` set: one batch for each application instead, named `<batch name>_<application name>`, such as `SG_ABC1_205_payOrTransfer`. Does nothing while `batch name` is empty |
+| `applitools: batch split` | no, area, application (`init` writes area; left out: no) | With `batch name` set: `area` gives each area its own batch, named `<batch name>_<area in camelCase>`, such as `SG_ABC1_205_payAndTransfer`; `application` gives each application its own, such as `SG_ABC1_205_payOrTransfer`. A journey outside an area folder goes into `<batch name>` alone. Does nothing while `batch name` is empty |
 | `applitools: tags` | A map such as `Country: SG`, a list such as `[Country=SG, Release=R1]`, or one text such as `Country=SG; Release=R1` (`{}`) | Properties sent with every test, shown in Applitools. A tag named like a built-in property (`Platform`) replaces it |
 | `applitools: match level` | Layout, Strict, Content, Ignore colors, Exact (Layout) | How strictly pictures are compared |
 | `applitools: accessibility` | no, WCAG 2.1 AA, WCAG 2.1 AAA, WCAG 2.0 AA, WCAG 2.0 AAA (no; WCAG 2.1 AA when left out) | The accessibility check Applitools runs on each picture |
@@ -661,13 +661,13 @@ visual check. Set it up with section 2 (Kerberos), the `.env` and the config (se
 then `doctor`.
 
 **How things are named.** One Applitools batch per journey (or one for the whole run when you
-set `batch name`, or one per application with `batch per application: yes` as well), one
+set `batch name`, or one per area or application with `batch split` as well), one
 Applitools test per `snapshot` step.
 
 | In Applitools | Made from | Example |
 |---|---|---|
-| Batch name | The journey's title (its first line, `journey:`), special characters removed, spaces as `_`, then `_<platform>`. With `batch name` set: that name, for one batch that holds the whole run. With `batch per application: yes` too: that name, `_` and the application name, one batch per application | `Pay_to_cards_Web`, `SG_ABC1_205`, or `SG_ABC1_205_payOrTransfer` |
-| Sequence name | `autoExplore_` and the application name; with `batch name` set (and not `batch per application`), `autoExplore_` and the platform | `autoExplore_payOrTransfer` |
+| Batch name | The journey's title (its first line, `journey:`), special characters removed, spaces as `_`, then `_<platform>`. With `batch name` set: that name, for one batch that holds the whole run. With `batch split: area` too: that name, `_` and the area in camelCase, one batch per area; with `batch split: application`, `_` and the application name | `Pay_to_cards_Web`, `SG_ABC1_205`, `SG_ABC1_205_payAndTransfer` |
+| Sequence name | `autoExplore_` and the application name; with `batch name` set, `autoExplore_` and the platform; with `batch split` too, `autoExplore_` and the area or the application name | `autoExplore_payOrTransfer` |
 | Application name | The journey's area (first folder under `generated/` or `manual/`) looked up in `app names`; else the area's words in camelCase; outside an area, `app name` | `payOrTransfer` |
 | Test name | The journey's title and the snapshot's name, each in camelCase, joined by `_`; `2`, `3` for a repeat in one journey. With `test names: screen only`, the snapshot's name alone | `payToCards_transferResultPayNow` |
 | Baseline environment name | `environment name`, else the browser and size, or the device and its orientation | `chrome1440x900`, `iPhoneXS_portrait` |
@@ -680,7 +680,7 @@ is lower case, the others start with a capital.
 
 **What you control.** The journey's title (first line of the file), the snapshot names
 (`snapshot: <name>`), and in the config `team`, `app names`, `app name`, `platform`,
-`test names`, `environment name`, `branch`, `batch name`, `batch per application`, `tags`, `match level`,
+`test names`, `environment name`, `branch`, `batch name`, `batch split`, `tags`, `match level`,
 `accessibility` and `save new tests`. For example, to follow a standard like
 `[Country]_[ProjectCode]_[BuildNo]` for batches and `Key=Value` tags:
 
@@ -690,7 +690,7 @@ applitools:
     Pay & transfer: payOrTransfer
   branch: ABC1_R1
   batch name: SG_ABC1_205     # change the build number for each build
-  batch per application: yes  # SG_ABC1_205_payOrTransfer, SG_ABC1_205_login, ... (B-59)
+  batch split: area           # SG_ABC1_205_payAndTransfer, SG_ABC1_205_login, ... (B-60)
   tags:
     Country: SG
     Release: R1

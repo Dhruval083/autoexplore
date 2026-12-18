@@ -145,20 +145,31 @@ describe('B-53 batch name and tags', () => {
     expect(workspace.config.applitools.tags).toEqual({});
     expect(readFileSync(path.join(folder, 'autoexplore.config.yaml'), 'utf8')).toMatch(/batch name: ''[\s\S]*tags: \{\}/);
   });
-  it('B-59 batch per application: yes reads as true, the default is false, anything else is a problem', () => {
+  it('B-60 batch split reads no, area and application; the code default is no, the sample workspace and init write area', () => {
     const applitools = (extra: string) => config(`${MINIMAL}applitools:\n${extra}`);
-    expect(config(MINIMAL).config?.applitools.batchPerApplication).toBe(false);
-    expect(loadWorkspace(sampleWorkspace, {}).config.applitools.batchPerApplication).toBe(false);
-    expect(applitools('  batch per application: yes\n').config?.applitools.batchPerApplication).toBe(true);
-    expect(applitools('  batch per application: no\n').config?.applitools.batchPerApplication).toBe(false);
-    const { config: settings, problems } = applitools('  batch per application: sometimes\n');
-    expect(settings).toBeUndefined();
-    const found = problems.map((problem) => formatProblem(problem, 'config'));
-    expect(found.some((line) => line.startsWith('config, line 6: ') && line.includes('batch per application'))).toBe(true);
+    expect(config(MINIMAL).config?.applitools.batchSplit).toBe('no');
+    expect(loadWorkspace(sampleWorkspace, {}).config.applitools.batchSplit).toBe('area');
+    expect(loadWorkspace(sampleWorkspace, {}).config.applitools.batchName).toBe('');
+    expect(applitools('  batch split: application\n').config?.applitools.batchSplit).toBe('application');
+    expect(applitools('  batch split: area\n').config?.applitools.batchSplit).toBe('area');
+    expect(applitools('  batch split: no\n').config?.applitools.batchSplit).toBe('no');
     const folder = tempFolder();
     createWorkspace(folder);
-    expect(loadWorkspace(folder, {}).config.applitools.batchPerApplication).toBe(false);
-    expect(readFileSync(path.join(folder, 'autoexplore.config.yaml'), 'utf8')).toMatch(/batch per application: no/);
+    expect(loadWorkspace(folder, {}).config.applitools.batchSplit).toBe('area');
+    expect(readFileSync(path.join(folder, 'autoexplore.config.yaml'), 'utf8')).toMatch(/batch split: area/);
+  });
+  it('B-60 a wrong batch split value is a problem naming the setting', () => {
+    const { config: settings, problems } = config(`${MINIMAL}applitools:\n  batch split: sometimes\n`);
+    expect(settings).toBeUndefined();
+    const found = problems.map((problem) => formatProblem(problem, 'config'));
+    expect(found.some((line) => line.startsWith('config, line 6: ') && line.includes('batch split'))).toBe(true);
+  });
+  it('B-60 the old batch per application line is an error that says to write batch split: application', () => {
+    const { config: settings, problems } = config(`${MINIMAL}applitools:\n  batch per application: yes\n`);
+    expect(settings).toBeUndefined();
+    const found = problems.map((problem) => formatProblem(problem, 'config'));
+    expect(found.some((line) => line.startsWith('config, line 6: ') && line.includes('batch per application') && line.includes('batch split: application') && line.includes('batch split: area'))).toBe(true);
+    expect(found.some((line) => line.includes('did you mean'))).toBe(false);
   });
 });
 

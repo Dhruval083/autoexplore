@@ -9,7 +9,8 @@
 //  6. B-53: a batch name and tags in the config: one batch for the run, the tags on every test
 //  7. B-54: phones and tablets in browsers: one test per entry, a device sent as chromeEmulationInfo
 //  8. B-58: two journeys with one title: run and lint warn; with different titles they do not
-//  9. B-59: batch per application: one batch per application, named <batch name>_<application>; off: one batch
+//  9. B-59: batch split: application: one batch per application, named <batch name>_<application>; no or left out: one batch
+// 10. B-60: batch split: area: one batch per area folder, named <batch name>_<area in camelCase>; a journey outside an area in <batch name> alone
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -263,6 +264,7 @@ function allText(root: string): string {
 const checks: Array<[string, boolean, string]> = [];
 const add = (name: string, passed: boolean, detail: string): void => void checks.push([`B-46 ${name}`, passed, detail]);
 const add58 = (name: string, passed: boolean, detail: string): void => void checks.push([`B-58 ${name}`, passed, detail]);
+const add60 = (name: string, passed: boolean, detail: string): void => void checks.push([`B-60 ${name}`, passed, detail]);
 const add59 = (name: string, passed: boolean, detail: string): void => void checks.push([`B-59 ${name}`, passed, detail]);
 const errText = (error: unknown): string => (error instanceof Error ? (error.stack ?? error.message) : String(error));
 const json = (value: unknown): string => JSON.stringify(value);
@@ -447,7 +449,7 @@ try {
     const screenOnly = await scenario('  test names: screen only\n', fakeSdk(), { env: { APPLITOOLS_API_KEY: KEY }, prepare: twins('Twin check', 'Twin check') });
     add58('run: with test names screen only there is no warning', warnings(screenOnly.logs).length === 0, json(warnings(screenOnly.logs)));
   }
-  // 9. B-59: one batch per application.
+  // 9. B-59: one batch per application (`batch split: application`, B-60).
   {
     // A second journey in the services area, so that one application has two journeys.
     const second = (root: string): void => {
@@ -458,7 +460,7 @@ try {
       );
     };
     const on = fakeSdk();
-    await scenario('  batch name: SG_ABC1_205\n  batch per application: yes\n  app names:\n    Pay & transfer: payOrTransfer\n', on, { env: { APPLITOOLS_API_KEY: KEY }, prepare: second });
+    await scenario('  batch name: SG_ABC1_205\n  batch split: application\n  app names:\n    Pay & transfer: payOrTransfer\n', on, { env: { APPLITOOLS_API_KEY: KEY }, prepare: second });
     const tests = on.tests.map((test) => test.configuration);
     const ofApp = (app: string) => tests.filter((c) => c.appName === app);
     const idsOf = (list: EyesConfiguration[]) => [...new Set(list.map((c) => c.batch.id))];
@@ -469,12 +471,48 @@ try {
     add59('on: different applications have different batch ids', new Set(apps.map((app) => idsOf(ofApp(app))[0])).size === 3 && new Set(tests.map((c) => c.batch.id)).size === 3, json(tests.map((c) => c.batch.id)));
     add59('on: sequence name autoExplore_<app>', tests.every((c) => c.batch.sequenceName === `autoExplore_${c.appName}`), json([...new Set(tests.map((c) => c.batch.sequenceName))]));
 
-    for (const [label, applitools] of [['no', '  batch name: SG_ABC1_205\n  batch per application: no\n'], ['left out', '  batch name: SG_ABC1_205\n']] as const) {
+    for (const [label, applitools] of [['no', '  batch name: SG_ABC1_205\n  batch split: no\n'], ['left out', '  batch name: SG_ABC1_205\n']] as const) {
       const off = fakeSdk();
       await scenario(applitools, off, { env: { APPLITOOLS_API_KEY: KEY }, prepare: second });
       const all = off.tests.map((test) => test.configuration);
       add59(`${label}: one batch named SG_ABC1_205 for the whole run, as B-53`, all.length === 7 && new Set(all.map((c) => c.batch.id)).size === 1 && all.every((c) => c.batch.name === 'SG_ABC1_205' && c.batch.sequenceName === 'autoExplore_Web'), json([...new Set(all.map((c) => `${c.batch.name}/${c.batch.sequenceName}`))]));
     }
+  }
+  // 10. B-60: one batch per area folder.
+  {
+    const second = (root: string): void => {
+      mkdirSync(path.join(root, 'journeys', 'manual', 'services'), { recursive: true });
+      writeFileSync(
+        path.join(root, 'journeys', 'manual', 'services', 'second.yaml'),
+        `journey: Services again\nuse: common/login\nsteps:\n  - on screen: Home\n    route: /home\n  - click: Services\n    target: testid=nav-services\n  - on screen: Services home\n    route: /services\n  - snapshot\n`,
+      );
+    };
+    const idsOf = (list: EyesConfiguration[]) => [...new Set(list.map((c) => c.batch.id))];
+    const area = fakeSdk();
+    await scenario('  batch name: SG_ABC1_205\n  batch split: area\n  app names:\n    Pay & transfer: payOrTransfer\n', area, { env: { APPLITOOLS_API_KEY: KEY }, prepare: second });
+    const tests = area.tests.map((test) => test.configuration);
+    const named = (name: string) => tests.filter((c) => c.batch.name === name);
+    const pay = named('SG_ABC1_205_payAndTransfer');
+    const services = named('SG_ABC1_205_services');
+    const outside = named('SG_ABC1_205');
+    add60('area: tests were made (4 + 2 + 1 = 7), each in one of three batches', tests.length === 7 && pay.length === 4 && services.length === 2 && outside.length === 1, json(tests.map((c) => c.batch.name)));
+    add60('area: one batch per area folder, named by the folder, not by the application name', idsOf(pay).length === 1 && idsOf(services).length === 1 && !tests.some((c) => c.batch.name.includes('payOrTransfer')), json(tests.map((c) => `${c.batch.name}/${c.appName}`)));
+    add60('area: sequence name autoExplore_<area in camelCase>', pay.every((c) => c.batch.sequenceName === 'autoExplore_payAndTransfer') && services.every((c) => c.batch.sequenceName === 'autoExplore_services'), json([...new Set(tests.map((c) => c.batch.sequenceName))]));
+    add60('area: two journeys of one area share one batch id', services.length === 2 && idsOf(services).length === 1, json(idsOf(services)));
+    add60('area: different areas have different batch ids', new Set(tests.map((c) => c.batch.id)).size === 3, json(tests.map((c) => c.batch.id)));
+    add60('area: the journey outside an area folder is in a batch named SG_ABC1_205 alone, sequence autoExplore_Web', outside.length === 1 && outside[0]?.appName === 'demoApp' && outside[0].batch.sequenceName === 'autoExplore_Web' && idsOf(outside)[0] !== idsOf(pay)[0], json(outside.map((c) => `${c.batch.name}/${c.batch.sequenceName}/${c.appName}`)));
+
+    // Two area folders that `app names` maps to one application: a batch each with area, one with application.
+    const shared = '  app names:\n    Pay & transfer: oneApp\n    Services: oneApp\n';
+    const both = fakeSdk();
+    await scenario(`  batch name: SG_ABC1_205\n  batch split: area\n${shared}`, both, { env: { APPLITOOLS_API_KEY: KEY }, prepare: second });
+    const mapped = both.tests.map((test) => test.configuration);
+    const oneApp = mapped.filter((c) => c.appName === 'oneApp');
+    add60('area: two areas mapped to one application still get two batches', oneApp.length === 6 && idsOf(oneApp).length === 2 && new Set(oneApp.map((c) => c.batch.name)).size === 2, json(oneApp.map((c) => `${c.batch.name}/${c.appName}`)));
+    const together = fakeSdk();
+    await scenario(`  batch name: SG_ABC1_205\n  batch split: application\n${shared}`, together, { env: { APPLITOOLS_API_KEY: KEY }, prepare: second });
+    const joined = together.tests.map((test) => test.configuration).filter((c) => c.appName === 'oneApp');
+    add60('application: two areas mapped to one application share one batch, SG_ABC1_205_oneApp', joined.length === 6 && idsOf(joined).length === 1 && joined.every((c) => c.batch.name === 'SG_ABC1_205_oneApp'), json(joined.map((c) => c.batch.name)));
   }
 } catch (error) {
   add('the check ran', false, errText(error));

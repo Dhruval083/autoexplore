@@ -1578,6 +1578,43 @@ a habit check in `e2e/habits/applitools.ts` (B-59) runs journeys of two areas wi
 setting on (one batch per application, with the expected names, ids and sequence names) and
 off (one batch for the run, as B-53).
 
+### B-60 One Applitools batch per area: `batch split` (18 Dec 2026)
+
+Two days after B-59 the owner asked to join the batch name with something other than the
+application name, and chose the area: one batch per top menu item, where the flow folder
+would make too many batches. He picked the format `SG_ABC1_205_payAndTransfer`: the area
+folder's words in camelCase, so `_` still separates only the parts of the batch name
+standard (18 Dec 2026).
+
+The yes/no of B-59 became a choice, `applitools: batch split`, with `no` (the default: one
+batch for the run, B-53), `area` and `application` (B-59). With
+`batch name` set:
+
+- `area`: the first journey of each area folder (the first folder under `generated/` or
+  `manual/`) opens the run's batch for that area: name `<batch name>_<area in camelCase>`,
+  sequence `autoExplore_<area in camelCase>`. The area is the same folder the application
+  name comes from, but read as it is on disk, not through `app names`: two areas that map to
+  one application still get a batch each.
+- `application`: as B-59, `<batch name>_<application name>`.
+- A journey outside an area folder (directly in `manual/`, or anywhere else) goes into a
+  batch named `<batch name>` alone, sequence `autoExplore_<platform>`.
+
+The same day the owner asked for `batch split: area` in the sample bank's config and in
+what `init` writes for a new workspace. The setting's default stays `no`, so a config
+without the line behaves as before; while `batch name` is empty, `area` changes nothing.
+
+`batch per application` is no longer a setting. A config that still has it stops with an
+error that says what to write instead (`batch split: application`, or `area`), rather than
+a "did you mean". With `batch name` empty `batch split` does nothing. Application names,
+test names, tags and baselines are unchanged; a batch only groups tests.
+
+Checks: unit checks in `test/config.test.ts` (B-60) read `batch split`, its default, a wrong
+value, and the old `batch per application` line with its message; a unit check in
+`test/applitools.test.ts` (B-60) for `batchAreaPart`. The B-59 habit section of
+`e2e/habits/applitools.ts` now runs `batch split: application`, and a B-60 section runs
+`batch split: area` (one batch per area folder, named and sequenced as above, a journey
+outside an area in `<batch name>` alone) and `no`.
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |

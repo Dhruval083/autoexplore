@@ -33,6 +33,8 @@ applitools:
     Pay & transfer: payOrTransfer
     Wealth: wealth
     Services: services
+  batch name: ''             # empty: one batch per journey. Set, like SG_ABC1_205: batches for the run
+  batch split: area          # with a batch name: one batch per area, like SG_ABC1_205_payAndTransfer (B-60)
   match level: Layout
   accessibility: WCAG 2.1 AA
   save new tests: yes

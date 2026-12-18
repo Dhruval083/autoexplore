@@ -9,7 +9,7 @@ import type { ApplitoolsBrowser, Config, VisualRecord, VisualResult } from '../.
 import { LocalScreenshots } from '../local.js';
 import type { CaptureJourney, CaptureOutcome, CaptureRequest, VisualProvider } from '../provider.js';
 import { ensureKerberos, kerberosLoadProblem, kerberosLoads } from './kerberos.js';
-import { applicationName, areaFolder, batchName, checkBrowsers, environmentName, gridBrowserInfo, TestNames, testProperties } from './names.js';
+import { applicationName, areaFolder, batchAreaPart, batchName, checkBrowsers, environmentName, gridBrowserInfo, TestNames, testProperties } from './names.js';
 import { loadEyesSdk, type EyesConfiguration, type EyesRunner, type EyesSdk, type EyesTestResult } from './sdk.js';
 import { applitoolsSettings, exportProxyAuth, redactor, type ApplitoolsSettings, type SettingsSources } from './settings.js';
 
@@ -83,8 +83,8 @@ export class ApplitoolsScreenshots implements VisualProvider {
   private readonly batches = new Map<string, JourneyBatch>();
   /** The one batch of the whole run, when the config names it (`batch name`, B-53). */
   private runBatch?: EyesConfiguration['batch'];
-  /** With `batch per application`: the run's batch of each application (B-59). */
-  private readonly appBatches = new Map<string, EyesConfiguration['batch']>();
+  /** With `batch split`: the run's batch of each area or application (B-59, B-60). */
+  private readonly splitBatches = new Map<string, EyesConfiguration['batch']>();
   private results: VisualResult[] = [];
   private pending: Array<{ base: Base; result: Promise<VisualResult[]> }> = [];
   /** Hides the key and the addresses from the environment in any error text. */
@@ -195,15 +195,25 @@ export class ApplitoolsScreenshots implements VisualProvider {
     const key = `${journey.id}@${journey.startedAt}`;
     let found = this.batches.get(key);
     if (!found) {
-      const app = applicationName(areaFolder(journey.file, this.options.journeysRoot), this.settings);
+      const area = areaFolder(journey.file, this.options.journeysRoot);
+      const app = applicationName(area, this.settings);
       const named = this.settings.batchName;
+      const split = this.settings.batchSplit;
       let shared: EyesConfiguration['batch'] | undefined;
-      if (named !== '' && this.settings.batchPerApplication) {
-        // A batch name and one batch per application: `<batch name>_<application name>` (B-59).
-        shared = this.appBatches.get(app);
+      if (named !== '' && split !== 'no') {
+        // A batch name and one batch per application, `<batch name>_<application name>` (B-59), or per
+        // area, `<batch name>_<area>` (B-60). A journey outside an area folder: the batch name alone.
+        const part = split === 'application' ? app : area === null ? null : batchAreaPart(area);
+        const key = part ?? '';
+        shared = this.splitBatches.get(key);
         if (!shared) {
-          shared = { id: randomUUID(), name: `${named}_${app}`, sequenceName: `autoExplore_${app}`, startedAt: journey.startedAt };
-          this.appBatches.set(app, shared);
+          shared = {
+            id: randomUUID(),
+            name: part === null ? named : `${named}_${part}`,
+            sequenceName: `autoExplore_${part ?? this.settings.platform}`,
+            startedAt: journey.startedAt,
+          };
+          this.splitBatches.set(key, shared);
         }
       } else if (named !== '') {
         // A batch name in the config: every journey of the run in one batch of that name (B-53).
