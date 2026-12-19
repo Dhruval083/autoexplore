@@ -737,6 +737,17 @@ made here are listed in `docs/DECISIONS.md` as B-33.
 **What the page script finds.** The four sources of 7.3, inside the open dialog or menu if
 there is one, otherwise inside the content area and the shell. Then:
 
+- The content area is `<main>` (or `[role="main"]`), and the page body when there is none.
+  Some apps put a page's title and tabs above `<main>`, in the same page container, with only
+  the chosen tab's content inside `<main>` (B-63). So the page script also reads the page's
+  own part around `<main>`: the outermost ancestor of `<main>` that holds no header or footer
+  of the site (`header`, `footer`, `[role="banner"]`, `[role="contentinfo"]`) outside
+  `<main>`. A nav does not stop it, since a breadcrumb is one, and what is in a nav is read as
+  the shell either way. What is found there belongs to the page, like what is in `<main>`, and
+  comes after it, so the items in `<main>` keep their order and keys. When `<main>` sits right
+  beside the site's header and footer, as in most apps, there is no such part and nothing
+  changes. The screen's name, the error words and the form region still come from `<main>`
+  alone.
 - Fields and their parts are not clicked: text boxes, passwords, one-time password boxes,
   dropdowns, autocompletes, dates, checkboxes, switches, radios, uploads, and any button
   inside a field (a calendar button, a show-password eye, a button that opens the file
@@ -754,7 +765,10 @@ there is one, otherwise inside the content area and the shell. Then:
   navigation bar, menu, tab bar or list box are never a list.
 - The key of an action is its first text-free target; when that is only a place, the label
   is added, and an item of a list is keyed by the list. Top menu items are keyed by kind,
-  where they lead and label. The state fingerprint uses the keys without any label (B-33).
+  where they lead and label. The state fingerprint uses the keys without any label (B-33),
+  and which tab is chosen (`aria-selected` or `Mui-selected`): two tabs can show cards of the
+  same shape, and without it the second tab looked like "no change" and its buttons were
+  tried from the first tab (B-63).
 
 **Do-not-click.** From the seed: a label (compared without regard to case and spacing), a
 `route:` (a link to that address, and any click that lands there counts as ending the

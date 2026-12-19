@@ -112,6 +112,15 @@ export const flows: FlowDef[] = [
       'Each of the three document titles is a link with no address and no test id. Its click opens a PDF in a new tab and marks it Read. Continue turns on once all three are read (B-61).',
   },
   {
+    id: 'bond-portfolio-subscribe',
+    name: 'Subscribe to a bond from the Subscribe tab',
+    area: 'wealth',
+    path: ['dashboard', 'wealthHome', 'bondPortfolio', 'bondSubscribed'],
+    otp: false,
+    notes:
+      "The page's title and its Portfolio, Subscribe and Redeem tabs sit above the page's own `<main>`; only the chosen tab's bonds are inside it, like the real app (B-63). The tabs have no test id. Subscribe is on the Subscribe tab only; View transactions on the Portfolio tab leads to Bond transactions.",
+  },
+  {
     id: 'notifications-save',
     name: 'Manage notifications',
     area: 'services',

@@ -505,7 +505,9 @@ function groundTruth(): { pages: string[]; overlays: Map<string, number>; white:
   const overlays = new Map<string, number>();
   for (const row of reachable.filter((entry) => entry.kind === 'dialog')) overlays.set(row.address, (overlays.get(row.address) ?? 0) + 1);
   const white = reachable.filter((row) => row.kind.startsWith('white')).map((row) => row.address);
-  expectEqual([pages.length, Array.from(overlays.values()).reduce((a, b) => a + b, 0), white.length], [19, 4, 12], 'GROUND_TRUTH.md must list 19 pages, 4 dialogs and menus and 12 white pages reachable without a form');
+  // 21 pages: 19 before B-63 plus Bond portfolio and Bond transactions. Subscription received
+  // (bond portfolio) is the end of a flow, behind its Subscribe request, like Ready to subscribe.
+  expectEqual([pages.length, Array.from(overlays.values()).reduce((a, b) => a + b, 0), white.length], [21, 4, 12], 'GROUND_TRUTH.md must list 21 pages, 4 dialogs and menus and 12 white pages reachable without a form');
   return { pages, overlays, white, rows };
 }
 
@@ -539,7 +541,8 @@ function truthJourneys(): Array<{ name: string; screens: string[]; count: number
     if (cells.length < 8 || cells[1] === 'Journey' || cells[1]?.startsWith('---')) continue;
     found.push({ name: cells[1] ?? '', screens: (cells[3] ?? '').split('→').map((name) => name.trim()), count: Number(cells[5]) });
   }
-  expectEqual(found.reduce((sum, journey) => sum + journey.count, 0), 27, 'GROUND_TRUTH.md must list 27 positive journeys, variants counted');
+  // 28 positive journeys: 27 before B-63 plus Subscribe to a bond from the Subscribe tab.
+  expectEqual(found.reduce((sum, journey) => sum + journey.count, 0), 28, 'GROUND_TRUTH.md must list 28 positive journeys, variants counted');
   return found;
 }
 
@@ -1691,8 +1694,9 @@ const checks: Check[] = [
         found += Math.min(matching, entry.count);
         if (matching < entry.count) short.push(`${entry.names.join(' / ')}: ${matching} of ${entry.count}`);
       }
-      expect(found / 27 >= 0.9, `journeys must be written for at least 90% of the 27 positive journeys; ${found} were. Short: ${short.join('; ')}`);
-      notes.push(`${found} of 27 positive journeys written${short.length > 0 ? ` (short: ${short.join('; ')})` : ''}; ${written.length} journeys in all, none unverified`);
+      // B-63: 28 positive journeys now, one more than before.
+      expect(found / 28 >= 0.9, `journeys must be written for at least 90% of the 28 positive journeys; ${found} were. Short: ${short.join('; ')}`);
+      notes.push(`${found} of 28 positive journeys written${short.length > 0 ? ` (short: ${short.join('; ')})` : ''}; ${written.length} journeys in all, none unverified`);
 
       const lint = await cli(workspace, ['lint', 'journeys/generated']);
       expectEqual(lint.code, 0, `lint must find nothing wrong in the written journeys:\n${lint.out}`);
@@ -1939,7 +1943,63 @@ const checks: Check[] = [
       return [`recorded ${steps.length} steps with the three clicks (${clicks.map((step) => step.targets[0]?.target.raw).join(', ')}); replays with a remark on each, no warning`, `explore --area Wealth wrote a journey through Continue to /savingsBondsReady with the three clicks`];
     },
   },
+  {
+    id: 'AG',
+    title: "B-63: explore --area Wealth reaches Subscription received of Bond portfolio by its Subscribe tab, which sits above the page's <main>; the coverage report lists it and the journey it wrote replays",
+    language: 'en',
+    run: async () => {
+      const notes: string[] = [];
+      await exploreBondPortfolio(notes);
+      return notes;
+    },
+  },
+  {
+    id: 'AGZ',
+    title: 'B-63: the journey that AG wrote to Subscription received through the Subscribe tab replays with the sample bank in Chinese (explore itself needs the English menu words of "entry points", so it is not run in Chinese)',
+    language: 'zh',
+    run: async () => {
+      expect(bondPortfolioJourney !== undefined, 'AGZ replays the journey that AG wrote: run it as "AG AGZ"');
+      const { workspace, file } = bondPortfolioJourney as { workspace: string; file: string };
+      const replay = await cli(workspace, ['run', file, '--headless']);
+      expectEqual(replay.code, 0, `the journey must replay in Chinese:\n${replay.out}`);
+      expectAllPassed(recordOf(workspace, replay.out), 1, 'replay of the bond portfolio journey in Chinese');
+      return [`${file} replays with the sample bank in Chinese`];
+    },
+  },
 ];
+
+/**
+ * B-63: explore --area Wealth on the sample bank reaches "Subscription received" of the Bond
+ * portfolio page by its Subscribe tab (the tabs sit above the page's own <main>), lists it in the
+ * coverage report, and the journey it wrote replays. Used in both languages.
+ */
+/** The workspace and journey file that check AG wrote, for AGZ to replay with the sample bank in Chinese. */
+let bondPortfolioJourney: { workspace: string; file: string } | undefined;
+
+async function exploreBondPortfolio(notes: string[]): Promise<void> {
+  const area = newWorkspace('explore-bond-portfolio');
+  const explore = await cli(area, ['explore', '--headless', '--area', 'Wealth']);
+  expectEqual(explore.code, 0, `explore --area Wealth must answer 0:\n${explore.out}`);
+  const crawl = crawlOf(area);
+  const routes = Object.values(crawl.screens).map((screen) => screen.route);
+  expect(routes.includes('/bondPortfolio/subscribed'), `the crawl must reach /bondPortfolio/subscribed; found: ${routes.join(', ')}`);
+  expect(routes.includes('/bondPortfolio/transactions'), 'the crawl must also reach /bondPortfolio/transactions from the Portfolio tab');
+  const coverage = readFileSync(path.join(area, 'reports', 'coverage.md'), 'utf8');
+  expectIncludes(coverage, '/bondPortfolio/subscribed', 'the coverage report must list the Subscription received screen');
+  const written = filesUnder(path.join(area, 'journeys', 'generated')).filter((file) => file.endsWith('.yaml') && !/[\\/]_(retired|unverified|errors)[\\/]/.test(file));
+  const file = written.find((one) => readFileSync(one, 'utf8').includes('route: /bondPortfolio/subscribed'));
+  expect(file !== undefined, `a journey must end on /bondPortfolio/subscribed; written: ${written.join(', ')}`);
+  const text = readFileSync(file as string, 'utf8');
+  const steps = stepsIn(text, 'the bond portfolio journey');
+  const tabAt = steps.findIndex((step) => step.command === 'click' && step.targets.some((entry) => entry.target.raw.startsWith('tab[')));
+  const lastClick = steps.map((step) => step.command).lastIndexOf('click');
+  expect(tabAt >= 0 && tabAt < lastClick, `the journey must click a tab before the Subscribe button:\n${text}`);
+  bondPortfolioJourney = { workspace: area, file: path.relative(area, file as string) };
+  const replay = await cli(area, ['run', path.relative(area, file as string), '--headless']);
+  expectEqual(replay.code, 0, `the journey must replay:\n${replay.out}`);
+  expectAllPassed(recordOf(area, replay.out), 1, 'replay of the bond portfolio journey');
+  notes.push(`explore --area Wealth reached /bondPortfolio/subscribed by the Subscribe tab; coverage lists it; ${path.relative(area, file as string)} replays`);
+}
 
 // ---------------------------------------------------------------- running them
 

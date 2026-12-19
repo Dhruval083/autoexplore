@@ -13,8 +13,10 @@ interface WealthCard {
 }
 
 /**
- * Seven cards. Contribute to SRS and Savings bonds lead to pages with mock data; the other five
- * are white. Savings bonds has documents to open before Continue (DECISIONS B-61).
+ * Eight cards. Contribute to SRS, Savings bonds and Bond portfolio lead to pages with mock data;
+ * the other five are white. Savings bonds has documents to open before Continue (DECISIONS
+ * B-61). Bond portfolio has its tabs above its own `<main>` (B-63); it is last, so the places of
+ * the cards before it stay as they were.
  */
 const cards: WealthCard[] = [
   { label: 'wealth.srs', description: 'wealth.srs.text', to: '/contributeToSRS', testId: 'wealth-srs' },
@@ -24,6 +26,7 @@ const cards: WealthCard[] = [
   { label: 'wealth.insurance', description: 'wealth.insurance.text', to: '/insuranceHome', variant: 'button' },
   { label: 'wealth.gold', description: 'wealth.gold.text', to: '/goldSilver' },
   { label: 'wealth.robo', description: 'wealth.robo.text', to: '/roboInvest', testId: 'wealth-robo' },
+  { label: 'wealth.portfolio', description: 'wealth.portfolio.text', to: '/bondPortfolio' },
 ];
 
 /** Wealth is the slow area: its first visit takes about 2.5 seconds, with its own loader. */

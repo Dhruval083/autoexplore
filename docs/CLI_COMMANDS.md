@@ -366,6 +366,10 @@ and where it led. Those lines show the app's text, like the output of `record`.
   address that the app's code answers is clicked like a button; a tab it opens is closed at
   once. On a screen whose main button is off and that has no field, it opens each such link
   first, like documents before Continue (B-61).
+- It reads what is in the page's `<main>` and, when the page puts its title and tabs above
+  `<main>` in the same page container, those too. It clicks each tab, and each tab is a state
+  of its own, so it goes on to the buttons the tab shows (B-63). A crawl saved before B-63 is
+  best started again with `--fresh`.
 - It fills forms and presses their main button, and clicks every other enabled button it
   meets, Save and Delete in a dialog included. Put anything that must never be clicked on
   the app you test into the do-not-click list of `explore.seed.yaml`.

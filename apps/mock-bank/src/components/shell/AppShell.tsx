@@ -38,6 +38,11 @@ function areaOf(pathname: string): Area | undefined {
   return screens.find((screen) => screen.kind !== 'dialog' && screen.path === pathname)?.area;
 }
 
+/** True when the page draws its own `<main>` (DECISIONS B-63). */
+function hasOwnMain(pathname: string): boolean {
+  return screens.some((screen) => screen.kind === 'page' && screen.path === pathname && screen.ownMain === true);
+}
+
 /**
  * The frame around every page after login: top menu, page area, footer.
  * White pages are rendered outside this shell, so they are completely white.
@@ -83,7 +88,8 @@ export function AppShell() {
         </Toolbar>
       </AppBar>
 
-      <Box component="main" sx={{ flex: 1, bgcolor: pageBackground }}>
+      {/* A page with its own <main> gets a plain box here, so the page has only one <main>. */}
+      <Box component={hasOwnMain(pathname) ? 'div' : 'main'} sx={{ flex: 1, bgcolor: pageBackground }}>
         <Container maxWidth="lg" sx={{ py: 4 }}>
           <Suspense key={boundaryKey} fallback={<PageLoader area={loadingArea} />}>
             <Outlet />

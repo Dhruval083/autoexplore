@@ -31,6 +31,8 @@ export interface FoundItem {
   primary: boolean;
   /** For a text field: what it allows, with no text. Part of a dialog's identity. */
   limits?: string;
+  /** True for the chosen tab: part of the state, so a tab that shows cards like another tab's is a state of its own (B-63). */
+  selected?: boolean;
 }
 
 export interface Observation {
@@ -105,6 +107,7 @@ export function observe(look: PageLook, writeFallbacks: 'when weak' | 'always'):
       list,
       primary: item.primary,
       ...(item.limits !== undefined ? { limits: item.limits } : {}),
+      ...(item.selected ? { selected: true } : {}),
     };
   });
 
@@ -113,7 +116,8 @@ export function observe(look: PageLook, writeFallbacks: 'when weak' | 'always'):
   // In a dialog, what a text field allows is part of its identity: one dialog component opened
   // by several buttons (edit the mobile number, the email address) differs only there (B-40).
   const keyOf = (item: FoundItem): string => (look.overlay && item.limits !== undefined ? `${item.textFreeKey} {${item.limits}}` : item.textFreeKey);
-  const entries = Array.from(new Set(content.map((item) => `${item.region}:${item.kind}:${keyOf(item)}`))).sort();
+  // Which tab is chosen is part of the state: two tabs can show cards of the same shape (B-63).
+  const entries = Array.from(new Set(content.map((item) => `${item.region}:${item.kind}:${keyOf(item)}${item.selected ? ' (chosen)' : ''}`))).sort();
   // An error screen is never the same state as the working screen. Only its kind counts, no
   // text, and states without an error keep the ids they had before B-49.
   const error = look.error ?? null;

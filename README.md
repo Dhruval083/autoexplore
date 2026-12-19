@@ -373,6 +373,11 @@ other enabled button, Save and Delete in a dialog included, and links with no ad
 the app's code answers, so put anything that must never be clicked into `do not click` in the
 seed. A tab the app opens anyway, such as a document, is closed at once (B-61).
 
+Tabs are clicked too, also when a page puts its title and tabs above its `<main>` and only
+the chosen tab's content inside it; each tab is explored on its own (B-63). The sample bank
+has such a page: Wealth, then Bond portfolio. A crawl saved before this change is best
+started again with `--fresh` rather than `--resume`.
+
 Exit code 0 when the crawl finished or stopped at its budget or a limit, 1 when it could not
 start (the login failed), 2 for a wrong use, 130 after Ctrl+C.
 

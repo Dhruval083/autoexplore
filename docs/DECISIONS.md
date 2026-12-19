@@ -1730,6 +1730,55 @@ leads nowhere, and doctor must report a Login problem with no second try and sen
 login attempt. Without the fix, 8 of the 16 unit tests and 4 of the 8 habit checks fail; the
 others check that the second try is not made where it must not be, so they pass either way.
 
+### B-63 Explore reads the tabs above a page's `<main>` (18 Dec 2026)
+
+On the owner's bank, a bonds page under Services has a page title and three tabs
+(Portfolio, Subscribe, Redeem) above the page's `<main>`. Only the chosen tab's bond cards are
+inside `<main>`. `explore` clicked the cards of the first tab and never the tabs, so it never
+reached Subscribe. Raising `steps per journey` did not help. The page script read only
+`<main>` and the header, nav and footer, so the tabs were never seen. Record and run were not
+affected: they look at the whole page.
+
+Decision:
+- The page script also reads the page's own part around `<main>`: the outermost ancestor of
+  `<main>` that holds no header or footer of the site outside `<main>`. A nav does not stop
+  it, because a breadcrumb is a nav, and what is in a nav is still read as the shell. What is
+  found there belongs to the page and comes after the items of `<main>`, so their order and
+  keys stay the same. Pages whose `<main>` sits right beside the site's header and footer, as
+  in most apps and all of the sample bank's other pages, read exactly as before.
+- Which tab is chosen is now part of a state's fingerprint. A trial crawl on the sample bank
+  showed why: its Subscribe tab shows cards of the same shape as Portfolio, so the click on
+  Subscribe looked like "no change", and the Subscribe buttons were then tried from the
+  Portfolio tab, where the same place holds View transactions. With the chosen tab in the
+  fingerprint, the Subscribe tab is a state of its own, and its way includes the tab click.
+  State ids of screens with tabs change, so a crawl saved before this fix should be started
+  again with `--fresh` rather than resumed.
+- The screen's name, the error words and the region of a form still come from `<main>` alone.
+  Not done: an error message or a form above `<main>`.
+- The sample bank gets a Bond portfolio page, the last card under Wealth: its breadcrumb,
+  title and tabs (no test ids) sit above its own `<main>`, and only the chosen tab's bonds are
+  inside. View transactions on Portfolio leads to Bond transactions; Subscribe is only on the
+  Subscribe tab and leads to Subscription received; Redeem shows a line of text. Being last,
+  it moves no other card. Subscription received is the end of a flow, behind its Subscribe
+  request with no fields, like Ready to subscribe after Continue (B-61).
+
+Checks: four unit tests in `test/explorer.test.ts` (B-63) show that two looks that differ only
+in the chosen tab have different state ids and the same screen id, and that a look with no
+chosen tab keeps its state id whether or not its tabs carry the new field. A habit,
+`e2e/habits/tabs-above-main.ts`, runs a real crawl on a tiny app with a header, a footer and a
+page container whose breadcrumb, title and three tabs sit above `<main>`, where the first two
+tabs show cards of the same shape: the crawl clicks all three tabs, reaches the page behind
+the second tab's button, and writes a journey with the tab click before the button that
+replays clean; a page whose `<main>` sits beside the header and footer reads as before, and a
+stray button outside the page container is not read. Exit check AG runs `explore --area
+Wealth` on the sample bank: it reaches Subscription received through the Subscribe tab, the
+coverage report lists it, and the journey it wrote replays; AGZ replays that journey with the
+sample bank in Chinese. The sample bank's smoke test opens Bond portfolio, clicks the Subscribe
+tab and a Subscribe button and sees the result page, in both languages. The exit checks now
+count 21 pages reachable without a form and 28 positive journeys. Without the read around
+`<main>` the habit and AG fail; without the chosen tab in the state id two of the unit tests,
+the habit's journey checks and AG fail.
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |

@@ -474,6 +474,26 @@ async function runLanguage(page: Page, language: Language): Promise<void> {
     await page.waitForURL('**/savingsBondsReady');
   });
 
+  await step('bond portfolio: the Subscribe tab above main has the Subscribe buttons (B-63)', async () => {
+    await login(page, language);
+    await openWealth(page);
+    await page.locator('.DemoCard').nth(6).click(); // the insurance card is a button, so Bond portfolio is the seventh DemoCard
+    await page.waitForURL('**/bondPortfolio');
+    const tabs = page.locator('[role="tab"]');
+    await tabs.first().waitFor();
+    assert.equal(await tabs.count(), 3, 'three tabs');
+    assert.equal(await page.locator('main [role="tab"]').count(), 0, 'the tabs are above main, not inside it');
+    assert.equal(await tabs.first().getAttribute('aria-selected'), 'true', 'Portfolio is chosen first');
+    // On Portfolio the icon button leads to the transactions, so the Subscribe buttons are only on the other tab.
+    await tabs.nth(1).click();
+    assert.equal(await tabs.nth(1).getAttribute('aria-selected'), 'true', 'Subscribe is chosen');
+    const buttons = page.locator('main .MuiIconButton-root');
+    assert.equal(await buttons.count(), 2, 'two Subscribe buttons');
+    await buttons.first().click();
+    await page.waitForURL('**/bondPortfolio/subscribed');
+    await page.waitForSelector('main');
+  });
+
   await step('a white page shows nothing at all', async () => {
     await login(page, language);
     await openWealth(page);

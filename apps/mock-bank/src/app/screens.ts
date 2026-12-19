@@ -26,6 +26,11 @@ export interface ScreenDef {
   behindForm: boolean;
   /** White pages only. "empty" renders nothing; "error" fails while rendering, like a remote that did not load. */
   white?: 'empty' | 'error';
+  /**
+   * The page draws its own `<main>`, around part of what it shows only: its title and tabs sit
+   * above it, like the real app's (DECISIONS B-63). The shell's page area is then a plain box.
+   */
+  ownMain?: boolean;
 }
 
 const page = (id: string, path: string, area: Area, name: string, reachedBy: string, behindForm = false): ScreenDef => ({
@@ -108,6 +113,10 @@ export const screens: ScreenDef[] = [
   page('srsAck', '/investmentsAcknowledgement', 'wealth', 'Submitted (SRS)', 'Confirm on the SRS review screen', true),
   page('bondDocuments', '/savingsBonds', 'wealth', 'Read these before you continue', 'Savings bonds card on Wealth'),
   page('bondReady', '/savingsBondsReady', 'wealth', 'Ready to subscribe (savings bonds)', 'Continue on Read these before you continue, once all three documents are open', true),
+  { ...page('bondPortfolio', '/bondPortfolio', 'wealth', 'Bond portfolio', 'Bond portfolio card on Wealth'), ownMain: true },
+  page('bondTransactions', '/bondPortfolio/transactions', 'wealth', 'Bond transactions', 'View transactions on a bond in the Portfolio tab of Bond portfolio'),
+  // Subscribe sends a request with no fields, like Continue before bondReady: the page is the end of a flow.
+  page('bondSubscribed', '/bondPortfolio/subscribed', 'wealth', 'Subscription received (bond portfolio)', 'Subscribe on a bond in the Subscribe tab of Bond portfolio', true),
   white('unitTrusts', '/unitTrusts', 'wealth', 'Unit trusts', 'Unit trusts card on Wealth'),
   white('fixedDeposits', '/fixedDeposits', 'wealth', 'Fixed deposits', 'Fixed deposits card on Wealth'),
   white('insuranceHome', '/insuranceHome', 'wealth', 'Insurance', 'Insurance card on Wealth', 'error'),

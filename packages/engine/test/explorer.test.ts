@@ -38,6 +38,7 @@ interface ItemOptions {
   list?: PageItem['list'];
   limits?: string;
   primary?: boolean;
+  selected?: boolean;
 }
 
 /** One element as the page script reports it. */
@@ -54,6 +55,7 @@ function item(kind: Kind, label: string, targets: string[], more: ItemOptions = 
     link: more.link ?? null,
     list: more.list ?? null,
     ...(more.limits !== undefined ? { limits: more.limits } : {}),
+    ...(more.selected !== undefined ? { selected: more.selected } : {}),
   };
 }
 
@@ -790,5 +792,43 @@ describe('B-49 coverage of error screens', () => {
     expect(text).toContain('| /blank | Blank |');
     expect(text).toContain('| Error screens, white pages included | 2 |');
     expect(numbersLine(crawl)).toContain('2 error screens, white pages included');
+  });
+});
+
+describe('B-63 the chosen tab is part of the state', () => {
+  const tabs = (chosen: number | null, explicit = false): PageItem[] =>
+    ['Portfolio', 'Subscribe', 'Redeem'].map((label, at) =>
+      item('tab', label, [`main > tab[${at + 1}]`], chosen === at ? { selected: true } : explicit ? { selected: undefined } : {}),
+    );
+  const card = item('card', 'Bond', ['main > card[1]']);
+
+  it('B-63 two looks that differ only in the chosen tab have different states and the same screen', () => {
+    const first = observe(look('/bondPortfolio', [...MENU, ...tabs(0), card]), 'when weak');
+    const second = observe(look('/bondPortfolio', [...MENU, ...tabs(1), card]), 'when weak');
+    expect(second.stateId).not.toBe(first.stateId);
+    expect(second.screenId).toBe(first.screenId);
+  });
+
+  it('B-63 a look with no chosen tab has the same state whether or not the tabs carry selected', () => {
+    const plain = observe(look('/bondPortfolio', [...MENU, ...tabs(null), card]), 'when weak');
+    const explicit = observe(look('/bondPortfolio', [...MENU, ...tabs(null, true), card]), 'when weak');
+    const falsy = observe(look('/bondPortfolio', [...MENU, ...tabs(null).map((one) => ({ ...one, selected: false })), card]), 'when weak');
+    expect(explicit.stateId).toBe(plain.stateId);
+    expect(falsy.stateId).toBe(plain.stateId);
+  });
+
+  it('B-63 a chosen tab changes the state compared with no chosen tab', () => {
+    const none = observe(look('/bondPortfolio', [...MENU, ...tabs(null), card]), 'when weak');
+    const chosen = observe(look('/bondPortfolio', [...MENU, ...tabs(0), card]), 'when weak');
+    expect(chosen.stateId).not.toBe(none.stateId);
+  });
+
+  it('B-63 a look with no tabs is stable and the same with the menu or without it', () => {
+    const a = observe(homeLook(), 'when weak');
+    const b = observe(homeLook(), 'when weak');
+    expect(b.stateId).toBe(a.stateId);
+    const bare = observe(look('/accountsDashboard', [item('card', 'Savings', ['testid=account-card'], { list: { size: 3, index: 0 } }), item('chip', 'Deposits', ['main > chip[2]'])]), 'when weak');
+    expect(bare.stateId).toBe(a.stateId);
+    expect(a.items.every((one) => one.selected === undefined || one.selected === false)).toBe(true);
   });
 });

@@ -11,10 +11,10 @@ is compared with the lists below.
 
 | What | Count |
 | --- | --- |
-| Screens with content (pages) | 36 |
+| Screens with content (pages) | 39 |
 | White pages (no mock data) | 12 |
 | Dialogs and menus | 5 |
-| Positive journeys (every variant counted) | 27 |
+| Positive journeys (every variant counted) | 28 |
 | White-page journeys (reach the page and record it) | 12 |
 | Negative cases on single fields (bad value × screen) | 62 |
 | Rules across fields | 17 |
@@ -81,6 +81,9 @@ has to be filled in and submitted on the way there.
 | Submitted (SRS) | `/investmentsAcknowledgement` | page | Confirm on the SRS review screen | yes |
 | Read these before you continue | `/savingsBonds` | page | Savings bonds card on Wealth | no |
 | Ready to subscribe (savings bonds) | `/savingsBondsReady` | page | Continue on Read these before you continue, once all three documents are open | yes |
+| Bond portfolio | `/bondPortfolio` | page | Bond portfolio card on Wealth | no |
+| Bond transactions | `/bondPortfolio/transactions` | page | View transactions on a bond in the Portfolio tab of Bond portfolio | no |
+| Subscription received (bond portfolio) | `/bondPortfolio/subscribed` | page | Subscribe on a bond in the Subscribe tab of Bond portfolio | yes |
 | Unit trusts | `/unitTrusts` | white (empty) | Unit trusts card on Wealth | no |
 | Fixed deposits | `/fixedDeposits` | white (empty) | Fixed deposits card on Wealth | no |
 | Insurance | `/insuranceHome` | white (error) | Insurance card on Wealth | no |
@@ -126,6 +129,7 @@ Every journey starts after login, on the accounts dashboard.
 | Delete a saved payee | Pay & transfer | Accounts dashboard → Pay & transfer → Payee options menu → Delete payee? → Pay & transfer | none | 1 | no | A soft delete: the payee is back after the next login. |
 | Contribute to SRS | Wealth | Accounts dashboard → Wealth → Contribute to SRS Account (information) → Contribute to SRS Account (form) → Review and confirm (SRS) → Submitted (SRS) | none | 1 | no | Wealth is the slow area: about 2.5 seconds on its first visit, with its own loader. |
 | Open the savings bond documents | Wealth | Accounts dashboard → Wealth → Read these before you continue → Ready to subscribe (savings bonds) | none | 1 | no | Each of the three document titles is a link with no address and no test id. Its click opens a PDF in a new tab and marks it Read. Continue turns on once all three are read (B-61). |
+| Subscribe to a bond from the Subscribe tab | Wealth | Accounts dashboard → Wealth → Bond portfolio → Subscription received (bond portfolio) | none | 1 | no | The page's title and its Portfolio, Subscribe and Redeem tabs sit above the page's own `<main>`; only the chosen tab's bonds are inside it, like the real app (B-63). The tabs have no test id. Subscribe is on the Subscribe tab only; View transactions on the Portfolio tab leads to Bond transactions. |
 | Manage notifications | Services | Accounts dashboard → Services → Manage notifications | Bill payments; Fund transfers; Card transactions | 3 | no | Each section is an accordion that is closed at first. A success message appears after Save. |
 | Change password | Services | Accounts dashboard → Services → Change password | none | 1 | no | A success message appears after Save. The demo password itself never changes. |
 | Upload a document | Services | Accounts dashboard → Services → Upload a document | none | 1 | no | The file input is hidden inside the "Choose file" button. A success message with a reference number appears. |

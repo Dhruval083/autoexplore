@@ -26,6 +26,8 @@ export interface PageItem {
   primary: boolean;
   /** For a text field: what it allows, with no text (type, keyboard, lengths, lines). Tells look-alike dialogs apart (7.13). */
   limits?: string;
+  /** True for the chosen tab. Which tab is chosen is part of the state (B-63). Left out when false. */
+  selected?: boolean;
 }
 
 /**
@@ -65,6 +67,8 @@ export function discoverMain(): void {
   };
 
   const SHELL = 'header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]';
+  /** The frame of the site around every page: its header and footer (B-63). A nav is not, since a breadcrumb is one. */
+  const SITE_FRAME = 'header, footer, [role="banner"], [role="contentinfo"]';
   const FIELD_KINDS = new Set(['textbox', 'password', 'otp', 'autocomplete', 'date', 'select', 'checkbox', 'switch', 'radio', 'upload']);
   const FIELD_ROOT = '.MuiFormControl-root, .MuiTextField-root, .MuiInputBase-root, .MuiAutocomplete-root, .MuiInputAdornment-root';
   const LIST_ITEM = 'tr, li, [role="row"], [role="listitem"]';
@@ -159,6 +163,23 @@ export function discoverMain(): void {
       return null;
     }
     return null;
+  }
+
+  /**
+   * The page's own part around `<main>` (B-63). Some apps put a page's title and tabs above
+   * `<main>`, in the same page container, and only the chosen tab's content in `<main>`. That
+   * container is the outermost ancestor of `<main>` that holds no header or footer of the site
+   * outside `<main>`. Navs, such as a breadcrumb, do not stop it: what is in a nav is read as
+   * the shell either way. Null when `<main>` sits right beside the site's header and footer, as
+   * in most apps.
+   */
+  function pageAround(root: Element): Element | null {
+    let around: Element | null = null;
+    for (let node = root.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      if (Array.from(node.querySelectorAll(SITE_FRAME)).some((part) => !root.contains(part))) break;
+      around = node;
+    }
+    return around;
   }
 
   function covered(element: Element): boolean {
@@ -326,6 +347,10 @@ export function discoverMain(): void {
       scopes.push({ element: overlay.element, region: 'overlay' });
     } else {
       scopes.push({ element: root, region: 'main' });
+      // What the page shows around `<main>`, such as its tabs, is the page's own too (B-63). It
+      // comes after `<main>`, so the items in `<main>` keep their order and keys.
+      const around = root === document.body ? null : pageAround(root);
+      if (around) scopes.push({ element: around, region: 'main' });
       // The outermost header, nav and footer parts outside the content. A page with no main
       // part has the whole body as its content: its header and menu are still the shell.
       for (const shell of Array.from(document.querySelectorAll(SHELL))) {
@@ -342,6 +367,8 @@ export function discoverMain(): void {
       const candidates = Array.from(scope.element.querySelectorAll('*'));
       for (const element of candidates) {
         if (taken.has(element)) continue;
+        // The part around `<main>` leaves out `<main>` itself, which was read first (B-63).
+        if (scope.element !== root && scope.region === 'main' && root.contains(element)) continue;
         if (scope.region === 'main' && element.closest(SHELL) && element.closest(SHELL) !== scope.element && root !== document.body) continue;
         if (scope.region === 'main' && root === document.body && element.closest(SHELL)) continue;
         const kind = tools.kindOf(element);
@@ -380,6 +407,7 @@ export function discoverMain(): void {
           list: listNote,
           primary: !field && kind === 'button' && isPrimary(element),
           ...(kind === 'textbox' && limitsOf(element) !== null ? { limits: limitsOf(element) as string } : {}),
+          ...(kind === 'tab' && (element.getAttribute('aria-selected') === 'true' || element.classList.contains('Mui-selected')) ? { selected: true } : {}),
         });
       }
     }
