@@ -1966,6 +1966,37 @@ const checks: Check[] = [
       return [`${file} replays with the sample bank in Chinese`];
     },
   },
+  {
+    id: 'AH',
+    title: 'B-64: explore --area Accounts, the area whose menu item leads to the page after login, explores the home page and writes journeys under accounts/ that replay',
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('explore-area-is-home');
+      // --max-journeys keeps the check short: the whole area takes several minutes.
+      const explore = await cli(workspace, ['explore', '--headless', '--area', 'Accounts', '--max-journeys', '1']);
+      expectEqual(explore.code, 0, `B-64: explore --area Accounts must answer 0:\n${explore.out}`);
+      expectIncludes(explore.out, 'the top menu item "Accounts" leads to the home page, so the home page is part of the area', 'B-64: the crawl must say that home is part of the area');
+      const clicks = crawlOf(workspace).counters.actions;
+      expect(clicks > 1, `B-64: the crawl must click more than once, it clicked ${clicks} time(s):\n${explore.out}`);
+      const log = actionLogOf(workspace);
+      expect(log.some((line) => line.screen === 'page:/accountsDashboard' && line.action.endsWith('"Deposits"')), `B-64: the Deposits tab of the home page must be clicked; clicks: ${log.map((line) => `${line.screen}: ${line.action}`).join(', ')}`);
+      const coverage = readFileSync(path.join(workspace, 'reports', 'coverage.md'), 'utf8');
+      const listed = coverage.split('\n### Accounts\n')[1]?.split(/\n##/)[0] ?? '';
+      expectIncludes(listed, '/accountsDashboard', 'B-64: the coverage report must list the home page under Accounts');
+      const generated = path.join(workspace, 'journeys', 'generated');
+      const written = filesUnder(generated)
+        .filter((file) => file.endsWith('.yaml'))
+        .map((file) => path.relative(generated, file).split(path.sep).join('/'))
+        .filter((file) => !file.startsWith('_'));
+      expect(written.some((file) => file.startsWith('accounts/')), `B-64: a journey must be written under generated/accounts/; written: ${written.join(', ') || '(none)'}`);
+      expectEqual(written.filter((file) => !file.startsWith('accounts/')), [], 'B-64: every journey of this crawl starts on the home page, so it belongs to accounts/');
+      const replay = await cli(workspace, ['run', 'journeys/generated/accounts', '--headless']);
+      expectEqual(replay.code, 0, `B-64: the journeys under accounts/ must replay:\n${replay.out}`);
+      const count = written.filter((file) => file.startsWith('accounts/')).length;
+      expectAllPassed(recordOf(workspace, replay.out), count, 'B-64: replay of the accounts journeys');
+      return [`B-64: ${clicks} clicks, the Deposits tab among them; ${count} journey(s) under accounts/ replay`];
+    },
+  },
 ];
 
 /**

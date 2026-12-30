@@ -18,7 +18,7 @@ import { observe, routePattern, type FoundItem } from '../src/explorer/graph/fin
 import { nearestState, openActions, pickNext } from '../src/explorer/graph/frontier.js';
 import { emptyCrawl, ERROR_KIND_WORDS, pathText, samePath, SHELL_SCREEN, type CrawlState, type ErrorMark, type PathStep } from '../src/explorer/graph/model.js';
 import { appendLog, crawlFiles, loadCrawl, readLog, repairLog, saveCrawl, setAside } from '../src/explorer/graph/store.js';
-import { areaOf, formOf, isSubsequence, leadsNowhere, recordState, type UpdateOptions } from '../src/explorer/graph/update.js';
+import { areaOf, formOf, isSubsequence, leadsNowhere, noteAreaAtHome, recordState, type UpdateOptions } from '../src/explorer/graph/update.js';
 
 // ---------------------------------------------------------------- helpers
 
@@ -457,6 +457,106 @@ describe('recording what the crawl saw', () => {
     const statuses = Object.fromEntries(Object.values(crawl.screens[SHELL_SCREEN]!.actions).map((action) => [action.label, action.status]));
     expect(statuses).toEqual({ Accounts: 'outside area', 'Pay & transfer': 'outside area', Wealth: 'untried' });
     expect(Object.values(home.screen.actions).every((action) => action.status === 'outside area')).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------- the area that is the home page
+
+describe('B-64 an area whose menu item leads to the home page', () => {
+  /** An area crawl that has seen the home screen. The entry points spell the area "Accounts". */
+  function areaCrawl(area: string | null = 'accounts', extra: PageItem[] = []) {
+    const crawl = emptyCrawl(area);
+    const options: UpdateOptions = { ...OPTIONS, area };
+    const home = recordState(crawl, observe(look('/accountsDashboard', [...homeLook().items, ...extra]), 'when weak'), 'Good morning, Alex', [], options);
+    crawl.home = home.state.id;
+    const shell = crawl.screens[SHELL_SCREEN]!;
+    return { crawl, options, home, shell };
+  }
+  const statuses = (actions: Record<string, { label: string; status: string }>): Record<string, string> => Object.fromEntries(Object.values(actions).map((action) => [action.label, action.status]));
+
+  it('B-64 noteAreaAtHome puts the home actions back to be tried and gives home the area as the entry points spell it', () => {
+    const { crawl, home, shell } = areaCrawl();
+    expect(statuses(home.screen.actions)).toEqual({ Savings: 'outside area', Deposits: 'outside area' });
+    expect(home.screen.area).toBe('Home');
+
+    expect(noteAreaAtHome(crawl, shell.actions['testid=nav-accounts']!, home.state, OPTIONS.entryPoints)).toBe(true);
+    expect(crawl.areaAtHome).toBe(true);
+    expect(home.screen.area).toBe('Accounts');
+    expect(statuses(home.screen.actions)).toEqual({ Savings: 'untried', Deposits: 'untried' });
+    expect(statuses(shell.actions)).toEqual({ Accounts: 'untried', 'Pay & transfer': 'outside area', Wealth: 'outside area' });
+  });
+
+  it('B-64 noteAreaAtHome also puts back to be tried the actions of a dialog that showed over home before the click', () => {
+    const { crawl, options, home, shell } = areaCrawl();
+    const popup = look('/accountsDashboard', [item('button', 'Got it', ['dialog > button[1]'], { region: 'overlay' })], 'dialog');
+    const dialog = recordState(crawl, observe(popup, 'when weak'), 'Good morning, Alex', [], options);
+    expect(dialog.screen.id).not.toBe(home.screen.id);
+    expect(dialog.state.path).toEqual([]);
+    expect(statuses(dialog.screen.actions)).toEqual({ 'Got it': 'outside area' });
+
+    expect(noteAreaAtHome(crawl, shell.actions['testid=nav-accounts']!, home.state, OPTIONS.entryPoints)).toBe(true);
+    expect(statuses(dialog.screen.actions)).toEqual({ 'Got it': 'untried' });
+    expect(dialog.screen.area).toBe('Accounts');
+    expect(statuses(shell.actions)).toEqual({ Accounts: 'untried', 'Pay & transfer': 'outside area', Wealth: 'outside area' });
+  });
+
+  it('B-64 noteAreaAtHome answers false and changes nothing when the click does not show that home is the area', () => {
+    const refused = (crawl: CrawlState, action: Parameters<typeof noteAreaAtHome>[1], to: Parameters<typeof noteAreaAtHome>[2]): void => {
+      const before = JSON.stringify(crawl);
+      expect(noteAreaAtHome(crawl, action, to, OPTIONS.entryPoints)).toBe(false);
+      expect(JSON.stringify(crawl)).toBe(before);
+    };
+
+    const whole = areaCrawl(null);
+    refused(whole.crawl, whole.shell.actions['testid=nav-accounts']!, whole.home.state);
+
+    // A menu item of another area, and a button of the page that has the area's name.
+    const { crawl, options, home, shell } = areaCrawl('accounts', [item('button', 'Accounts', ['testid=card-accounts'])]);
+    refused(crawl, shell.actions['testid=nav-pay']!, home.state);
+    refused(crawl, home.screen.actions['testid=card-accounts']!, home.state);
+
+    const other = recordState(crawl, observe(look('/paymentTransfer', [...MENU, item('card', 'PayNow', ['testid=card-paynow'])]), 'when weak'), 'Pay & transfer', [step('Accounts', 'testid=nav-accounts')], options);
+    refused(crawl, shell.actions['testid=nav-accounts']!, other.state);
+    refused(crawl, shell.actions['testid=nav-accounts']!, undefined);
+
+    expect(noteAreaAtHome(crawl, shell.actions['testid=nav-accounts']!, home.state, OPTIONS.entryPoints)).toBe(true);
+    refused(crawl, shell.actions['testid=nav-accounts']!, home.state);
+  });
+
+  it('B-64 a home state found after it is explored, and the other menu items stay outside the area', () => {
+    const later = look('/accountsDashboard', [...homeLook().items, item('button', 'Statements', ['testid=statements'])]);
+    const record = (atHome: boolean) => {
+      const { crawl, options } = areaCrawl();
+      if (atHome) crawl.areaAtHome = true;
+      const note = recordState(crawl, observe(later, 'when weak'), 'Good morning, Alex', [step('Deposits', 'main > chip[2]')], options);
+      expect(note.newState).toBe(true);
+      return { content: note.screen.actions['testid=statements']?.status, menu: statuses(crawl.screens[SHELL_SCREEN]!.actions) };
+    };
+    const menu = { Accounts: 'untried', 'Pay & transfer': 'outside area', Wealth: 'outside area' };
+    expect(record(true)).toEqual({ content: 'untried', menu });
+    expect(record(false)).toEqual({ content: 'outside area', menu });
+  });
+
+  it('B-64 areaOf gives the area for a way that does not start at another menu item, and Home without the flag or an area', () => {
+    const fromHome = [step('Deposits', 'main > chip[2]')];
+    const fromPay = [step('Pay & transfer', 'testid=nav-pay')];
+    const { crawl } = areaCrawl();
+    // With the entry points of the seed, and without them (then the top menu names the areas).
+    for (const entryPoints of [OPTIONS.entryPoints, []]) {
+      const area = entryPoints.length > 0 ? 'Accounts' : 'accounts';
+      expect(areaOf([], crawl, entryPoints)).toBe('Home');
+      expect(areaOf(fromHome, crawl, entryPoints)).toBe('Home');
+      crawl.areaAtHome = true;
+      expect(areaOf([], crawl, entryPoints)).toBe(area);
+      expect(areaOf(fromHome, crawl, entryPoints)).toBe(area);
+      expect(areaOf(fromPay, crawl, entryPoints)).toBe('Pay & transfer');
+
+      const whole = areaCrawl(null).crawl;
+      whole.areaAtHome = true;
+      expect(areaOf([], whole, entryPoints)).toBe('Home');
+      expect(areaOf(fromHome, whole, entryPoints)).toBe('Home');
+      delete crawl.areaAtHome;
+    }
   });
 });
 

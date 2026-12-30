@@ -35,7 +35,7 @@ import { observe, routePattern, whiteScreenId, type Observation } from './graph/
 import { openActions, pickNext } from './graph/frontier.js';
 import { ERROR_KIND_WORDS, SHELL_SCREEN, pathText, samePath, usableState, type Action, type CrawlState, type ErrorMark, type PathStep, type Screen, type State } from './graph/model.js';
 import { appendLog, repairLog, saveCrawl, type CrawlFiles } from './graph/store.js';
-import { areaOf, recordState, type StateNote, type UpdateOptions } from './graph/update.js';
+import { areaOf, noteAreaAtHome, recordState, type StateNote, type UpdateOptions } from './graph/update.js';
 import { planJourneys } from './journeys/plan.js';
 import { readTexts, textsOfVisit } from './journeys/verify.js';
 
@@ -683,6 +683,11 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     const { note } = await observeHere(reachedBy, seen, actual);
     action.status = 'done';
     action.to = note.state.id;
+    // The area's menu item led to the page the app opens after login: that page is the area's (B-64).
+    if (noteAreaAtHome(crawl, action, note.state, seed.entryPoints)) {
+      log(`       the top menu item "${action.label}" leads to the home page, so the home page is part of the area`);
+      return note.state.id === fromState.id ? 'no change (home page)' : `${note.screen.name}${note.newState ? ' (new)' : ''}`;
+    }
     if (note.state.id === fromState.id) return 'no change';
     return `${note.screen.name}${note.newState ? ' (new)' : ''}${note.state.error ? ', an error screen' : ''}`;
   }

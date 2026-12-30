@@ -821,6 +821,14 @@ journey` (a state further from home is recorded but not explored), `total screen
 uses a typed address, back or reload, so the unit test that guards this (6.7) covers the
 explorer too.
 
+**One area (`--area`).** Only the area's top menu item is tried from home; the other menu
+items and the home page's own content are "outside area". When the area's menu item leads to
+the home screen (an app that opens on its Accounts page), the home page is the area's start
+page: the crawl sets `areaAtHome`, the page actions left out are tried after all, those of a
+dialog over home included, and the home screen and the screens found from it take the area's
+name instead of Home, for the coverage report, the journey folders and the Applitools
+application name (B-64).
+
 **Saved state.** `.autoexplore/explore/crawl.json` holds screens, states, actions and the
 lists below; it is written to a temporary file and renamed, so a crash never leaves half a
 file. `.autoexplore/explore/actions.log` gets one line per action tried, written after the state

@@ -378,6 +378,10 @@ the chosen tab's content inside it; each tab is explored on its own (B-63). The 
 has such a page: Wealth, then Bond portfolio. A crawl saved before this change is best
 started again with `--fresh` rather than `--resume`.
 
+When the page after login is itself an area's page, such as Accounts, `--area "Accounts"`
+explores that page: the Accounts menu item leads back to it, and explore then treats the page
+as the start of the area and writes its journeys under `accounts/` (B-64).
+
 Exit code 0 when the crawl finished or stopped at its budget or a limit, 1 when it could not
 start (the login failed), 2 for a wrong use, 130 after Ctrl+C.
 

@@ -340,7 +340,9 @@ autoexplore explore --resolve
   refused: add `--resume` to continue it or `--fresh` to start over.
 - `--area <name>` must be one of the `entry points` in the seed (case does not matter). Only
   that top menu item is followed from home; everything else is recorded as outside the area.
-  A crawl is resumed with the area it started with.
+  When that menu item leads back to the home page (the app opens on its Accounts page, and
+  the area is Accounts), the home page is the area's start page and its contents are explored;
+  their journeys go under `accounts/` (B-64). A crawl is resumed with the area it started with.
 - Exit code 0 when the crawl finished or stopped at its budget or a limit (the last line
   says which, and how to continue), 1 when it could not start (the login failed), 2 for a
   wrong use, 130 after Ctrl+C.

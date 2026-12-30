@@ -311,6 +311,7 @@ checks on the sample bank, V to Y:
 | W | Nothing on the do-not-click list is clicked: Log out and a label added to the seed for the check are listed as not clicked and what is behind them is not found; the new-tab links are listed as skipped and no other tab is opened |
 | X | A crawl paused with Ctrl+C and one killed outright both resume and finish with the same screens as V, and the action log shows no finished action done twice |
 | Y | `--area`, `--budget` and the `total screens` limit stop or narrow the crawl and say so; four wrong uses answer 2 |
+| AH | B-64: `explore --area Accounts`, whose menu item leads to the page after login, explores that page and writes journeys under `accounts/` that replay |
 
 The test runs themselves are done in a separate thread on a smaller model (D-45).
 

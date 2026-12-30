@@ -1779,6 +1779,38 @@ count 21 pages reachable without a form and 28 positive journeys. Without the re
 `<main>` the habit and AG fail; without the chosen tab in the state id two of the unit tests,
 the habit's journey checks and AG fail.
 
+### B-64 An area whose menu item leads to the home page (30 Dec 2026)
+
+On the owner's bank the page after login (and after the terms page) is the Accounts page, and
+the top menu's Accounts item leads back to it. `explore --area "Accounts"` stopped after one
+click: "Home: Accounts -> no change", then "Nothing is left to click". The cause: in an area
+crawl the home page is outside the area, so everything on it was marked "outside area" and
+only the area's menu item was left. That item showed the same page again, so nothing was left
+to try. The sample bank does the same: its home is `/accountsDashboard`, its Accounts page.
+
+- When the area's own top menu item leads to the home screen, the crawl notes that the home
+  page is the area's start page (`areaAtHome` in the saved crawl), says so in one line, and
+  puts the home page's actions it had left out back to be tried. This includes a dialog that
+  showed over the home page before the click. Home states found after that are explored like
+  any page of the area. The other top menu items stay outside it.
+- The home screen and the screens found from it then belong to the area, not to Home: their
+  journeys go to `generated/accounts/...` and their Applitools application name is the
+  area's (`app names`), as for any other area. A crawl of the whole app is not changed: there
+  the home page and what is found from it are still Home.
+- What the area crawl follows is not changed: as in every area, a button on its pages that
+  leads into another area's pages is followed (on the sample bank the home page's Transfer
+  opens Transfer to my accounts, whose Go back opens Pay & transfer).
+- The sample bank needs no change: it already opens on its Accounts page.
+
+Checks: unit tests in `test/explorer.test.ts` (B-64) show that the home page's actions and
+those of a dialog over it are put back to be tried, that the other menu items stay outside,
+and that nothing changes when the click does not show that home is the area. A habit,
+`e2e/habits/area-is-home.ts`, runs a real area crawl on a tiny app whose page after login is
+the area's own page. Exit check AH does the same with `explore --area` on the sample bank.
+Without the fix (`noteAreaAtHome` answering false), three unit tests, 5 of the habit's 8 checks
+and AH fail: AH then makes 1 click and writes no journey, as on the owner's bank. With only
+the home screen's actions put back, the unit test of the dialog over home fails.
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |

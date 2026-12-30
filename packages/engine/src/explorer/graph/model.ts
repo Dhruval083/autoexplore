@@ -202,6 +202,12 @@ export interface CrawlState {
   /** Why it stopped or finished, in words. */
   reason: string;
   area: string | null;
+  /**
+   * True once the area's top menu item was seen to lead to the home screen, the page the app
+   * opens after login: home is then the area's start page, not outside it (B-64). Missing in a
+   * state saved before B-64.
+   */
+  areaAtHome?: boolean;
   /** Time spent crawling, over all sessions. */
   elapsedMs: number;
   home: string | null;

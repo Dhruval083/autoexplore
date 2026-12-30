@@ -39,14 +39,24 @@ function nameOf(observation: Observation, title: string, path: PathStep[], optio
   return observation.overlay ? `${observation.overlay === 'menu' ? 'Menu' : 'Dialog'} on ${observation.route}` : observation.route;
 }
 
-/** The area of a screen: the top menu item its path starts with, or Home. */
+/**
+ * The area of the home screen and of the screens found from it: Home, or the crawl's area when
+ * the area's top menu item leads to the home screen (B-64), spelled as in the entry points.
+ */
+function homeArea(crawl: CrawlState, entryPoints: readonly string[]): string {
+  if (crawl.areaAtHome !== true || crawl.area === null) return 'Home';
+  const area = crawl.area;
+  return entryPoints.find((entry) => plain(entry) === plain(area)) ?? area;
+}
+
+/** The area of a screen: the top menu item its path starts with, or Home (or the area, B-64). */
 export function areaOf(path: readonly PathStep[], crawl: CrawlState, entryPoints: readonly string[]): string {
   const first = path[0];
-  if (!first) return 'Home';
-  if (entryPoints.length > 0) return entryPoints.find((entry) => plain(entry) === plain(first.label)) ?? 'Home';
+  if (!first) return homeArea(crawl, entryPoints);
+  if (entryPoints.length > 0) return entryPoints.find((entry) => plain(entry) === plain(first.label)) ?? homeArea(crawl, entryPoints);
   const shell = crawl.screens[SHELL_SCREEN];
   const fromMenu = shell && Object.values(shell.actions).some((action) => action.label === first.label && action.targets.join('|') === first.targets.join('|'));
-  return fromMenu ? first.label : 'Home';
+  return fromMenu ? first.label : homeArea(crawl, entryPoints);
 }
 
 /** True when `short` is `long` with some steps left out, in the same order. Steps compare as in samePath. */
@@ -212,7 +222,8 @@ export function recordState(crawl: CrawlState, observation: Observation, title: 
     if (item.region === 'shell') return options.area !== null && plain(item.label) !== plain(options.area) ? 'outside area' : 'untried';
     if (onError) return 'error screen';
     if (deep) return 'too deep';
-    if (options.area !== null && isHome) return 'outside area';
+    // Home is outside an area, unless the area's own menu item leads to it (B-64).
+    if (options.area !== null && isHome && crawl.areaAtHome !== true) return 'outside area';
     return 'untried';
   };
 
@@ -264,6 +275,31 @@ export function recordState(crawl: CrawlState, observation: Observation, title: 
     if (action.status === 'too deep' && !deep) action.status = 'untried';
   }
   return { state, screen, newState, newScreen };
+}
+
+/**
+ * After a click: when the action is the area's own top menu item and it led to the home screen,
+ * the home screen is the area's start page (B-64). An app that opens the area's page after
+ * login, as a bank opens Accounts, would otherwise end the crawl at once: home was outside the
+ * area, and the menu item showed "no change". Marks the crawl, gives the home screen the area,
+ * and puts the actions that were left out as outside the area back to be tried: those of the
+ * home screen, and of a dialog that showed over it before the menu item was clicked. The other
+ * menu items stay outside. True when it did.
+ */
+export function noteAreaAtHome(crawl: CrawlState, action: Action, to: State | undefined, entryPoints: readonly string[]): boolean {
+  if (crawl.area === null || crawl.areaAtHome === true || crawl.home === null || !to) return false;
+  const shell = crawl.screens[SHELL_SCREEN];
+  if (!shell || shell.actions[action.key] !== action || plain(action.label) !== plain(crawl.area)) return false;
+  const homeScreen = crawl.states[crawl.home]?.screen;
+  if (homeScreen === undefined || to.screen !== homeScreen) return false;
+  crawl.areaAtHome = true;
+  const area = homeArea(crawl, entryPoints);
+  for (const screen of Object.values(crawl.screens)) {
+    if (screen.kind === 'shell') continue;
+    if (screen.area === 'Home') screen.area = area;
+    for (const each of Object.values(screen.actions)) if (each.status === 'outside area') each.status = 'untried';
+  }
+  return true;
 }
 
 /** True when the state shows the action: it is in the screen's list and the state is one of those that show it. */
