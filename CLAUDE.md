@@ -51,7 +51,7 @@ workspace with five hand-written journeys. The modules `guide` and `server` are 
 
 | File | What it holds | Read it when |
 |---|---|---|
-| `docs/ARCHITECTURE.md` | Components, folder layout, how the explorer, runner and recorder work | Always |
+| `docs/ARCHITECTURE.md` | Components, folder layout, how the explorer, runner and recorder work | Always, by section: see "Which part of ARCHITECTURE.md to read" below |
 | `docs/YAML_COMMANDS.md` | The journey language: every command, target syntax, file types | Touching journeys, runner, recorder |
 | `docs/CLI_COMMANDS.md` | Every terminal command in detail: options, inputs, outputs, examples, headless mode | Touching the CLI or control center, or explaining usage |
 | `docs/PLAN.md` | Phases, exit criteria, current phase | Picking up work |
@@ -63,6 +63,41 @@ workspace with five hand-written journeys. The modules `guide` and `server` are 
 | `packages/engine/README.md` | The engine's modules and folders, what is built, how to add a journey command | Touching the engine |
 | `workspaces/mock-bank/README.md` | The sample workspace: its files, its five journeys and what each one shows | Writing journeys, or setting up a workspace for another app |
 | `apps/mock-bank/GROUND_TRUTH.md` | Generated answer key: every screen, journey and rule of the sample bank | Building or measuring the explorer, writing journeys for the sample bank |
+
+### Which part of ARCHITECTURE.md to read
+
+`docs/ARCHITECTURE.md` is long (about 120 KB), so it is read by section (D-48).
+
+1. Everyone reads sections 1, 2 and 4: the goal, the parts and who may import whom, and the
+   folders. They are short.
+2. Then read every section listed for the work, whole, not only a search result from it:
+
+   | The work touches | Read sections |
+   |---|---|
+   | Finding elements, targets, component adapters, waiting, blank pages, page scripts (`src/core/`) | 6 |
+   | Journey files and their commands, `lint`, `retarget` (`src/core/yaml/`, `src/core/commands/`) | 6, 8 and 14, and `docs/YAML_COMMANDS.md` |
+   | Config, seed, data rules, secrets, workspaces and what `init` writes (`src/core/config/`) | 5, 15 and 17 |
+   | The explorer: crawling, forms, generated journeys, error screens, the coverage report (`src/explorer/`) | 6, 7 and 11 |
+   | The runner, pause and resume (`src/runner/`) | 6, 8 and 17 |
+   | The recorder (`src/recorder/`) | 6, 9 and 17, and 7.14: the crawl uses the recorder's listener when it asks a person |
+   | `probe` and `doctor` | 6, 14 and 17 |
+   | Guided flows (`src/guide/`) | 7 and 10 |
+   | The report of a run (`src/report/`) | 8, 11 and 17 |
+   | Snapshots and Applitools (`src/visual/`) | 12 and 17 |
+   | The control center (`src/server/`, `apps/control-center/`) | 13 and 14 |
+   | Commands and their options (`src/cli/`) | 14 |
+   | Libraries and their versions | 3 |
+   | Running in CI | 14.1 and 16 |
+   | A test or an exit check | the sections of the part it tests |
+   | The sample bank (`apps/mock-bank/`) | none more: its README and `GROUND_TRUTH.md` |
+
+3. When a section points to another section, read that one too.
+4. **Read the whole file** when the change crosses several parts (for example a change in
+   `src/core/` that the explorer, the runner and the recorder all use), or when it is not
+   clear which section is the right one. When in doubt, read it all.
+
+`grep -nE '^#{2,3} ' docs/ARCHITECTURE.md` lists every section with its line number. When a
+section is added, renamed or renumbered, update this table in the same change.
 
 ## Hard rules
 
@@ -281,15 +316,16 @@ Keep this for the whole project; the owner should never have to repeat it.
 
 Keep this for the whole project; the owner should never have to repeat it.
 
-- **Opus 5.5**: architecture, design, writing code and debugging. Opus runs no tests, type
-  checks or lint itself.
-- **Sonnet 5.5, medium effort**: every test run: `npm run check` (type check, lint, unit
-  tests), `npm run e2e`, and crawls of the sample bank that confirm a result.
-- **Haiku 5.5, medium effort**: file writing and copying (to the project files or the
-  laptop), pushes to GitHub, and other small chores.
+- **Opus 5.6, high effort**: planning, architecture, design, writing code and debugging. The
+  coordinator runs on Opus 5.6 too. Opus runs no tests, type checks or lint itself.
+- **Sonnet 5.6, medium effort**: every test run: `npm run check` (type check, lint, unit
+  tests), `npm run e2e`, and crawls of the sample bank that confirm a result. Sonnet also
+  checks written code, and updates the docs and the tests.
+- **Haiku 5.5, medium effort**: copying files (to the project files or the laptop), pushes to
+  GitHub, and other small chores.
 - Hand work out with the Agent tool (`model: sonnet` or `model: haiku`, `effort: medium`),
-  telling the helper exactly what to run and to change no code. For a full run on a clean
-  machine, ask for a **separate thread** instead: send the coordinator a message
+  telling the helper exactly what to do. A helper that runs tests changes no code. For a full
+  run on a clean machine, ask for a **separate thread** instead: send the coordinator a message
   (`message_coordinator`) that asks for a test thread on Sonnet at medium effort and says
   exactly what to run. That thread has its own machine, so the message must include these
   steps:

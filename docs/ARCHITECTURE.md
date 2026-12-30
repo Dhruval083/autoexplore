@@ -141,9 +141,8 @@ AutoExplore/
           crawl.ts        the crawl loop (7.13); coverage.ts: coverage report and worklist
           graph/          states, screens, actions, fingerprints, frontier, save and resume
           actions/        page script that finds what can be clicked; do-not-click rules
-          forms/          field detection, value ladder, validity check (Phase 5)
+          forms/          field detection, value ladder, validity check, stuck queue (stuck.ts) (Phase 5)
           journeys/       path to YAML, naming, negative variants, verification (Phase 5)
-          stuck/          stuck queue (Phase 5)
         recorder/         page listener, step builder, the recording session
         guide/            waypoint compiler
         report/           HTML report, coverage, test-id worklist, JUnit
