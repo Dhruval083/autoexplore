@@ -2,7 +2,7 @@
 // team's standard (docs/ARCHITECTURE.md, section 12; DECISIONS B-46). No SDK here, so all of it
 // is unit-tested.
 import path from 'node:path';
-import { isApplitoolsDevice, type ApplitoolsBrowser, type Config } from '../../core/index.js';
+import { isApplitoolsDevice, playsOf, type ApplitoolsBrowser, type Config } from '../../core/index.js';
 import type { EyesBrowserInfo } from './sdk.js';
 
 type ApplitoolsConfig = Config['applitools'];
@@ -124,7 +124,7 @@ export interface SharedTestNames {
  * None when test names are the screen's alone, where a shared baseline is the point.
  */
 export function sharedTestNames(
-  journeys: ReadonlyArray<{ id: string; file: string; title: string }>,
+  journeys: ReadonlyArray<{ id: string; file: string; title: string; runWith?: string[] }>,
   journeysRoot: string,
   config: Pick<ApplitoolsConfig, 'appName' | 'appNames' | 'testNames'>,
 ): SharedTestNames[] {
@@ -132,12 +132,17 @@ export function sharedTestNames(
   const groups = new Map<string, SharedTestNames>();
   for (const journey of journeys) {
     const title = journey.title || journey.id;
-    const key = `${applicationName(areaFolder(journey.file, journeysRoot), config)}\u0000${camelName(title, 'journey')}`;
-    const group = groups.get(key) ?? { title, files: [] };
-    group.files.push(journey.file);
-    groups.set(key, group);
+    const { withDefault, mocks } = playsOf(journey);
+    // Two journeys share names only where both are played with the same data (18.4).
+    for (const data of [...(withDefault ? [''] : []), ...mocks.map((mock) => camelName(mock, 'mock'))]) {
+      const key = `${applicationName(areaFolder(journey.file, journeysRoot), config)}\u0000${camelName(title, 'journey')}\u0000${data}`;
+      const group = groups.get(key) ?? { title, files: [] };
+      group.files.push(journey.file);
+      groups.set(key, group);
+    }
   }
-  return [...groups.values()].filter((group) => group.files.length > 1);
+  const shared = new Map([...groups.values()].filter((group) => group.files.length > 1).map((group) => [group.files.join('\u0000'), group]));
+  return [...shared.values()];
 }
 
 /** What `lint` and `run` say about journeys that share their Applitools test names (B-58). */
@@ -156,6 +161,8 @@ export class TestNames {
   constructor(
     private readonly journeyTitle: string,
     private readonly style: ApplitoolsConfig['testNames'],
+    /** The mock of this play: its name ends every test name, so it has baselines of its own (18.4). */
+    private readonly mock?: string,
   ) {}
 
   next(snapshot: string): string {
@@ -169,7 +176,7 @@ export class TestNames {
     } while (this.given.has(name));
     this.used.set(base, count);
     this.given.add(name);
-    return name;
+    return this.mock === undefined ? name : `${name}_${camelName(this.mock, 'mock')}`;
   }
 }
 

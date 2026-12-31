@@ -1,7 +1,7 @@
 // The exit checks of Phases 2 to 5 (docs/PLAN.md), run against the sample bank in a real browser.
 // Checks A to N are Phase 2 (the runner). Checks O to U are Phase 3 (the recorder and probe).
 // Checks V to Y are Phase 4 (the crawl). Check Z is Phase 5.1 (forms), AA and AB are 5.2
-// (journeys), AC is 5.3 (help from a person).
+// (journeys), AC is 5.3 (help from a person). AI is mocks (B-65).
 //
 // Run with: npm run e2e                 every check, about twenty-five minutes
 //           npm run e2e -- B D          only the checks with these letters
@@ -1995,6 +1995,78 @@ const checks: Check[] = [
       const count = written.filter((file) => file.startsWith('accounts/')).length;
       expectAllPassed(recordOf(workspace, replay.out), count, 'B-64: replay of the accounts journeys');
       return [`B-64: ${clicks} clicks, the Deposits tab among them; ${count} journey(s) under accounts/ replay`];
+    },
+  },
+  {
+    id: 'AI',
+    title: "B-65: mocks on the sample bank: drafted from the front end's tests, tried by explore --area Services, and played by run after the default data",
+    language: 'en',
+    run: async () => {
+      const workspace = newWorkspace('mocks');
+      // The copy stands elsewhere, so the folder written from the workspace is made a full path.
+      const configFile = path.join(workspace, 'autoexplore.config.yaml');
+      const config = readFileSync(configFile, 'utf8');
+      const changed = config.replace(/^(\s*e2e folder:\s*)[^\s#]+/m, `$1${path.join(bankDir, 'dev-tests').split(path.sep).join('/')}`);
+      expect(changed !== config, 'B-65: could not set "e2e folder" in the copy of the workspace.');
+      writeFileSync(configFile, changed, 'utf8');
+      const testsBefore = folderChecksum(path.join(bankDir, 'dev-tests'));
+
+      const drafted = await cli(workspace, ['mocks']);
+      expectEqual(drafted.code, 0, `B-65: autoexplore mocks must answer 0:\n${drafted.out}`);
+      expectIncludes(drafted.out, '3 mocks found, 3 new', 'B-65: three mocks must be drafted');
+      expectIncludes(drafted.out, '1 test could not be drafted', 'B-65: one test must be listed as not drafted');
+      expectIncludes(readFileSync(path.join(workspace, 'reports', 'mocks-not-drafted.md'), 'utf8'), 'shows only the sections with a high limit', 'B-65: the list must name the test');
+      const names = readFileSync(path.join(workspace, 'mocks.yaml'), 'utf8')
+        .split('\n')
+        .flatMap((line) => /^([\w-]+):\s*$/.exec(line)?.[1] ?? [])
+        .sort();
+      const empty = 'notification-settings-empty';
+      const failing = 'notification-settings-general-exception';
+      const statements = 'notification-settings-statements';
+      expectEqual(names, [empty, failing, statements], 'B-65: the names of the drafted mocks');
+
+      const explore = await cli(workspace, ['explore', '--headless', '--area', 'Services']);
+      expectEqual(explore.code, 0, `B-65: explore --area Services must answer 0:\n${explore.out}`);
+      expectIncludes(explore.out, 'Mocks: 3 used by a journey.', 'B-65: all three mocks must be used');
+      const generated = path.join(workspace, 'journeys', 'generated');
+      const written = filesUnder(generated)
+        .filter((file) => file.endsWith('.yaml'))
+        .map((file) => ({ file: path.relative(generated, file).split(path.sep).join('/'), text: readFileSync(file, 'utf8') }))
+        .filter((journey) => !journey.file.startsWith('_'));
+      const playedWith = (mock: string): Array<{ file: string; runWith: string[] }> =>
+        written
+          .map((journey) => ({ file: journey.file, runWith: /run with: \[([^\]]*)\]/.exec(journey.text)?.[1]?.split(',').map((name) => name.trim()) ?? [] }))
+          .filter((journey) => journey.runWith.includes(mock));
+      const own = [empty, failing].map((mock) => {
+        const found = playedWith(mock);
+        expectEqual(found.map((journey) => journey.runWith), [[mock]], `B-65: ${mock} must have a journey of its own; found: ${found.map((journey) => journey.file).join(', ') || '(none)'}\n${explore.out}`);
+        expect(found[0]?.file.endsWith(`-with-${mock}.yaml`), `B-65: its file must be named <name>-with-${mock}.yaml: ${found[0]?.file}`);
+        return found[0]?.file ?? '';
+      });
+      const shared = playedWith(statements);
+      expectEqual(shared.map((journey) => journey.runWith), [['default', statements]], `B-65: ${statements} must be in one "run with:" line; found: ${shared.map((journey) => journey.file).join(', ') || '(none)'}`);
+      const folder = path.posix.dirname(shared[0]?.file ?? '');
+      expect(folder.endsWith('manage-notifications'), `B-65: the mocks belong to the Manage notifications page; found in ${folder}`);
+      expectEqual(own.map((file) => path.posix.dirname(file)), [folder, folder], 'B-65: the journeys of their own are next to it');
+      expect(!written.some((journey) => journey.file.startsWith('_errors/')), 'B-65: an error a mock causes on purpose does not go to _errors/');
+
+      const selection = `journeys/generated/${folder}`;
+      const run = await cli(workspace, ['run', selection, '--headless']);
+      expectEqual(run.code, 0, `B-65: run of ${folder} must pass:\n${run.out}`);
+      const record = recordOf(workspace, run.out);
+      expectAllPassed(record, 6, `B-65: run of ${folder}`);
+      const plays = record.plan.map((entry) => entry.mock ?? 'default');
+      expectEqual(plays, [...plays.filter((mock) => mock === 'default'), ...plays.filter((mock) => mock !== 'default')], 'B-65: every default play must come before the first play with a mock');
+      expectEqual(plays.filter((mock) => mock !== 'default').sort(), [empty, failing, statements], 'B-65: one play per mock');
+
+      const without = await cli(workspace, ['run', selection, '--headless', '--no-mocks']);
+      expectEqual(without.code, 0, `B-65: run --no-mocks must pass:\n${without.out}`);
+      const plain = recordOf(workspace, without.out);
+      expectAllPassed(plain, 3, 'B-65: run --no-mocks');
+      expectEqual(plain.plan.map((entry) => entry.mock ?? 'default'), ['default', 'default', 'default'], 'B-65: --no-mocks plays only the default data');
+      expectEqual(folderChecksum(path.join(bankDir, 'dev-tests')), testsBefore, "B-65: the front end's tests and JSON files are never changed");
+      expectNoPassword(workspace);
+      return [`B-65: 3 mocks drafted, 1 test listed; ${own.join(' and ')} of their own, ${statements} in ${shared[0]?.file}; 6 plays pass, default first; --no-mocks plays 3`];
     },
   },
 ];

@@ -1,10 +1,10 @@
 # Command guide
 
 Status: `init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report` (Phase 2), `record`
-and `probe` (Phase 3) are built and work as described here. `explore`, `guide` and `ui` are
-planned: this file describes how they will behave, and until their phase arrives they answer
-"not built yet" and end with code 2. Option names of the planned commands may change slightly
-during the build; this file is updated when they do.
+and `probe` (Phase 3), `explore` (Phases 4 and 5) and `mocks` (B-65) are built and work as
+described here. `guide` and `ui` are planned: this file describes how they will behave, and
+until their phase arrives they answer "not built yet" and end with code 2. Option names of the
+planned commands may change slightly during the build; this file is updated when they do.
 
 **How to type the command.** From the `AutoExplore` folder, after `npm install`, the command is
 `npx autoexplore ...`. The examples below leave the `npx` out. A command works on the workspace
@@ -23,7 +23,8 @@ and when, is in `HUMAN_EFFORT.md`.
 | `init` | Creates the folder and starter files for a new app | no | yes, new workspace |
 | `doctor` | Checks that everything is set up and login works | yes | no |
 | `probe` | Describes how one page is built, without its text | yes | one report file |
-| `explore` | Crawls the app by itself and writes journeys | yes | generated journeys, reports |
+| `explore` | Crawls the app by itself and writes journeys, then tries the mocks | yes | generated journeys, reports |
+| `mocks` | Drafts `mocks.yaml` from the front end's own tests | no | `mocks.yaml`, one report file |
 | `run` | Replays journeys and reports pass or fail | yes | a run report |
 | `record` | You click, it writes the journey | yes, always visible | one manual journey |
 | `guide` | Turns a short waypoint list into a full journey | yes | one manual journey |
@@ -33,7 +34,7 @@ and when, is in `HUMAN_EFFORT.md`.
 | `report` | Opens the latest report | no | no |
 | `ui` | Starts the control center page | no (see 3.11) | no |
 
-Built today: `init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report`.
+Built today: every command in the table except `guide` and `ui`.
 
 ## 2. Options that work on every command
 
@@ -49,9 +50,9 @@ Built today: `init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report`.
 | Code | Meaning |
 |---|---|
 | 0 | Done, and nothing is wrong |
-| 1 | It worked, and found something: a journey failed, was blocked or was not run, or `lint` found an error |
+| 1 | It worked, and found something: a journey failed, was blocked or was not run, `lint` found an error, or `explore` could not log in to start its crawl or to try mocks |
 | 2 | The setup is wrong: no workspace here, a mistake in the config, an option that does not exist, nothing to run, `doctor` found a problem, or the command is not built yet |
-| 130 | A run was paused or stopped before its end (Ctrl+C). Continue it with `run --resume` |
+| 130 | A run or a crawl was paused or stopped before its end (Ctrl+C). Continue it with `--resume`. When `explore` was trying mocks, run `explore --only-mocks` instead |
 
 ### Headless mode
 
@@ -67,7 +68,7 @@ jobs: it does not take over the screen, and it is usually a little faster.
 | `doctor` | yes | |
 | `record` | no | Always shows the window, because you click in it |
 | Stuck-queue "Resolve" | no | Same reason |
-| `init`, `lint`, `retarget`, `commands`, `report` | not needed | They never open a browser |
+| `init`, `mocks`, `lint`, `retarget`, `commands`, `report` | not needed | They never open a browser |
 
 - If you give neither flag, the command follows `show window: yes` or `no` in
   `autoexplore.config.yaml`.
@@ -316,6 +317,8 @@ autoexplore explore --area "Pay & transfer" --budget 2h
 autoexplore explore --resume
 autoexplore explore --when-stuck ask
 autoexplore explore --resolve
+autoexplore explore --only-mocks
+autoexplore explore --no-mocks
 ```
 
 | Option | Meaning |
@@ -328,9 +331,47 @@ autoexplore explore --resolve
 | `--when-stuck ask` | When a form cannot be passed, stop there, alert you, and wait for you to fill it once. If you do not answer in time (5 minutes by default), the form is parked and the crawl goes on |
 | `--when-stuck park` | Put such forms straight into the stuck queue and continue. Always used with `--headless` |
 | `--resolve` | Go through the stuck queue in a visible window: for each parked form, click to it and wait for you to fill it once. What you type is saved as a rule, so the next crawl passes it alone. It ends by itself after the last form. Give it alone, without `--headless` or other crawl options; it writes no journeys |
+| `--only-mocks` | No crawl. Only try mocks on the journeys that are there: what is new or changed, and what failed or was not called the last time. See "Mocks" below |
+| `--no-mocks` | Crawl and write the journeys, and leave mocks out |
 
 **It reads:** config, seed, data rules, `journeys/common/login.yaml`,
 `journeys/common/go-home.yaml`, and the saved crawl state if there is one.
+
+**Mocks.** A mock is another answer for a chosen API call, such as "no cards" or an error.
+The mocks are listed by name in `mocks.yaml` (section 3.13). The crawl itself always uses the
+app's own mock server, with no call answered by the tool. When the journeys are written,
+`explore` tries the mocks on the journeys that make their call, each after a fresh login.
+
+- When every step still works with the mock, the journey gets it in its `run with:` line.
+- When the mock leads somewhere else, a journey of its own is written next to the first,
+  `<name>-with-<mock>.yaml`. It ends on the screen the mock leads to, such as an error dialog.
+- A mock that no journey uses is listed with the reason in the coverage report, under "Mocks".
+- By default a mock goes on one journey, the shortest. `try on: every journey` on the mock,
+  or `try mocks on: every journey` in the config, puts it on every journey that makes its call.
+- The pass may take 30 minutes (`mocks: budget` in the config). This is apart from
+  `--budget`, which limits the crawl. What was not reached is listed; `--only-mocks` goes on.
+- What was tried is remembered in `.autoexplore/mocks.json`. Only new or changed pairs of a
+  mock and a journey are tried again. `--only-mocks` also tries again what failed or was not
+  called the last time, because the app may have changed.
+- Ctrl+C while mocks are tried ends this part after the journey in progress, with exit code
+  130. This is so in a normal `explore` too. `explore --only-mocks` goes on with the rest.
+- A login that fails with the default data ends this part at once, with exit code 1.
+- With no `mocks.yaml`, `explore` works as before. When the file has mistakes, or the front
+  end's folder is not found, the crawl says so and goes on without mocks.
+
+`--only-mocks` does only the mock pass, on the generated journeys that are there.
+
+| With `--only-mocks` | |
+|---|---|
+| `--area <name>` | Try mocks only on the journeys of that area |
+| `--budget <time>` | How long the mock pass may take, instead of `mocks: budget` |
+| `--headless`, `--headed`, `--workspace` | As usual |
+| `--resume`, `--fresh`, `--resolve`, `--max-journeys`, `--when-stuck`, `--no-mocks` | Refused with code 2, because nothing is crawled |
+
+It ends with code 2 when there is no `mocks.yaml` or the mocks cannot be read, 1 when the
+login fails with the default data, 130 after Ctrl+C, and 0 otherwise. Without
+a saved crawl on this machine it prints each mock and its journeys on screen, because there is
+no coverage report to add them to.
 
 **Starting, pausing and resuming.**
 
@@ -344,8 +385,8 @@ autoexplore explore --resolve
   the area is Accounts), the home page is the area's start page and its contents are explored;
   their journeys go under `accounts/` (B-64). A crawl is resumed with the area it started with.
 - Exit code 0 when the crawl finished or stopped at its budget or a limit (the last line
-  says which, and how to continue), 1 when it could not start (the login failed), 2 for a
-  wrong use, 130 after Ctrl+C.
+  says which, and how to continue), 1 when the login failed (at the start, or later while
+  mocks were tried), 2 for a wrong use, 130 after Ctrl+C.
 
 While it runs, the terminal shows one line per click: what was clicked, on which screen,
 and where it led. Those lines show the app's text, like the output of `record`.
@@ -364,6 +405,7 @@ and where it led. Those lines show the app's text, like the output of `record`.
 
 - Press Ctrl+C once to pause after the click in progress; the crawl state is saved after
   every click. A second Ctrl+C ends at once, and `--resume` then does that click again.
+  While mocks are tried, Ctrl+C works as described under "Mocks" above.
 - It never clicks Log out, external links, or links that open a new tab. A link with no
   address that the app's code answers is clicked like a button; a tab it opens is closed at
   once. On a screen whose main button is off and that has no field, it opens each such link
@@ -423,6 +465,7 @@ autoexplore run --all --headless
 autoexplore run --tag negative
 autoexplore run --failed
 autoexplore run --resume
+autoexplore run --all --no-mocks
 ```
 
 | Option | Meaning |
@@ -435,6 +478,7 @@ autoexplore run --resume
 | `--resume` | Continue a run that was paused, stopped or interrupted, from the next journey with no result |
 | `--no-visual` | Skip Applitools for this run, even if it is switched on. Local screenshots are still taken |
 | `--fresh-login` | Log in again for every journey. Slower, but each journey is fully separate from the one before |
+| `--no-mocks` | Play journeys with the default data only, whatever their `run with:` line says. A journey that names only mocks is left out. With `--resume`, the plays with a mock that are left are taken out of that run for good |
 
 **How it behaves.**
 
@@ -464,6 +508,23 @@ autoexplore run --resume
   the same message `lint` gives.
 - Ctrl+C once pauses after the current journey. Ctrl+C twice stops at once.
 - You must say what to run: a file, a folder, `--all`, `--tag`, `--failed` or `--resume`.
+
+**Mocks.** A journey with the line `run with: [default, card-empty]` is played once with the
+app's own data and once with each mock it names (section 3.13).
+
+- All plays with the default data come first. The plays with a mock come after them, each
+  with its own fresh login.
+- Each play has its own result, such as `Home (with card-empty)`. `--failed` and `--resume`
+  work play by play.
+- A play fails with "Mock not used" when all its steps passed but the app never made the
+  mock's call.
+- A mock switched off with `skip: yes` is not played. A mock that cannot be used, for example
+  because its file is gone, fails its own play only.
+- When `mocks.yaml` or the front end's folder cannot be read, and a journey of the run names a
+  mock, the run does not start (code 2).
+- The Applitools test name of a play with a mock ends with the mock's name:
+  `openCard_cardDetails` and `openCard_cardDetails_cardEmpty`. A renamed mock starts new
+  baselines.
 
 **In the terminal.** One line per journey as it finishes, then a summary:
 
@@ -615,7 +676,12 @@ checks only that.
 element but have no `target:` line; targets that are not written correctly; a detail line the
 command does not have, or one it needs and lacks; missing `use:`; a shared flow that does not
 exist; a `${...}` value that is in neither the config nor the secrets file; an `upload` file
-that is not in the workspace; broken indentation, tabs, and a line written twice.
+that is not in the workspace; broken indentation, tabs, and a line written twice; and a name
+in a `run with:` line that `mocks.yaml` does not have.
+
+With no path, `lint` also checks `mocks.yaml`: its own mistakes, and for each mock that is not
+switched off, the API names, response codes and JSON files it points at in the front end's
+folder. These are errors too. With a path, only the names in `run with:` are checked.
 
 **As warnings:** `text=` targets, because they work in one language only; raw `css=` targets;
 `go back`, `reload` and (after login) `open` steps while the config says they log the session
@@ -712,6 +778,99 @@ Only the target itself is rewritten. Comments, spacing and the order of lines st
 they were. A target is matched by meaning, not by spacing, so `form>button[1]` and
 `form > button[1]` are the same target. Journeys in `_retired/` are not touched.
 
+### 3.13 `autoexplore mocks`
+
+**What it does.** Reads the front end team's own tests and writes the mocks it finds into
+`mocks.yaml`. A mock is another answer for a chosen API call: a JSON file the team already
+keeps next to its tests. AutoExplore gives that answer in its own browser only. Every other
+call goes to the app's own mock server, and that server is not changed. The tool only reads the
+front end's folder. It runs nothing in it and changes nothing in it.
+
+**When you use it.** Once when you start with mocks, and again when the front end team has
+added tests.
+
+```
+autoexplore mocks
+autoexplore mocks services accounts
+```
+
+| Option or value | Meaning |
+|---|---|
+| none | Read all the tests under the e2e folder |
+| `[folder...]` | Read only these folders of the e2e folder, such as `services` |
+| `--workspace <folder>` | As usual |
+
+**How to use mocks, step by step.**
+
+1. Tell the tool where the front end's test folder is. In `autoexplore.config.yaml`:
+
+   ```yaml
+   mocks:
+     e2e folder: ../front-end/e2e     # from the workspace folder, or a full path
+   ```
+
+   The folder must hold `constant.ts`, with the address of each API under `API_ROUTE`. For
+   another file name, add `constants file:`.
+2. Run `autoexplore mocks`. It drafts `mocks.yaml` in the workspace.
+3. Read `mocks.yaml`, and the list of what was not drafted
+   (`reports/mocks-not-drafted.md`). Rename mocks, switch one off with `skip: yes`, or add one
+   by hand.
+4. Run `autoexplore explore --only-mocks`, when the journeys are there already. Or run a
+   normal `autoexplore explore`, which tries the mocks after its crawl. It adds the `run with:`
+   lines. Look at "Mocks" in `reports/coverage.md`.
+5. Run `autoexplore run`, on the files or folders you want, or with `--all`.
+6. In Jenkins, only `run`. Start the front end and its mock server, then `autoexplore run`,
+   as on the laptop. Commit `mocks.yaml` and the journeys with their `run with:` lines. No
+   explore is needed there.
+
+The first run of anything always uses the app's own mock server, with no call answered by the
+tool. Mocks come only after that, and only for a journey that makes the mock's call. In
+Applitools, a play with a mock gets the mock's name at the end of its test name.
+
+**What `mocks.yaml` looks like.**
+
+```yaml
+card-empty:
+  PRODUCT_CARD_DETAIL: accounts/mocks/product-card-detail-empty.json
+details-error:
+  CORE_BALANCES: accounts/mocks/balances.json
+  GET_ACCOUNT_DETAILS:
+    file: accounts/mocks/account-details.json
+    response code: GENERAL_EXCEPTION     # a name from RESPONSE_MAPPING, or a code in quotes
+    response description: GENERIC_ERROR  # a name from RESPONSE_MESSAGE, or a text in quotes
+  main api: GET_ACCOUNT_DETAILS
+card-blocked:
+  PRODUCT_CARD_DETAIL: accounts/mocks/card-blocked.json
+  skip: yes
+```
+
+| Line | Meaning |
+|---|---|
+| The name (`card-empty`) | Letters, digits, `-` and `_`. Not `default` |
+| `API_NAME: file.json` | The API by its name in `API_ROUTE`, and its file from the e2e folder. Several APIs under one name are one mock |
+| `response code`, `response description` | Written into a copy of the JSON. The file is not changed. One word without quotes (any case) is a name from `constant.ts`. In quotes, as a number or as several words it is the text itself |
+| `status` | The HTTP status. 200 when left out |
+| `main api` | The API that decides which journeys the mock is for. Without it: the last one with a response code, else the last one |
+| `try on` | `shortest journey` or `every journey`, for this mock only |
+| `skip: yes` | The mock is not used anywhere, and `mocks` does not draft it again |
+
+Only one mock is used at a time.
+
+**What it writes.** It only adds. Text that is in `mocks.yaml` is never changed, and a mock
+with the same APIs, files, codes and descriptions is not added twice, whatever its name. Each
+new mock gets a comment with the test it came from. A draft is named after the main API's file,
+with the name of the response code when one is set, or of the description when only that is set.
+
+A test whose data is made in code cannot be read without running it. It is not drafted. It is
+printed and saved in `reports/mocks-not-drafted.md` with its file, line and title. To use one,
+save its answer as a JSON file in the front end's folder and add the mock by hand. When there
+is nothing to list, the file is removed.
+
+**Output.** How many test files were read and how many mocks were found, added and there
+already. A warning lists mocks that cannot be used yet. It ends with code 0 when the draft was
+made, warnings included, and 2 when it could not be made: no `e2e folder` in the config, a
+folder or `constant.ts` that is not there, or mistakes in `mocks.yaml`.
+
 ## 4. Typical ways of working
 
 **First time on a new app**
@@ -749,6 +908,14 @@ autoexplore run journeys/manual/pay-and-transfer/paynow/mobile-happy.yaml
 autoexplore retarget --from testid=paynow-next --to testid=paynow-continue --dry-run
 autoexplore retarget --from testid=paynow-next --to testid=paynow-continue
 autoexplore run journeys/generated/pay-and-transfer/paynow
+```
+
+**Checking a page with other answers (mocks, section 3.13)**
+
+```
+autoexplore mocks
+autoexplore explore --only-mocks
+autoexplore run --all --headless
 ```
 
 **Stopping for the day in the middle of a long run**

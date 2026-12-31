@@ -30,6 +30,17 @@ export interface Config {
   timeouts: { step: number; firstVisit: number; settleQuiet: number };
   busyIndicators: Target[];
   run: { oneAtATime: boolean; reuseLogin: boolean; traceOnFailure: boolean };
+  /** Other answers for chosen API calls (docs/ARCHITECTURE.md, section 18; DECISIONS D-49). */
+  mocks: {
+    /** The front end's e2e folder, as written: from the workspace folder, or absolute. Empty: no mocks. */
+    e2eFolder: string;
+    /** In that folder: the file with API_ROUTE, RESPONSE_MAPPING and RESPONSE_MESSAGE. */
+    constantsFile: string;
+    /** Which journeys a mock is used on, unless its own `try on` says otherwise. */
+    tryOn: MockScope;
+    /** How long one explore may try mocks. */
+    budgetMs: number;
+  };
   /** Visual checks in Applitools, to the team's standard (docs/ARCHITECTURE.md, section 12; DECISIONS B-46). */
   applitools: {
     enabled: boolean;
@@ -68,6 +79,10 @@ export interface Config {
     atOnce: number;
   };
 }
+
+/** The journeys a mock is used on: the one with the fewest steps that makes its call, or every one. */
+export type MockScope = 'shortest journey' | 'every journey';
+export const MOCK_SCOPES = ['shortest journey', 'every journey'] as const;
 
 /** One entry of `applitools: browsers`: a desktop browser at a size, or a phone or tablet (B-54). */
 export type ApplitoolsBrowser = ApplitoolsDesktop | ApplitoolsDevice;
@@ -306,6 +321,14 @@ const schema = z.strictObject({
       'save a trace on failure': yesNo.default(true),
     })
     .prefault({}),
+  mocks: z
+    .strictObject({
+      'e2e folder': optionalText.default(''),
+      'constants file': z.string().trim().min(1).default('constant.ts'),
+      'try mocks on': oneOf(MOCK_SCOPES).default('shortest journey'),
+      budget: duration.default(30 * 60_000),
+    })
+    .prefault({}),
   applitools: z
     .strictObject({
       enabled: yesNo.default(false),
@@ -341,6 +364,7 @@ const KNOWN_KEYS = [
   'browser', 'use', 'show window', 'window size', 'block other sites', 'allow sites', 'test id attributes',
   'targets', 'write fallbacks', 'timeouts', 'step', 'first visit to an area', 'settle quiet time',
   'busy indicators', 'run', 'one at a time', 'reuse login across journeys', 'save a trace on failure',
+  'mocks', 'e2e folder', 'constants file', 'try mocks on', 'budget',
   'applitools', 'enabled', 'mode', 'browsers', 'server url', 'team', 'platform', 'app name', 'app names', 'test names',
   'environment name', 'branch', 'batch name', 'batch split', 'tags', 'match level', 'accessibility', 'save new tests', 'at once',
 ];
@@ -407,6 +431,12 @@ export function parseConfig(yaml: YamlFile): LoadedConfig {
     timeouts: { step: data.timeouts.step, firstVisit: data.timeouts['first visit to an area'], settleQuiet: data.timeouts['settle quiet time'] },
     busyIndicators: data['busy indicators'],
     run: { oneAtATime: data.run['one at a time'], reuseLogin: data.run['reuse login across journeys'], traceOnFailure: data.run['save a trace on failure'] },
+    mocks: {
+      e2eFolder: data.mocks['e2e folder'],
+      constantsFile: data.mocks['constants file'],
+      tryOn: data.mocks['try mocks on'],
+      budgetMs: data.mocks.budget,
+    },
     applitools: {
       enabled: data.applitools.enabled,
       mode: data.applitools.mode,

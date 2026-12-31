@@ -2,7 +2,8 @@
 // (docs/CLI_COMMANDS.md, section 3.8).
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { journeyTitles, lintFile, listYamlFiles, loadWorkspace, SetupError, workspacePaths, type Problem, type Workspace } from '../core/index.js';
+import { didYouMean, journeyTitles, lintFile, listYamlFiles, loadWorkspace, SetupError, workspacePaths, playsOf, type LintedFile, type Problem, type Workspace } from '../core/index.js';
+import { inspectMocks, mockNames } from '../mocks/index.js';
 import { sharedTestNames, sharedTestNamesWarning } from '../visual/index.js';
 import { printProblems, say, workspaceFolder, type CommonOptions } from './shared.js';
 
@@ -24,6 +25,19 @@ function sharedTitleProblems(workspace: Workspace, checked: readonly string[]): 
     problems.push({ file, line: Math.max(line, 1), severity: 'warning', message: sharedTestNamesWarning(group, shown) });
   }
   return problems;
+}
+
+/**
+ * Names in a `run with:` line that mocks.yaml does not have. Only `lint` says so: in a run it
+ * is the play with that mock that fails, never the one with the default data (18.4).
+ */
+function unknownMockProblems(linted: LintedFile, known: readonly string[] | null): Problem[] {
+  const journey = linted.parsed.journey;
+  if (!journey || known === null) return [];
+  const line = journey.text.split('\n').findIndex((text) => /^run with\s*:/i.test(text)) + 1;
+  return playsOf(journey)
+    .mocks.filter((name) => !known.includes(name))
+    .map((name) => ({ file: linted.file, line: Math.max(line, 1), severity: 'error', message: `"run with: ${name}": mocks.yaml has no mock of that name.${didYouMean(name, known)}` }));
 }
 
 export function lintCommand(targets: string[], options: CommonOptions): number {
@@ -58,8 +72,15 @@ export function lintCommand(targets: string[], options: CommonOptions): number {
 
   let errors = 0;
   let warnings = 0;
+  const known = workspace ? mockNames(workspace) : null;
+  if (workspace && targets.length === 0) {
+    const problems = inspectMocks(workspace);
+    printProblems(problems, root);
+    errors += problems.length;
+  }
   for (const file of files) {
-    const { problems } = lintFile(file, workspace);
+    const linted = lintFile(file, workspace);
+    const problems = [...linted.problems, ...unknownMockProblems(linted, known)];
     printProblems(problems, root);
     errors += problems.filter((problem) => problem.severity === 'error').length;
     warnings += problems.filter((problem) => problem.severity === 'warning').length;

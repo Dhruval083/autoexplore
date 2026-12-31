@@ -102,8 +102,25 @@ How to read it:
 | `about:` | no | One or two sentences for people |
 | `tags:` | no | Words used to pick journeys to run, such as `negative` |
 | `use:` | yes | Shared flows to run first. One name or a list. Normally `common/login`, which means "make sure I am logged in". Write `use: []` only for a journey that must start logged out, such as a check of the login page itself |
+| `run with:` | no | The data the journey is played with, such as `[default, card-empty]`. `default` is the app's own mock server. The other names are mocks from `mocks.yaml`. Without the line: `default` only. See below |
 | `steps:` | yes | The steps |
 | `meta:` | no | Written by tools (source, path signature, dates). Leave it alone |
+
+**`run with:`: one journey, several answers.** A mock is another answer for a chosen API
+call, listed by name in `mocks.yaml`. This line goes under `use:`:
+
+```yaml
+use: common/login
+run with: [default, card-empty]
+```
+
+`run` plays this journey with the app's own data, and again with `card-empty`. All plays with
+the app's own data come first. A line with only mocks, such as `run with: [card-error]`, plays
+the journey with them alone. `explore` writes this line by itself; you can also edit it.
+Names have letters, digits, `-` and `_`. `lint` reports a name that `mocks.yaml` does not have.
+`run --no-mocks` uses the default data only. In a generated journey, `explore` may add or take
+away names in this line. In `journeys/manual/` no tool changes it. How to make mocks is in
+`CLI_COMMANDS.md`, section 3.13.
 
 ## 3. Commands
 

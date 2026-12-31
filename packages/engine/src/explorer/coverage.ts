@@ -219,6 +219,16 @@ export function coverageMarkdown(crawl: CrawlState): string {
   if (journeys.length === 0) lines.push(crawl.status === 'finished' || crawl.status === 'stopped' ? 'None.' : 'Written when the crawl finishes or stops at a limit.');
   else lines.push(...table(['Journey', 'File', 'Result'], journeys.map((journey) => [journey.title, journey.file, journey.reason ? `${journey.status}: ${journey.reason}` : journey.status])));
 
+  if (crawl.mocks) {
+    lines.push('', '## Mocks', '', `Other answers for chosen API calls, from mocks.yaml, tried ${when(crawl.mocks.at)} after the journeys were written with the app's own data. A mock is played with the journeys named here; "-with-" in a name is a journey that ends where the mock leads.`, '');
+    if (crawl.mocks.rows.length === 0) lines.push('None in mocks.yaml.');
+    else {
+      const used = [...crawl.mocks.rows].sort((a, b) => Number(b.journeys.length > 0) - Number(a.journeys.length > 0));
+      lines.push(...table(['Mock', 'Journeys', 'Worth knowing'], used.map((mock) => [mock.mock, mock.journeys.length > 0 ? mock.journeys.join(', ') : 'not used', [mock.why ?? '', mock.note ?? ''].filter((text) => text !== '').join(' ')])));
+    }
+    if (crawl.mocks.cut !== undefined) lines.push('', `Not every mock was tried, because ${crawl.mocks.cut}. "autoexplore explore --only-mocks" goes on.`);
+  }
+
   lines.push('', '## Stuck queue', '', 'Forms the rules could not pass. A person fills each once: in ask mode during the crawl, or with "autoexplore explore --resolve". What they type is saved as a rule.', '');
   if (crawl.stuck.length === 0) lines.push('None.');
   else {

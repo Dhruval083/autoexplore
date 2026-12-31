@@ -7,7 +7,7 @@ import { hasErrors, type Problem } from '../problems.js';
 import { parseTarget } from '../selectors/grammar.js';
 import { didYouMean, parseDuration, parseYesNo } from '../text.js';
 import type { FileKind, JourneyFile, Step, StepTarget } from './model.js';
-import { stepLabel } from './model.js';
+import { MOCK_NAME, stepLabel } from './model.js';
 import { readYaml, type YamlFile } from './read.js';
 
 export interface ParsedFile {
@@ -17,7 +17,7 @@ export interface ParsedFile {
 }
 
 const HEADER_KEYS: Record<FileKind, string[]> = {
-  journey: ['journey', 'about', 'tags', 'use', 'steps', 'meta'],
+  journey: ['journey', 'about', 'tags', 'use', 'run with', 'steps', 'meta'],
   flow: ['flow', 'about', 'tags', 'use', 'steps', 'meta'],
   guide: ['guide', 'about', 'use', 'go through', 'save as', 'meta'],
 };
@@ -261,6 +261,17 @@ export function parseJourneyText(text: string, file: string): ParsedFile {
     reader.errorAt(reader.line(titlePair.key), 'the journey has no "use:" line.', 'Add "use: common/login". Write "use: []" only for a journey that must start logged out.');
   }
 
+  let runWith: string[] | undefined;
+  const runWithPair = kind === 'journey' ? pairs.get('run with') : undefined;
+  if (runWithPair) {
+    const list = textList(runWithPair.value);
+    if (list === undefined || list.length === 0) reader.error(runWithPair.key, '"run with:" must be a list of names, such as [default, card-empty].', '"default" is the app\'s own data. The other names are mocks from mocks.yaml.');
+    else runWith = list;
+    for (const name of runWith ?? []) {
+      if (!MOCK_NAME.test(name)) reader.error(runWithPair.key, `"run with: ${name}" is not the name of a mock. Names have letters, digits, - and _ only.`);
+    }
+  }
+
   let steps: Step[] = [];
   if (kind === 'guide') {
     // Guides are turned into journeys by `autoexplore guide`, which is built in a later phase.
@@ -275,6 +286,6 @@ export function parseJourneyText(text: string, file: string): ParsedFile {
     if (stepsPair && steps.length === 0 && !hasErrors(reader.problems)) reader.error(stepsPair.key, 'the "steps:" list is empty.');
   }
 
-  const journey: JourneyFile = { kind, file, title, ...(about ? { about } : {}), tags: tags ?? [], use, steps, text };
+  const journey: JourneyFile = { kind, file, title, ...(about ? { about } : {}), tags: tags ?? [], use, ...(runWith ? { runWith } : {}), steps, text };
   return { journey, problems: reader.problems };
 }

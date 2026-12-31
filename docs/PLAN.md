@@ -12,7 +12,9 @@ recorded once and not explored (B-49), and the owner asked for journey names wit
 "-happy" (B-50). On 11 Dec 2026 `init` got the owner's defaults and a sample `.env` (B-51),
 and the README was rewritten for first-time users. Journeys that went back from the review
 screen and never confirmed are fixed (B-52: ways back cut out, every form journey goes on to
-the end of its flow, filled forms are photographed); the owner then reruns step 4 again.**
+the end of its flow, filled forms are photographed); the owner then reruns step 4 again.
+On 30 Dec 2026 Part 1 of mocks was built (B-65, D-49); its checks are running (see "Mocks"
+below).**
 Each later phase starts only when the one before it meets its exit criteria.
 
 Sizes are relative (S, M, L, XL), not dates.
@@ -425,6 +427,28 @@ bank app runs on a mock server that keeps no change. It is in `docs/SITE_NOTES.m
 
 First round, 8 Dec 2026: four problems and the office proxy's pop-up, all fixed in B-42
 (`docs/SITE_NOTES.md` section 6b). The owner reruns step 4 of section 8.2 with `--fresh`.
+
+### Mocks on known journeys (B-65, Part 1 of D-49): built, checks running, 30 Dec 2026
+
+A page can look different depending on what its API answers. The front end team already keeps
+such answers as JSON files next to its own tests. AutoExplore answers chosen calls with them,
+in its own browser only (`docs/ARCHITECTURE.md`, section 18).
+
+Part 1, the approved part, uses mocks on journeys the tool already knows:
+
+- `mocks.yaml` lists the mocks by name, and `autoexplore mocks` drafts it from the team's
+  tests.
+- `explore` tries the mocks after its crawl (`--only-mocks`: without a crawl) and writes
+  `run with:` lines. A mock that leads elsewhere gets a journey of its own.
+- `run` plays each journey with the app's own data first and the mocks after (`--no-mocks`
+  leaves them out). `lint` checks `mocks.yaml`.
+- The sample bank's Manage notifications page loads from an API file, and
+  `apps/mock-bank/dev-tests/` stands in for a front end's tests.
+
+Ideas, not approved to start:
+
+- Exploring the new buttons and screens that a mock brings.
+- An explore of its own for login mocks.
 
 ### Phase 6: negative journeys (M)
 

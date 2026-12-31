@@ -3,7 +3,7 @@
 // the full-size pictures and traces sit next to the page in the same folder.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { totalsOf, type FailureInfo, type JourneyResult, type RunRecord, type StepResult } from './results.js';
+import { playTitle, totalsOf, type FailureInfo, type JourneyResult, type RunRecord, type StepResult } from './results.js';
 
 export interface ReportOptions {
   workspaceRoot: string;
@@ -90,7 +90,10 @@ function visualSection(run: RunRecord, page: Page): string {
   }
   const count = (outcome: string): number => visual.results.filter((result) => result.outcome === outcome).length;
   const accessibility = visual.results.filter((result) => result.accessibilityFailed).length;
-  const title = (id: string): string => run.results[id]?.title || id;
+  const title = (id: string): string => {
+    const result = run.results[id];
+    return result ? playTitle(result) : id;
+  };
   const order = ['different', 'not sent', 'new, not saved', 'new baseline'];
   const word: Record<string, string> = {
     different: '<span class="bad">different</span>',
@@ -204,7 +207,7 @@ ${lastGood}${failure.address ? `<div>Address at that moment: <code>${this.t(fail
       ? `<table><tr><th>#</th><th>Step</th><th>Result</th><th>Time</th><th>Remarks</th></tr>${result.steps.map((step, index) => this.stepRow(step, index)).join('')}</table>`
       : '';
     return `<details class="journey" data-status="${result.status}"${healed ? ' data-healed' : ''}${result.status === 'failed' || result.status === 'blocked' ? ' open' : ''}>
-<summary><span class="badge ${result.status}">${STATUS_WORD[result.status] ?? result.status}</span><b>${this.t(result.title || result.id)}</b><span class="muted">${this.t(result.id)}</span>${reason}<span class="muted">${time(result.durationMs)}, ${login}</span> ${tags}</summary>
+<summary><span class="badge ${result.status}">${STATUS_WORD[result.status] ?? result.status}</span><b>${this.t(playTitle(result))}</b><span class="muted">${this.t(result.id)}</span>${reason}<span class="muted">${time(result.durationMs)}, ${login}</span> ${tags}</summary>
 <div class="body">${skipped}${this.failure(result)}${warnings}${this.source(result)}${steps}</div></details>`;
   }
 }
@@ -231,13 +234,13 @@ export function renderRunReport(run: RunRecord, options: ReportOptions): string 
     for (const step of result.steps) {
       const where = `${page.t(page.rel(step.file))}, line ${step.line}`;
       if (step.healed) {
-        healedRows.push(`<tr><td>${page.t(result.title || result.id)}</td><td>${where}</td><td><code>${page.t(step.label)}</code></td><td><code>${page.t(step.healed.firstTarget)}</code></td><td><code>${page.t(step.healed.workedTarget)}</code>${step.healed.byText ? ' <span class="amber">healed by text</span>' : ''}</td></tr>`);
+        healedRows.push(`<tr><td>${page.t(playTitle(result))}</td><td>${where}</td><td><code>${page.t(step.label)}</code></td><td><code>${page.t(step.healed.firstTarget)}</code></td><td><code>${page.t(step.healed.workedTarget)}</code>${step.healed.byText ? ' <span class="amber">healed by text</span>' : ''}</td></tr>`);
       }
       if (step.foundByText) {
-        textRows.push(`<tr><td>${page.t(result.title || result.id)}</td><td>${where}</td><td><code>${page.t(step.label)}</code></td><td><code>${page.t(step.target ?? '')}</code></td></tr>`);
+        textRows.push(`<tr><td>${page.t(playTitle(result))}</td><td>${where}</td><td><code>${page.t(step.label)}</code></td><td><code>${page.t(step.target ?? '')}</code></td></tr>`);
       }
     }
-    for (const warning of result.warnings) warningRows.push(`<tr><td>${page.t(result.title || result.id)}</td><td>${page.t(warning)}</td></tr>`);
+    for (const warning of result.warnings) warningRows.push(`<tr><td>${page.t(playTitle(result))}</td><td>${page.t(warning)}</td></tr>`);
   }
 
   const statusLine =

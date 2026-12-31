@@ -222,8 +222,8 @@ export class ApplitoolsScreenshots implements VisualProvider {
       }
       found = {
         app,
-        batch: shared ?? { id: randomUUID(), name: batchName(journey.title || journey.id, this.settings.platform), sequenceName: `autoExplore_${app}`, startedAt: journey.startedAt },
-        names: new TestNames(journey.title || journey.id, this.settings.testNames),
+        batch: shared ?? { id: randomUUID(), name: batchName([journey.title || journey.id, journey.mock ?? ''].join(' '), this.settings.platform), sequenceName: `autoExplore_${app}`, startedAt: journey.startedAt },
+        names: new TestNames(journey.title || journey.id, this.settings.testNames, journey.mock),
       };
       this.batches.set(key, found);
     }

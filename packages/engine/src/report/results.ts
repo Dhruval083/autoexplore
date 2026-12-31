@@ -16,6 +16,7 @@ export const failureReasons = [
   'Check failed',
   'Step could not be done',
   'Journey file error',
+  'Mock not used',
 ] as const;
 
 export type FailureReason = (typeof failureReasons)[number];
@@ -69,9 +70,12 @@ export interface FailureInfo {
 export type JourneyStatus = 'passed' | 'failed' | 'blocked' | 'skipped';
 
 export interface JourneyResult {
+  /** As in the plan: the journey's id, with `@<mock>` at its end for a play with a mock. */
   id: string;
   file: string;
   title: string;
+  /** The mock that answered chosen API calls in this play (docs/ARCHITECTURE.md, 18.4). */
+  mock?: string;
   tags: string[];
   status: JourneyStatus;
   startedAt: string;
@@ -84,6 +88,19 @@ export interface JourneyResult {
   warnings: string[];
   /** Why the journey was not run, for `skipped`. */
   skippedBecause?: string;
+}
+
+/** One play of a journey in a run: with the app's own data, or with one mock. */
+export interface PlannedPlay {
+  id: string;
+  file: string;
+  mock?: string;
+}
+
+/** The title of a play as people read it: `Open card (with card-empty)`. */
+export function playTitle(result: Pick<JourneyResult, 'id' | 'title' | 'mock'>): string {
+  const title = result.title || result.id;
+  return result.mock === undefined ? title : `${title} (with ${result.mock})`;
 }
 
 export type RunStatus = 'running' | 'paused' | 'stopped' | 'finished';
@@ -102,7 +119,7 @@ export interface RunRecord {
   /** What was asked for, in words: "everything", "tag negative", a path. */
   selection: string;
   /** The journeys of the run, fixed when it started. */
-  plan: Array<{ id: string; file: string }>;
+  plan: PlannedPlay[];
   results: Record<string, JourneyResult>;
   /** How many times the run logged in. */
   logins: number;

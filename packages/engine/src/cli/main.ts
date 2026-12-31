@@ -5,15 +5,16 @@ import { Command, CommanderError } from 'commander';
 import { SetupError } from '../core/index.js';
 import { commandsCommand } from './commands.js';
 import { doctorCommand, type DoctorCliOptions } from './doctor.js';
-import { exploreCommand, type ExploreCliOptions } from './explore.js';
+import { exploreCommand } from './explore.js';
 import { initCommand } from './init.js';
 import { lintCommand } from './lint.js';
+import { mocksCommand } from './mocks.js';
 import { probeCommand, type ProbeCliOptions } from './probe.js';
 import { recordCommand, type RecordCliOptions } from './record.js';
 import { reportCommand, type ReportCliOptions } from './report.js';
 import { retargetCommand, type RetargetCliOptions } from './retarget.js';
 import { runCommand, type RunCliOptions } from './run.js';
-import { reportSetupError, say, withCommonOptions, workspaceFolder, type CommonOptions } from './shared.js';
+import { reportSetupError, say, withCommonOptions, workspaceFolder, type CommonOptions, type ExploreCliOptions } from './shared.js';
 
 /** Commands that are planned and not built yet, with the phase of docs/PLAN.md that brings them. */
 const LATER: Array<[string, string, number]> = [
@@ -55,6 +56,7 @@ export async function main(argv: string[]): Promise<number> {
     .option('--resume', 'continue a run that was paused, stopped or interrupted')
     .option('--no-visual', 'skip Applitools for this run; local screenshots are still taken')
     .option('--fresh-login', 'log in again for every journey')
+    .option('--no-mocks', 'play journeys with the default data only, whatever their "run with:" line says')
     .action(action((paths: string[], options: RunCliOptions) => runCommand(paths, options), 1));
 
   withCommonOptions(program.command('lint [paths...]').description('check journey files for mistakes'), false).action(
@@ -104,7 +106,13 @@ export async function main(argv: string[]): Promise<number> {
     .option('--max-journeys <n>', 'stop the crawl once this many journeys can be written')
     .option('--when-stuck <what>', 'ask or park, for forms it cannot pass: ask shows them to you during the crawl')
     .option('--resolve', 'go through the stuck queue in a visible window: you fill each parked form once')
+    .option('--only-mocks', 'no crawl: only try mocks on the journeys that are there, those that are new, changed or failed the last time')
+    .option('--no-mocks', 'crawl and write journeys, and leave mocks out')
     .action(action((options: ExploreCliOptions) => exploreCommand(options), 0));
+
+  withCommonOptions(program.command('mocks [folders...]').description("draft mocks.yaml from the front end's own tests; it only adds"), false).action(
+    action((folders: string[], options: CommonOptions) => mocksCommand(folders, options), 1),
+  );
 
   for (const [name, description, phase] of LATER) {
     program

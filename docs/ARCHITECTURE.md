@@ -36,6 +36,8 @@ Explorer   Recorder   Guide compiler  Runner     Reporter    Visual
    |           |           |            |           |           |
    +-----------+-----------+-----+------+-----------+-----------+
                                  |
+        Mocks: mocks.yaml, the front end's API names and answers (18)
+                                 |
         Core: YAML model and command registry, selector engine,
         MUI adapters, fingerprint, settle, config
                                  |
@@ -49,9 +51,10 @@ Dependency rules, enforced by a lint rule and by a test:
 | `core` | nothing else in the engine |
 | `report` | `core` |
 | `visual` | `core` |
-| `runner` | `core`, `visual`, `report` |
+| `mocks` | `core` |
+| `runner` | `core`, `visual`, `report`, `mocks` |
 | `recorder` | `core` |
-| `explorer` | `core`, `runner` (to replay a path and to verify journeys) |
+| `explorer` | `core`, `mocks`, `runner` (to replay a path, to verify journeys and to try mocks) |
 | `guide` | `core`, `runner`, `explorer/forms` |
 | `server` | everything except `cli` |
 | `cli` | everything |
@@ -135,6 +138,8 @@ AutoExplore/
           adapters/       one file per Material UI component kind
           settle/         wait-until-quiet logic, blank detection
           config/         config, seed, data rules, secrets loading, `init`
+        mocks/            mocks.yaml, the API names and codes of the front end's constant.ts, the
+                          answers (18); draft/: `autoexplore mocks`, which reads the team's tests
         runner/           executor, session and login, failure classifier, run state, doctor,
                           probe (probe.ts) and its text report (probe-report.ts)
         explorer/
@@ -143,6 +148,7 @@ AutoExplore/
           actions/        page script that finds what can be clicked; do-not-click rules
           forms/          field detection, value ladder, validity check, stuck queue (stuck.ts) (Phase 5)
           journeys/       path to YAML, naming, negative variants, verification (Phase 5)
+          mocks/          tries mocks on journeys after the default pass (18.5)
         recorder/         page listener, step builder, the recording session
         guide/            waypoint compiler
         report/           HTML report, coverage, test-id worklist, JUnit
@@ -187,6 +193,7 @@ The workspace for the real bank app lives outside this repository, in its own fo
   explore.seed.yaml           entry points, do-not-click list, dropdown rules, limits
   data-rules.yaml             field value rules: shipped defaults + overrides + fixes learned from the stuck queue
   secrets.local.yaml          login password (git-ignored)
+  mocks.yaml                  other answers for chosen API calls, by name (18)
   .env                        Applitools key, server and proxy, when they are not set in the environment (git-ignored, 12)
   .env.example                the sample .env that init writes, with placeholders only (committed, B-51)
   fixtures/sample-upload.pdf  the single file used for every upload field
@@ -212,6 +219,7 @@ The workspace for the real bank app lives outside this repository, in its own fo
       failures/  traces/      screenshot and trace of each failed journey
     coverage.md               screens, journeys, blank pages, stuck forms
     testid-worklist.md        elements that need a test id
+    mocks-not-drafted.md      front-end tests `autoexplore mocks` could not turn into a mock (18.2)
   .autoexplore/               machine state: explore graph, run history (not for people)
   .gitignore                  keeps secrets.local.yaml, .env and .autoexplore/ out of git, and the reports'
                               pictures/, failures/ and traces/ (B-57); the rest of reports/ is committed
@@ -1170,6 +1178,8 @@ and `test/journeys.test.ts`, each named B-49.
 
 1. Collect the journeys asked for: one file, a folder, a tag, everything, or the failures of the
    last run. A file in `manual/` replaces the file with the same relative path in `generated/`.
+   A journey with a `run with:` line is planned once per name in it: all plays with the default
+   data first, then the plays with a mock (18.4).
 2. Journeys run in order, one at a time. One login is reused across the run (owner decision
    D-36):
    - `use: common/login` means "make sure the session is logged in". When there is no live
@@ -1191,6 +1201,7 @@ and `test/journeys.test.ts`, each named B-49.
 | Failure reason | Detected by |
 |---|---|
 | Journey file error | The journey, or a shared flow it uses, has a mistake that `lint` reports. No browser step is run for it |
+| Mock not used | Every step passed, but the call the play's mock answers was never made (18.4) |
 | Shared flow failed | A `use:` flow failed. The journey is **blocked**, not failed, and the report shows what went wrong inside the flow. After three in a row the run stops, so a broken login does not fail 2,000 journeys one by one. The journeys that were not reached are **skipped** |
 | Blank page | Blank detection fired (6.6). Errors the app reported are quoted under it |
 | App error | An uncaught error in the page, or a 5xx reply, during the failing step or the step before it |
@@ -1425,7 +1436,7 @@ one exists, so the text is not needed again at replay.
 | Report | Contents |
 |---|---|
 | Run report (`reports/<run-id>/index.html`) | Totals; per journey: passed, failed, blocked, skipped; failure reason; failing step shown inside the journey text; last good step; screenshot; healed steps and steps found by text, with file and line; warnings; link to the trace. Visual differences in their own section, apart from failures. One page that opens offline: styles and the filter are inside it, and failure screenshots are embedded (the first 150 of a run; the rest, the full-size pictures and the traces are files next to the page) |
-| Coverage (`reports/coverage.md`) | Screens and routes found, journeys per area, error screens (error dialogs and messages, app crashes, white pages; 7.15), stuck forms, how each tab, dropdown and radio group was treated (variant or value), actions skipped and why, external links not followed, new-tab links skipped |
+| Coverage (`reports/coverage.md`) | Screens and routes found, journeys per area, error screens (error dialogs and messages, app crashes, white pages; 7.15), stuck forms, how each tab, dropdown and radio group was treated (variant or value), actions skipped and why, external links not followed, new-tab links skipped, and which journeys use each mock (18.5) |
 | Test-id worklist (`reports/testid-worklist.md`) | Per screen: elements without a usable test id, with a suggested id. Elements found only by visible text come first |
 | Machine output | `reports/<run-id>/results.json` now, JUnit XML when CI is added |
 
@@ -1558,9 +1569,10 @@ autoexplore probe --after <journey> | --manual | <route>  [--popups] [--only <ki
                     [--own-classes] [--out <file>]
                                      text-free DOM structure report, to tune adapters on the real app
 autoexplore explore [--resume] [--fresh] [--area <name>] [--budget 2h] [--max-journeys <n>]
-                    [--when-stuck ask|park]
+                    [--when-stuck ask|park] [--only-mocks] [--no-mocks]
+autoexplore mocks [folder...]        draft mocks.yaml from the front end's own tests (18.2)
 autoexplore run <file|folder> | --all | --failed | --tag <tag> | --resume
-                    [--no-visual] [--fresh-login]
+                    [--no-visual] [--fresh-login] [--no-mocks]
 autoexplore record --name <path> | --flow <path>  [--after <journey or flow>] [--title <text>]
                                      always opens a visible browser
 autoexplore guide <guide file>
@@ -1675,6 +1687,11 @@ run:
   one at a time: yes
   reuse login across journeys: yes   # no = a fresh login for every journey, same as --fresh-login
   save a trace on failure: yes       # a Playwright trace next to the failure screenshot
+mocks:                       # other answers for chosen API calls: section 18
+  e2e folder: ''             # the front end's e2e folder, from this folder or absolute. Empty: no mocks
+  constants file: constant.ts      # in that folder: API_ROUTE, RESPONSE_MAPPING, RESPONSE_MESSAGE
+  try mocks on: shortest journey   # or: every journey (that makes the mock's call)
+  budget: 30 minutes         # how long one explore may try mocks
 applitools:                  # names and sources: section 12 and DECISIONS B-46
   enabled: no
   mode: ultrafast grid       # or: classic (picture taken on the laptop)
@@ -1793,7 +1810,7 @@ secret without the secret landing in a journey: `use: ${login.password}`.
 Nothing in the design needs a person or a screen: explorer and runner have a headless mode
 from the start (14.1), the runner has exit codes and machine-readable results, and the control
 center is optional. To add CI later: JUnit output, and optional sharding of the journey list
-across machines.
+across machines. Mocks run there as on the laptop (18.6).
 
 ## 17. Security and privacy
 
@@ -1813,8 +1830,187 @@ across machines.
   flow has finished, and does not record a trace at all for a journey that types a `${...}`
   secret (for example a change-password journey). Such a journey still gets its failure
   screenshot.
+- The front end's e2e folder is only read: its TypeScript files as text, never run, and its
+  JSON files as answers for calls in the tool's own browser. `.autoexplore/mocks.json` holds the
+  addresses of the calls journeys make; like the rest of that folder it stays on the machine.
 - Screenshots, traces and reports stay in the workspace. Traces can contain page content, so
   `reports/` is git-ignored by default.
 - `workspaces/mock-bank/secrets.local.yaml` is the one secrets file that is committed, on
   purpose: it holds the public demo login of the sample bank, which is also printed on its
   login page (B-10). Every other `secrets.local.yaml` stays git-ignored.
+
+## 18. Mocks: other answers for chosen API calls
+
+Owner decision D-49, built as B-65. One page can look different depending on what its API
+answers: no cards, a zero balance, an error, an extra button. The front-end team already keeps
+such answers as JSON files next to its own Playwright tests. AutoExplore uses those files: it
+answers the chosen API calls in its own browser and lets every other call through.
+
+**The fixed rule (owner).** The first run of anything uses the app's own mock server, with no
+call answered by the tool. That is the *default* data. Mocks come only afterwards, and only for
+a journey that makes the mock's call. `explore` crawls and writes journeys with the default
+data and tries mocks after that. `run` plays every journey with the default data first and the
+mocks after them. A session without a mock registers no answer at all (`Session.fresh`), and a
+regression test counts the calls that reach the server.
+
+Part 1, described here, uses mocks on journeys the tool already knows. Two more parts were
+agreed as ideas and are not built: exploring the new buttons and screens a mock brings, and an
+explore of its own for login mocks.
+
+### 18.1 The files
+
+```
+<front end>/e2e/                  read only, never run and never changed by the tool
+  constant.ts                     API_ROUTE: name to address pattern. RESPONSE_MAPPING: name to
+                                  response code. RESPONSE_MESSAGE: name to description
+  <area>/*.spec.ts                the team's tests, from which `autoexplore mocks` drafts
+  <area>/mocks/*.json             the answers
+<workspace>/
+  autoexplore.config.yaml         mocks: e2e folder, try mocks on, budget (section 15)
+  mocks.yaml                      the mocks, by name. Written by `autoexplore mocks`, edited by people
+  journeys/generated/**           a journey says which mocks it is played with: `run with:`
+  reports/mocks-not-drafted.md    tests whose data is made in code, with file, line and title
+  .autoexplore/mocks.json         machine state: the calls each journey makes, and what was tried
+```
+
+`mocks.yaml`, one entry per mock:
+
+```yaml
+card-empty:
+  PRODUCT_CARD_DETAIL: accounts/mocks/product-card-detail-empty.json
+balance-zero:
+  CORE_BALANCES: accounts/mocks/balance-zero.json
+  try on: every journey
+details-error:
+  CORE_BALANCES: accounts/mocks/balances.json
+  GET_ACCOUNT_DETAILS:
+    file: accounts/mocks/account-details.json
+    response code: GENERAL_EXCEPTION     # a name from RESPONSE_MAPPING, or a code in quotes: "99999"
+    response description: GENERIC_ERROR  # a name from RESPONSE_MESSAGE, or a text in quotes
+  main api: GET_ACCOUNT_DETAILS
+card-blocked:
+  PRODUCT_CARD_DETAIL: accounts/mocks/card-blocked.json
+  skip: yes
+```
+
+- An API is written by its name in `API_ROUTE`; its file is relative to the e2e folder. An
+  optional `status:` sets the HTTP status (200 when left out).
+- Several APIs under one name are one mock: all of them are answered together.
+- **The main API** of a mock decides which journeys it is tried on and whether it was used. It
+  is the one under `main api:`, else the last one with a response code, else the last one. The
+  others are set-up for it.
+- A code or description of one word without quotes is a name from `constant.ts`. In quotes, as a
+  number or as several words it is the text itself.
+- `response code` and `response description` are written at
+  `serviceResponse.responseHeader.responseContext` of a copy of the JSON. The file is never
+  changed. A file without that place, a name `constant.ts` does not have, and a name that
+  stands for several codes are mistakes with a line number.
+- `skip: yes` switches a mock off everywhere and keeps the draft command from adding it again.
+- `default` is not a name a mock can have. One mock is used at a time; mocks are not combined.
+
+`constant.ts` and the tests are read as text with the TypeScript parser (`src/mocks/`,
+`typescript` is a dependency of the engine for this). Nothing in them is run.
+
+### 18.2 The draft command
+
+`autoexplore mocks [folder...]` reads the team's test files and adds what it finds to
+`mocks.yaml`. It only adds: text that is there is never changed. An entry with the same APIs,
+files, codes and descriptions counts as there, whatever its name.
+
+It reads each object that has `[API_ROUTE.NAME]` as a key, in a file that calls `test` or `it`.
+A value it understands is: an imported JSON file; that file through
+`overrideResponseCodeAndMessage({ mock, responseCode, responseDescription })`; or an object that
+spreads one imported file at every level and sets only the code and the description. Anything
+else (a function call, `structuredClone` with changes, also through a loop or a second name,
+another changed field) cannot be read without running it, so the test is not drafted. It is printed and saved in
+`reports/mocks-not-drafted.md`, so that nothing is left out in silence.
+
+The name of a draft is the main API's file name, with the name of the code when one is set, or
+of the description when only that is set.
+
+### 18.3 Answering the calls
+
+`Session.fresh(mock)` opens a new browser context, then registers one Playwright route that
+matches only the mock's address patterns. It wins over the "block other sites" route, because
+the route registered last is asked first. Patterns are matched the way Playwright matches them
+(`mocks/glob.ts`); of two patterns in one mock that match the same call, the last listed wins.
+Service workers are blocked in such a session, because a call they answer never reaches a
+route. The mock is there from the first page on, so it also covers the calls of the login and
+the home page. It goes away with the context: a session with a mock is never reused.
+
+The session counts the calls it answered per API. Of two names in one mock with the same address
+only the last answers, so that one counts as the main API when either is. An answer with status 500 that the tool gave
+itself is not an app error.
+
+### 18.4 `run`
+
+`run with: [default, card-empty]`, a line at the top of a journey under `use:`, plays the
+journey once with the default data and once with each mock. Without the line it is played with
+the default data only. The run plans all default plays first, then all plays with a mock, each
+with its own fresh login. That keeps the fixed rule and the reused login of section 8.
+
+- A play is planned as `<journey id>@<mock>`, so resume, `--failed`, pictures and results are
+  per journey and mock. `--no-mocks` leaves the plays with a mock out, and so does `skip: yes`.
+  With `--resume` it takes the plays with a mock that are left out of that run for good.
+- A mock that breaks a shared flow counts once towards the "three times in a row" that ends a
+  run early (section 8), because it breaks the flow in each of its plays.
+- The play fails with "Mock not used" when all steps passed and the main API was never called.
+  The detail says so when a call matched except for its `?...` part.
+- The Applitools test name gets the mock's name at its end: `openCard_cardDetails` and
+  `openCard_cardDetails_cardEmpty`. Default names do not change. A mock that is renamed starts
+  new baselines.
+- A mock that cannot be used (its file is gone) fails its own play only. A wrong `e2e folder`
+  or a `mocks.yaml` that cannot be read is a setup mistake (exit code 2), but only when a
+  journey of the run names a mock.
+
+### 18.5 `explore`
+
+After the crawl and the writing of the journeys, `explore` tries the mocks
+(`explorer/mocks/`). `--only-mocks` does only this part, on the journeys that are there, with
+no crawl. `--no-mocks` leaves it out.
+
+1. **Which calls a journey makes** is read from its replay after a fresh login with the default
+   data, not from the crawl, because an app can keep answers from page to page. The calls until
+   the login has finished, which include the home page's, are kept apart from the calls of the
+   journey's own steps. A journey that was replayed when it was written needs no second replay.
+2. **Which journeys a mock is tried on**: those whose own steps call its main API. When the
+   login or the home page calls it, the home page alone counts as a journey too, with no click
+   (`home/home-page.yaml`, written only when a mock needs it).
+   - `shortest journey` (the default) takes the one with the fewest steps. When the mock changes
+     no text there, the next one is tried, up to three; if none shows a change, the first is kept.
+   - `every journey` takes all of them. A journey where only the login makes the call is taken
+     too when the mock changes a text on one of its pictures.
+   `try on:` of the mock wins over `try mocks on:` of the config.
+3. **The try**: a fresh login with the mock, then the journey's steps.
+   - All steps work: the mock's name goes into the journey's `run with:` line.
+   - A step cannot be done after the mock's call was answered: the mock leads somewhere else. A
+     journey of its own is written next to the first, `<name>-with-<mock>.yaml`, with the steps
+     that worked, a check of the screen it ends on, a snapshot, and `run with: [<mock>]`. It is
+     replayed once with the mock before it is trusted. It is a normal journey, not one of
+     `_errors/`, because the mock causes the error screen on purpose.
+   - The login itself fails: the mock belongs to the login. It is listed and not used.
+   - The page turns white, or the main API is not called: listed with the reason.
+4. **What was tried is remembered** with a hash of the mock (its APIs and JSON) and of the
+   journey's steps. Only new or changed pairs are tried again. `--only-mocks` also tries again what
+   failed or was not called the last time, because the app itself may have changed. When a
+   journey's steps change, its own-journey twins are tried anew, and retired when they no longer
+   hold or the journey no longer makes the call. A name in `run with:` that `mocks.yaml` no
+   longer has is taken out of generated journeys, as long as there is a `mocks.yaml`. Files under `journeys/manual/` are never
+   changed; a manual journey that names a mock counts as using it.
+5. **Budget**: `mocks: budget`, 30 minutes when left out, apart from the crawl's `--budget`.
+   With `--only-mocks`, `--budget` sets it. What was not reached is listed, and
+   `explore --only-mocks` goes on. Ctrl+C ends the part after the journey in progress (exit code
+   130). A login that fails with the default data ends it too (exit code 1).
+
+The coverage report has a section "Mocks": each mock, the journeys that use it, or why none
+does.
+
+A mock can change which item sits at a place. A step with a position target
+(`main > card[2]`) then acts on whatever is there now. The remedy is the same as elsewhere: a
+test id.
+
+### 18.6 In CI
+
+The job starts the front end and its mock server and runs `autoexplore run`, as on the laptop.
+`mocks.yaml` and the `run with:` lines are committed, and the front end's e2e folder is found
+through the config. No explore is needed there.

@@ -3,6 +3,7 @@
 // which is the only way the tool ever leaves a page it cannot click its way out of.
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { InPage, installInPage, NetworkWatch, SetupError, type Config } from '../core/index.js';
+import { answerFor, matchesButForQuery, type SessionMock } from '../mocks/index.js';
 import { siteAllowed } from './sites.js';
 
 export interface BrowserChoice {
@@ -78,6 +79,16 @@ export class Session {
   keepOtherTabs = false;
   /** Requests to other sites stopped in the browser (`block other sites`). Only a count is kept. */
   blockedRequests = 0;
+  /** The mock that answers chosen API calls in the current context (18.3). Undefined: every call goes to the app's own server. */
+  mock: SessionMock | undefined;
+  /** How often the current context made a call the mock answers, by API. */
+  private readonly mockCalls = new Map<string, number>();
+  /** A call that would have been the mock's main one without its `?...` part, as its path. */
+  mockMissedByQuery: string | undefined;
+  /** When true, the addresses of the page's API calls are kept in `calls`, for the explorer (18.5). */
+  recordCalls = false;
+  /** The API calls of the current context, in order, while `recordCalls` is on. */
+  calls: string[] = [];
   /** Set once the app opened another page than home after a login: later logins check briefly (B-42). */
   loginOpensElsewhere = false;
 
@@ -104,11 +115,21 @@ export class Session {
     this.seen.add(path);
   }
 
-  /** Closes the current context, if any, and opens an empty new one. Nothing is logged in afterwards. */
-  async fresh(): Promise<LivePage> {
+  /** How often the mock's main call was made in the current context. 0 without a mock. */
+  get mockUsed(): number {
+    return this.mock ? (this.mockCalls.get(this.mock.main.api) ?? 0) : 0;
+  }
+
+  /**
+   * Closes the current context, if any, and opens an empty new one. Nothing is logged in
+   * afterwards. Only with a mock are calls answered by the tool, until the context ends: without
+   * one, no route for them exists and everything reaches the app's own server (D-49).
+   */
+  async fresh(mock?: SessionMock): Promise<LivePage> {
     await this.end();
     const { width, height } = this.config.browser.windowSize;
-    const context = await this.browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+    // A call answered by a service worker never reaches a route, so a mock's session has none.
+    const context = await this.browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, ...(mock ? { serviceWorkers: 'block' as const } : {}) });
     if (this.config.browser.blockOtherSites) {
       // Stopped before they leave the browser: an office proxy never asks for a password (B-42).
       const appHost = new URL(this.config.app.baseUrl).hostname;
@@ -121,6 +142,7 @@ export class Session {
         },
       );
     }
+    if (mock) await this.answerWith(context, mock);
     const script = await installInPage(context, {
       testIdAttributes: this.config.testIdAttributes,
       busyIndicators: this.config.busyIndicators.map((target) => target.segments),
@@ -142,8 +164,16 @@ export class Session {
     page.on('pageerror', (error) => {
       this.appErrors.push({ kind: 'error', text: firstLine(error) });
     });
+    page.on('request', (request) => {
+      const kind = request.resourceType();
+      if (kind !== 'xhr' && kind !== 'fetch') return;
+      if (this.recordCalls) this.calls.push(request.url());
+      if (mock && matchesButForQuery(mock.main.matches, request.url())) this.mockMissedByQuery ??= new URL(request.url()).pathname;
+    });
     page.on('response', (response) => {
       if (response.status() < 500) return;
+      // An error the mock gives on purpose is not the app's.
+      if (mock && answerFor(mock, response.url())) return;
       let where = response.url();
       try {
         where = new URL(response.url()).pathname;
@@ -156,12 +186,31 @@ export class Session {
     return this.live;
   }
 
+  /** Answers the mock's calls in the browser. Asked before the route that stops other sites, because it is added later. */
+  private async answerWith(context: BrowserContext, mock: SessionMock): Promise<void> {
+    this.mock = mock;
+    await context.route(
+      (address) => answerFor(mock, address.href) !== undefined,
+      (route) => {
+        const address = route.request().url();
+        const answer = answerFor(mock, address);
+        if (answer) this.mockCalls.set(answer.api, (this.mockCalls.get(answer.api) ?? 0) + 1);
+        const done = answer ? route.fulfill({ status: answer.status, contentType: 'application/json', body: answer.body }) : route.fallback();
+        void done.catch(() => undefined);
+      },
+    );
+  }
+
   /** Closes the current context. The next journey that needs a login gets a fresh one. */
   async end(): Promise<void> {
     const live = this.live;
     this.live = undefined;
     this.loggedIn = false;
     this.tracing = false;
+    this.mock = undefined;
+    this.mockCalls.clear();
+    this.mockMissedByQuery = undefined;
+    this.calls = [];
     this.seen.clear();
     if (live) await live.context.close().catch(() => undefined);
   }

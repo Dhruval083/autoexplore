@@ -36,9 +36,25 @@ export interface JourneyFile {
   tags: string[];
   /** Shared flows to run first, such as `common/login`. */
   use: string[];
+  /**
+   * The data the journey is played with, as written: `default`, the app's own mock server, and
+   * the names of mocks from mocks.yaml (docs/ARCHITECTURE.md, section 18). Missing: default only.
+   */
+  runWith?: string[];
   steps: Step[];
   /** The file's text, so a report can show the failing step in place. */
   text: string;
+}
+
+/** The word in `run with:` for the app's own data, with no call answered by the tool. */
+export const DEFAULT_DATA = 'default';
+/** A name for a mock: letters, digits, - and _. */
+export const MOCK_NAME = /^[A-Za-z0-9][\w-]*$/;
+
+/** What `run with:` asks for: the app's own data or not, and which mocks, each once. */
+export function playsOf(journey: Pick<JourneyFile, 'runWith'> | undefined): { withDefault: boolean; mocks: string[] } {
+  const names = journey?.runWith ?? [DEFAULT_DATA];
+  return { withDefault: names.includes(DEFAULT_DATA), mocks: Array.from(new Set(names.filter((name) => name !== DEFAULT_DATA))) };
 }
 
 /** How a step reads in a report or a message: `fill: Amount (SGD)`. */

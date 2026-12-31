@@ -9,6 +9,8 @@ export interface CaptureJourney {
   /** Absolute path of the journey file. Its folder gives the area. */
   file: string;
   title: string;
+  /** The mock this play uses (docs/ARCHITECTURE.md, 18.4). It goes into the names of the checks. */
+  mock?: string;
   /** When this run of the journey started. A journey run twice gets two batches. */
   startedAt: string;
 }

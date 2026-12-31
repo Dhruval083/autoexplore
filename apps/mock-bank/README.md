@@ -27,6 +27,15 @@ from: "Billers", with a search box on top and the billers in three groups that o
 close, the first one open. It copies the owner's "billing organisation" field (DECISIONS
 B-56).
 
+The Manage notifications page (Services) is the one page that loads its content from an API.
+It reads the file `public/api/notifications/settings.json`, which is the default data. It is
+there so that mocks can be tried (`docs/ARCHITECTURE.md`, section 18). With the answers in
+`dev-tests/services/mocks/` the page looks different: no section at all, one more section, or
+an error dialog.
+
+`dev-tests/` is a stand-in for a front end's own tests. `autoexplore mocks` reads it as text.
+It is never run, and it is not part of the build or the type check.
+
 Port 3000 must be free: the sample bank always uses 3000, like the real app's local build.
 
 To start it in Chinese without clicking the language button, set `VITE_DEFAULT_LANGUAGE=zh`:
@@ -95,6 +104,8 @@ src/
   data/              mock data, field rules, in-memory store
   i18n/strings.ts    every text, in both languages
   pages/             one folder per area
+public/              files served as they are: the sample PDFs, and api/ with the notification settings
+dev-tests/           a stand-in for a front end's own tests, never run
 scripts/             builds GROUND_TRUTH.md
 test/                unit tests
 e2e/                 browser check

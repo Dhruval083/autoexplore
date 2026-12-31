@@ -8,7 +8,7 @@
 import { parseDocument } from 'yaml';
 import { findCommand } from '../commands/registry.js';
 import { formatTarget } from '../selectors/grammar.js';
-import type { FileKind, JourneyFile, Step } from './model.js';
+import { DEFAULT_DATA, type FileKind, type JourneyFile, type Step } from './model.js';
 
 /** One step as a tool writes it. Targets are in their written form, such as `testid=amount`. */
 export interface WrittenStep {
@@ -33,6 +33,8 @@ export interface WrittenJourney {
   tags?: string[];
   /** Shared flows to run first. Left out of a flow when empty. */
   use: string[];
+  /** `default` and names of mocks (docs/ARCHITECTURE.md, 18.4). Left out when it is only the default. */
+  runWith?: readonly string[];
   steps: WrittenStep[];
 }
 
@@ -53,6 +55,36 @@ export function yamlText(text: string): string {
 function inlineList(items: readonly string[]): string {
   const simple = items.every((item) => /^[\w./-]+$/.test(item));
   return simple ? `[${items.join(', ')}]` : `[${items.map((item) => JSON.stringify(item)).join(', ')}]`;
+}
+
+/** The `run with:` line, or null when the journey is played with the default data only. */
+export function runWithLine(names: readonly string[] | undefined): string | null {
+  if (names === undefined || names.length === 0 || (names.length === 1 && names[0] === DEFAULT_DATA)) return null;
+  return `run with: ${inlineList(names)}`;
+}
+
+/**
+ * The text of a journey file with another `run with:` line. Every other line stays as it was,
+ * with its comments. The line stands under `use:`.
+ */
+export function withRunWith(text: string, names: readonly string[]): string {
+  const lines = text.split('\n');
+  /** The lines that belong to a header key: its own, and the indented or listed ones under it. */
+  const blockOf = (key: RegExp): { start: number; end: number } | null => {
+    const start = lines.findIndex((line) => key.test(line));
+    if (start < 0) return null;
+    let end = start + 1;
+    while (end < lines.length && /^(\s+\S|-\s)/.test(lines[end] as string)) end += 1;
+    return { start, end };
+  };
+  const old = blockOf(/^run with\s*:/i);
+  if (old) lines.splice(old.start, old.end - old.start);
+  const line = runWithLine(names);
+  if (line !== null) {
+    const after = blockOf(/^use\s*:/i) ?? blockOf(/^journey\s*:/i);
+    lines.splice(after ? after.end : 0, 0, line);
+  }
+  return lines.join('\n');
 }
 
 function targetLines(key: string, targets: readonly string[]): string[] {
@@ -88,6 +120,8 @@ export function formatJourney(journey: WrittenJourney): string {
   if (journey.kind === 'journey' || journey.use.length > 0) {
     lines.push(`use: ${journey.use.length === 1 ? (journey.use[0] as string) : inlineList(journey.use)}`);
   }
+  const runWith = runWithLine(journey.runWith);
+  if (journey.kind === 'journey' && runWith !== null) lines.push(runWith);
   if (journey.kind === 'journey') lines.push('');
   lines.push('steps:');
   for (const step of journey.steps) lines.push(...stepLines(step));

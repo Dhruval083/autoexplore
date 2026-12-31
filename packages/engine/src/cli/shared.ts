@@ -7,10 +7,12 @@ import {
   hasErrors,
   loadWorkspace,
   LOGIN_FLOW,
+  parseDuration,
   readJourneyFile,
   SetupError,
   type JourneyFile,
   type Problem,
+  type Seed,
   type Workspace,
 } from '../core/index.js';
 
@@ -18,6 +20,19 @@ export interface CommonOptions {
   workspace?: string;
   headless?: boolean;
   headed?: boolean;
+}
+
+export interface ExploreCliOptions extends CommonOptions {
+  resume?: boolean;
+  fresh?: boolean;
+  area?: string;
+  budget?: string;
+  maxJourneys?: string;
+  whenStuck?: string;
+  resolve?: boolean;
+  onlyMocks?: boolean;
+  /** False when --no-mocks was given. */
+  mocks?: boolean;
 }
 
 /** Adds the options that work on every command (docs/CLI_COMMANDS.md, section 2). */
@@ -97,4 +112,22 @@ export function flowsToReach(after: StartingPoint | undefined): string[] {
   if (!after) return [LOGIN_FLOW];
   if (after.journey.kind === 'journey' || after.flowName === LOGIN_FLOW) return [after.flowName];
   return [LOGIN_FLOW, after.flowName];
+}
+
+const plain = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** The seed's own spelling of the area the person named, or a mistake when it is not an entry point. */
+export function areaFrom(given: string, seed: Seed): string {
+  if (seed.entryPoints.length === 0) {
+    throw new SetupError(`"--area ${given}" needs the "entry points" list in explore.seed.yaml, and that list is empty. Add the top menu items there.`);
+  }
+  const found = seed.entryPoints.find((entry) => plain(entry) === plain(given));
+  if (!found) throw new SetupError(`"--area ${given}" is not one of the entry points in explore.seed.yaml: ${seed.entryPoints.map((entry) => `"${entry}"`).join(', ')}.`);
+  return found;
+}
+
+export function budgetFrom(given: string): number {
+  const ms = parseDuration(given);
+  if (ms === undefined || ms <= 0) throw new SetupError(`"--budget ${given}" is not a length of time. Write it like 2h, 45m or 90 minutes.`);
+  return ms;
 }

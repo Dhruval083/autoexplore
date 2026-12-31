@@ -40,6 +40,7 @@ const BY_CODE: Record<FailureCode, FailureReason> = {
   timeout: 'Timeout',
   'flow failed': 'Shared flow failed',
   'file error': 'Journey file error',
+  'mock not used': 'Mock not used',
 };
 
 /** Codes for which a field marked invalid is the likely real cause. */
@@ -50,6 +51,9 @@ function own(facts: FailureFacts): Classified {
   const what = [failure.message, ...failure.detail];
 
   if (failure.code === 'file error') return { reason: 'Journey file error', message: failure.message, detail: failure.detail };
+
+  // Every step passed: what the page shows at the end is not the reason.
+  if (failure.code === 'mock not used') return { reason: 'Mock not used', message: failure.message, detail: failure.detail };
 
   if (facts.blank || failure.code === 'blank page') {
     const detail = failure.code === 'blank page' ? [...failure.detail] : [`The step failed with: ${failure.message}`, ...failure.detail];

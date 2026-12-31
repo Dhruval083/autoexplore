@@ -1,15 +1,16 @@
 # Engine
 
-The tool itself, as one package with nine modules under `src/`. Code arrives phase by phase
+The tool itself, as one package with ten modules under `src/`. Code arrives phase by phase
 (see `docs/PLAN.md`).
 
 | Module | What it holds | State |
 |---|---|---|
 | `core` | Journey files (reading, checking, retargeting, writing), the command registry, targets and which of them a step gets, the scripts that run inside the page, Material UI adapters, settle, config and secrets | Built in Phase 2. The journey writer, the target ladder and the probe script in Phase 3 |
+| `mocks` | Reads `mocks.yaml`, the front end's `constant.ts` and its JSON answers, drafts `mocks.yaml` from the team's tests, and matches address patterns. Uses the TypeScript parser and runs nothing | Built (B-65) |
 | `runner` | Replays journeys, keeps the login session, classifies failures, keeps run state, `doctor`, `probe` | Built in Phase 2. `probe` in Phase 3 |
 | `report` | HTML run report, `results.json`, test-id worklist | Built in Phase 2. The crawl writes its own coverage report (`explorer/coverage.ts`) |
 | `visual` | Screenshots behind a small provider interface | Local screenshots built in Phase 2. Applitools in Phase 9 |
-| `cli` | The `autoexplore` commands | `init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report` built in Phase 2. `record` and `probe` in Phase 3. `explore` in Phase 4 |
+| `cli` | The `autoexplore` commands | `init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report` built in Phase 2. `record` and `probe` in Phase 3. `explore` in Phase 4. `mocks` with B-65 |
 | `recorder` | Saves a journey from clicks made by hand: the listener inside the page, the step builder, the recording session, saving | Built in Phase 3 |
 | `explorer` | Crawls the app by clicking, keeps the screen graph and its saved state, writes the coverage report; writes journeys from Phase 5 | Step 1 (moving between screens) built in Phase 4. Forms and journeys in Phase 5 |
 | `guide` | Expands a list of waypoints into a journey | Phase 7 |
@@ -27,6 +28,8 @@ The tool itself, as one package with nine modules under `src/`. Code arrives pha
 | `src/core/adapters/` | How to click, type, choose, check, pick a date and upload on Material UI components |
 | `src/core/settle/` | Waiting until the page is ready, and blank page detection |
 | `src/core/config/` | The settings file, `${...}` values and secrets, workspace folders, `init` |
+| `src/mocks/` | Mocks (docs/ARCHITECTURE.md, section 18). `file.ts` reads `mocks.yaml`, `constants.ts` reads `constant.ts`, `book.ts` puts a mock together, `answer.ts` makes the body of an answer, `glob.ts` matches address patterns, `draft/` drafts from the team's tests. It imports only `core` |
+| `src/explorer/mocks/` | The mock pass of `explore`: `pass.ts` tries each mock on the journeys that make its call, `ending.ts` plans the journey to where a mock leads, `state.ts` remembers what was tried |
 | `src/recorder/` | `inpage.ts` hears what the person does and sends one message per action. `steps.ts` turns the messages into steps (plain logic, unit tested). `session.ts` connects the two. `save.ts` writes the file |
 | `src/runner/probe.ts`, `probe-report.ts` | `probe`: opening the popups, and the text report with its numbered lines |
 | `src/explorer/` | The crawl (docs/ARCHITECTURE.md, 7.13). `actions/inpage.ts` lists what can be clicked on a screen, `actions/rules.ts` applies the do-not-click list, `graph/` holds the screen graph (fingerprints, recording what was seen, the next action, the saved state), `crawl.ts` is the loop, `coverage.ts` writes the reports |

@@ -1,0 +1,13 @@
+{
+  "serviceResponse": {
+    "responseHeader": {
+      "responseContext": {
+        "responseCode": "00000",
+        "responseDescription": "Success"
+      }
+    },
+    "responseBody": {
+      "sections": []
+    }
+  }
+}

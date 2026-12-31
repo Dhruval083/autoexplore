@@ -15,6 +15,8 @@ export interface Checkpoint {
    * the state showed the form empty, so a replay does not compare its texts with that visit.
    */
   filled?: true;
+  /** What an earlier visit showed here, in place of the crawl's first visit of the state (18.5). */
+  texts?: Record<string, string>;
 }
 
 /** The end of the name of a filled form's snapshot: `snapshot: Transfer (filled)` (B-52). */

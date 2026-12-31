@@ -8,7 +8,7 @@ import path from 'node:path';
 import { formatJourney, LOGIN_FLOW, readJourneyFile, toWrittenSteps, type Workspace, type WrittenStep } from '../../core/index.js';
 import { ERROR_KIND_WORDS, type CrawlState, type JourneyOutcome } from '../graph/model.js';
 import { isFilledSnapshot, slug, type PlannedJourney } from './plan.js';
-import type { Verifier } from './verify.js';
+import type { Replay, Verifier } from './verify.js';
 
 /** Which file each journey signature is written to, relative to journeys/generated/, with `/`. */
 export interface JourneyIndex {
@@ -98,8 +98,8 @@ function withIgnores(steps: readonly WrittenStep[], extra: KeptIgnores, byStep: 
   });
 }
 
-function textOf(journey: PlannedJourney, steps: WrittenStep[]): string {
-  return formatJourney({ kind: 'journey', title: journey.title, about: aboutOf(journey), tags: journey.tags, use: [LOGIN_FLOW], steps });
+function textOf(journey: PlannedJourney, steps: WrittenStep[], runWith: readonly string[] | undefined): string {
+  return formatJourney({ kind: 'journey', title: journey.title, about: aboutOf(journey), tags: journey.tags, use: [LOGIN_FLOW], ...(runWith ? { runWith } : {}), steps });
 }
 
 /** The title of a journey file written before, if there is one: a known journey keeps it (B-58). */
@@ -139,6 +139,8 @@ export interface WriteJourneysOptions {
   /** Retire the files of journeys that are gone: only after a finished crawl of the whole app. */
   retire: boolean;
   log: (line: string) => void;
+  /** Told what a replay that passed saw, once the journey is written: the mocks go by its calls (18.5). */
+  replayed?: (file: string, replay: Replay) => void;
 }
 
 /** Writes the journeys and keeps the index. Answers what happened to each, for the coverage report. */
@@ -246,9 +248,12 @@ export async function writeJourneys(options: WriteJourneysOptions): Promise<Jour
     const old = read(file);
     const oldParked = read(parked);
     const oldErrored = read(errored);
-    const kept = keptIgnores(old !== null ? file : oldParked !== null ? parked : oldErrored !== null ? errored : null);
+    const earlier = old !== null ? file : oldParked !== null ? parked : oldErrored !== null ? errored : null;
+    const kept = keptIgnores(earlier);
+    // The mocks it is played with stay too (18.5); the mock pass after the crawl checks them again.
+    const runWith = earlier === null ? undefined : readJourneyFile(earlier).journey?.runWith;
     const steps = withIgnores(journey.steps, kept);
-    const text = textOf(journey, steps);
+    const text = textOf(journey, steps, runWith);
     if (journey.error) {
       // It reaches an error screen: kept apart in _errors/, not replayed, since it cannot pass (B-49).
       if (text !== oldErrored) put(errored, text);
@@ -277,7 +282,8 @@ export async function writeJourneys(options: WriteJourneysOptions): Promise<Jour
         log(`    did not pass: ${result.reason}`);
         continue;
       }
-      put(file, textOf(journey, withIgnores(steps, { plain: [], filled: [] }, result.ignores)));
+      put(file, textOf(journey, withIgnores(steps, { plain: [], filled: [] }, result.ignores), runWith));
+      options.replayed?.(file, result.replay);
     } else {
       put(file, text);
     }

@@ -15,4 +15,5 @@ export * from './graph/model.js';
 export * from './graph/store.js';
 export * from './graph/update.js';
 export * from './journeys/index.js';
+export * from './mocks/index.js';
 export * from './forms/stuck.js';

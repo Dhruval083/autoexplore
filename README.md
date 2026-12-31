@@ -9,6 +9,9 @@ banking app on `http://localhost:3000` with mock data. It does three things:
 - **Run.** It replays the journeys as regression tests and gives a pass or fail report, with
   screenshots, and optionally visual checks in Applitools.
 
+It can also check a page with other API answers (**mocks**), such as an empty list or an
+error, using the JSON files your front end team already keeps with its tests (section 9).
+
 There is no AI in it. Everything runs on your machine. Nothing is sent anywhere, except the
 Applitools upload when you switch it on.
 
@@ -273,6 +276,8 @@ each new journey once from a fresh login before saving it. It moves only by clic
 | `--when-stuck ask` | When a form cannot be passed, the terminal rings and the browser waits for you to fill it once. If nobody answers within `ask timeout` (5 minutes), the form is parked |
 | `--when-stuck park` | Park such forms in the stuck queue and go on. Always used with `--headless` |
 | `--resolve` | Later, go through the parked forms in a visible window, one by one; you fill each once. Give it alone. It writes no journeys |
+| `--only-mocks` | No crawl. Only try mocks on the journeys that are there: new or changed ones, and those that failed or were not called the last time (section 9). Goes with `--area` and `--budget` |
+| `--no-mocks` | Crawl and write journeys, and leave mocks out |
 | `--headless`, `--headed` | With or without a browser window (section 10) |
 
 What you fill in for a stuck form is saved as a rule for that screen in `data-rules.yaml`, so
@@ -382,8 +387,9 @@ When the page after login is itself an area's page, such as Accounts, `--area "A
 explores that page: the Accounts menu item leads back to it, and explore then treats the page
 as the start of the area and writes its journeys under `accounts/` (B-64).
 
-Exit code 0 when the crawl finished or stopped at its budget or a limit, 1 when it could not
-start (the login failed), 2 for a wrong use, 130 after Ctrl+C.
+Exit code 0 when the crawl finished or stopped at its budget or a limit, 1 when the login
+failed (at the start, or while mocks were tried), 2 for a wrong use, 130 after Ctrl+C. After
+Ctrl+C while mocks are tried, `explore --only-mocks` goes on with them.
 
 ## 8. Record a journey by hand: record
 
@@ -505,6 +511,7 @@ npx autoexplore report
 | `--resume` | Continue a run that was paused, stopped or interrupted, from the next journey with no result |
 | `--no-visual` | No Applitools for this run, even if it is switched on. Local screenshots are still taken |
 | `--fresh-login` | Log in again for every journey. Slower, but each journey is fully separate |
+| `--no-mocks` | Default data only, whatever a `run with:` line says |
 | `--headless`, `--headed` | With or without a browser window (section 10) |
 
 You must say what to run: a file, a folder, `--all`, `--tag`, `--failed` or `--resume`.
@@ -544,6 +551,21 @@ started, such as `reports/2026-12-07-0930/`:
 
 `npx autoexplore report` opens the latest one (section 15).
 
+**Mocks: the same journey with other answers.** A mock is another answer for a chosen API
+call. AutoExplore gives it in its own browser only; every other call goes to the app's own mock
+server.
+
+1. In the config, set `mocks: e2e folder` to the front end's test folder.
+2. `npx autoexplore mocks` drafts `mocks.yaml` from the team's tests.
+3. Read `mocks.yaml`, and `reports/mocks-not-drafted.md` for the tests it could not draft.
+4. `npx autoexplore explore --only-mocks` (or a normal `explore`) finds which journeys a mock
+   belongs to and writes their `run with:` lines.
+5. `npx autoexplore run`. In Jenkins, only `run`.
+
+The first run of anything always uses the app's own mock server. In Applitools, the test name
+of a play with a mock ends with the mock's name. The full guide is in
+[`docs/CLI_COMMANDS.md`](docs/CLI_COMMANDS.md), section 3.13.
+
 ## 10. Running with no window: --headless
 
 `--headless` runs the browser in the background with no window. It suits long unattended
@@ -557,7 +579,7 @@ crawls and runs: it does not take over the screen and is usually a little faster
 | `doctor` | Yes |
 | `probe` | Yes, except with `--manual`, where you click in the window |
 | `record`, `explore --resolve` | No: you click in the window |
-| `init`, `lint`, `retarget`, `commands`, `report` | Not needed: they never open a browser |
+| `init`, `mocks`, `lint`, `retarget`, `commands`, `report` | Not needed: they never open a browser |
 
 The page has the same size in both modes (`window size`), so screenshots and Applitools
 pictures are the same either way.
@@ -590,6 +612,10 @@ name. The "init writes" values are those of a new workspace.
 | `run: one at a time` | yes, no (yes) | Journeys always run one after another today |
 | `run: reuse login across journeys` | yes, no (yes) | no logs in again for every journey, like `--fresh-login` |
 | `run: save a trace on failure` | yes, no (yes) | A Playwright trace of a failed journey. It can hold page content and stays in `reports/` |
+| `mocks: e2e folder` | A path from the workspace folder, or a full path (`''`) | The front end's test folder. Empty: no mocks |
+| `mocks: constants file` | A file name (`constant.ts`) | The file in that folder with the API addresses and response codes |
+| `mocks: try mocks on` | shortest journey, every journey (shortest journey) | Which journeys `explore` puts a mock on |
+| `mocks: budget` | A time (`30 minutes`) | How long one `explore` may try mocks |
 | `applitools: enabled` | yes, no (no) | Switches the Applitools upload on. Only `run` uploads |
 | `applitools: mode` | ultrafast grid, classic (ultrafast grid) | Where the picture is made (section 13) |
 | `applitools: browsers` | A list. Each entry is `<browser> <width> x <height>`, browser chrome, firefox, safari or edge (`chrome 1440 x 900`), or a phone or tablet and `portrait` or `landscape` (`iPhone XS portrait`, `iPad landscape`, `Pixel 5 portrait`; portrait when left out). `init` writes 12 entries (section 13); left out: `[chrome 1440 x 900]` | The browsers and devices the Ultrafast Grid draws each page in. Not used in classic |
@@ -687,6 +713,8 @@ sample value is skipped.
 | `--fresh` | `explore` | Forget the saved crawl and start over |
 | `--when-stuck <ask or park>` | `explore` | Ask you about a form, or park it |
 | `--resolve` | `explore` | Go through the parked forms with you |
+| `--only-mocks` | `explore` | No crawl, only try mocks |
+| `--no-mocks` | `explore`, `run` | Leave mocks out |
 | `--name <path>` | `record` | Record a journey into `journeys/manual/` |
 | `--flow <path>` | `record` | Record a shared flow, such as `common/login` |
 | `--after <journey or flow>` | `record`, `probe` | Replay this first, then start from where it ends |
@@ -720,7 +748,7 @@ Applitools test per `snapshot` step.
 | Batch name | The journey's title (its first line, `journey:`), special characters removed, spaces as `_`, then `_<platform>`. With `batch name` set: that name, for one batch that holds the whole run. With `batch split: area` too: that name, `_` and the area in camelCase, one batch per area; with `batch split: application`, `_` and the application name | `Pay_to_cards_Web`, `SG_ABC1_205`, `SG_ABC1_205_payAndTransfer` |
 | Sequence name | `autoExplore_` and the application name; with `batch name` set, `autoExplore_` and the platform; with `batch split` too, `autoExplore_` and the area or the application name | `autoExplore_payOrTransfer` |
 | Application name | The journey's area (first folder under `generated/` or `manual/`) looked up in `app names`; else the area's words in camelCase; outside an area, `app name` | `payOrTransfer` |
-| Test name | The journey's title and the snapshot's name, each in camelCase, joined by `_`; `2`, `3` for a repeat in one journey. With `test names: screen only`, the snapshot's name alone | `payToCards_transferResultPayNow` |
+| Test name | The journey's title and the snapshot's name, each in camelCase, joined by `_`; `2`, `3` for a repeat in one journey. With `test names: screen only`, the snapshot's name alone. A play with a mock adds `_` and the mock's name in camelCase at the end | `payToCards_transferResultPayNow`, `openCard_cardDetails_cardEmpty` |
 | Baseline environment name | `environment name`, else the browser and size, or the device and its orientation | `chrome1440x900`, `iPhoneXS_portrait` |
 | Branch | `branch`, when set | |
 | Properties | `Platform` and `Application Name`, then your `tags`. A tag with the same name replaces the built-in one | `Web`, `payOrTransfer`, `Country=SG` |
@@ -806,6 +834,7 @@ workspaces/my-bank/
   autoexplore.config.yaml   the app's settings
   explore.seed.yaml         hints for the explorer
   data-rules.yaml           sample values for form fields
+  mocks.yaml                other answers for chosen API calls (only if you use mocks)
   secrets.local.yaml        the login (git-ignored)
   .env.example  .env        Applitools key, server, proxy (.env is git-ignored)
   .gitignore
@@ -862,7 +891,8 @@ Material UI, so the tool's handling can be corrected.
 
 | Command | What it does |
 |---|---|
-| `npx autoexplore lint [paths]` | Checks journey files for mistakes without opening a browser: unknown commands, missing targets, a `${...}` with no value, broken indentation. Use it after editing a file by hand |
+| `npx autoexplore mocks [folder...]` | Drafts `mocks.yaml` from the front end's tests. It only adds (section 9) |
+| `npx autoexplore lint [paths]` | Checks journey files for mistakes without opening a browser: unknown commands, missing targets, a `${...}` with no value, broken indentation, a mock name in `run with:` that `mocks.yaml` does not have. With no path it checks `mocks.yaml` too. Use it after editing a file by hand |
 | `npx autoexplore retarget --from <target> --to <target>` | After the developers rename a test id, changes it in every journey. Try `--dry-run` first. `journeys/manual/` only with `--include-manual` |
 | `npx autoexplore commands` | Lists every word allowed in a journey file, with an example |
 | `npx autoexplore report` | Opens the latest run report in your browser. `--run <id>`, `--coverage`, `--worklist` open the others. `AUTOEXPLORE_NO_OPEN=1` prints the path only |
@@ -891,7 +921,7 @@ These are for working on AutoExplore itself, from the AutoExplore folder.
 |---|---|
 | `CLAUDE.md` | The rules of the project and where to read more. Start here |
 | `docs/` | Architecture, the journey language, the terminal commands, the plan, decisions, open questions, what is expected from a person |
-| `packages/engine/` | The tool itself: `core`, `runner`, `explorer`, `recorder`, `report`, `visual` and `cli` |
+| `packages/engine/` | The tool itself: `core`, `runner`, `explorer`, `recorder`, `report`, `visual`, `mocks` and `cli` |
 | `apps/mock-bank/` | "Demo Bank", the sample app, and its answer key |
 | `apps/control-center/` | The local web page over the tool. Built in a later phase |
 | `workspaces/mock-bank/` | Settings and journeys for the sample bank |

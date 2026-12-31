@@ -4,40 +4,13 @@
 // test-id worklist.
 import { rmSync } from 'node:fs';
 import path from 'node:path';
-import { formatDuration, loadDataRules, loadSeed, parseDuration, SetupError, type Seed } from '../core/index.js';
-import { areaProblem, crawlApp, crawlFiles, emptyCrawl, LoginFailed, loadCrawl, makeVerifier, numbersLine, planJourneys, saveCrawl, setAside, writeCoverage, writeJourneys, type CrawlState, type JourneyOutcome } from '../explorer/index.js';
+import { formatDuration, loadDataRules, loadSeed, SetupError } from '../core/index.js';
+import { areaProblem, crawlApp, crawlFiles, emptyCrawl, LoginFailed, loadCrawl, makeVerifier, numbersLine, planJourneys, rememberReplay, saveCrawl, setAside, writeCoverage, writeJourneys, type CrawlState, type JourneyOutcome } from '../explorer/index.js';
 import { personHelper } from './ask.js';
+import { bookForExplore, mocksAfterCrawl, onlyMocksCommand } from './explore-mocks.js';
 import { JourneyRunner, launchBrowser, Session } from '../runner/index.js';
 import { LocalScreenshots } from '../visual/index.js';
-import { headlessChoice, openWorkspace, say, shortPath, type CommonOptions } from './shared.js';
-
-export interface ExploreCliOptions extends CommonOptions {
-  resume?: boolean;
-  fresh?: boolean;
-  area?: string;
-  budget?: string;
-  maxJourneys?: string;
-  whenStuck?: string;
-  resolve?: boolean;
-}
-
-const plain = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim();
-
-/** The seed's own spelling of the area the person named, or a mistake when it is not an entry point. */
-function areaFrom(given: string, seed: Seed): string {
-  if (seed.entryPoints.length === 0) {
-    throw new SetupError(`"--area ${given}" needs the "entry points" list in explore.seed.yaml, and that list is empty. Add the top menu items there.`);
-  }
-  const found = seed.entryPoints.find((entry) => plain(entry) === plain(given));
-  if (!found) throw new SetupError(`"--area ${given}" is not one of the entry points in explore.seed.yaml: ${seed.entryPoints.map((entry) => `"${entry}"`).join(', ')}.`);
-  return found;
-}
-
-function budgetFrom(given: string): number {
-  const ms = parseDuration(given);
-  if (ms === undefined || ms <= 0) throw new SetupError(`"--budget ${given}" is not a length of time. Write it like 2h, 45m or 90 minutes.`);
-  return ms;
-}
+import { areaFrom, budgetFrom, headlessChoice, openWorkspace, say, shortPath, type ExploreCliOptions } from './shared.js';
 
 function maxJourneysFrom(given: string): number {
   const value = Number(given.trim());
@@ -59,6 +32,7 @@ export async function exploreCommand(options: ExploreCliOptions): Promise<number
   const workspace = openWorkspace(options);
   const { paths, config } = workspace;
 
+  if (options.onlyMocks) return onlyMocksCommand(workspace, options);
   if (options.resolve) {
     if (options.resume || options.fresh || options.area !== undefined || options.budget !== undefined || options.maxJourneys !== undefined || options.whenStuck !== undefined) {
       throw new SetupError('"--resolve" goes through the stuck queue of the saved crawl. Give it without other crawl options.');
@@ -108,6 +82,10 @@ export async function exploreCommand(options: ExploreCliOptions): Promise<number
     crawl = emptyCrawl(area);
   }
 
+  // Read before the crawl, so that a mistake in it is seen now and not hours later. It changes
+  // nothing in the crawl: mocks are tried after the journeys were written (D-49).
+  const mocks = options.mocks === false || options.resolve ? null : bookForExplore(workspace);
+
   const choice = await launchBrowser(config, headless);
   if (choice.note) say(choice.note);
   const session = new Session(config, choice);
@@ -124,13 +102,14 @@ export async function exploreCommand(options: ExploreCliOptions): Promise<number
   // The first Ctrl+C pauses after the click in progress. A second one ends at once; the click
   // in progress is then done again on --resume.
   let stopRequested = false;
+  let tryingMocks = false;
   const onSignal = (): void => {
     if (stopRequested) {
-      say('\nEnded at once. "autoexplore explore --resume" continues from the last saved click.');
+      say(tryingMocks ? '\nEnded at once. The journeys are written; "autoexplore explore --only-mocks" goes on with the mocks.' : '\nEnded at once. "autoexplore explore --resume" continues from the last saved click.');
       process.exit(130);
     }
     stopRequested = true;
-    say('\nPausing after the click in progress. Press Ctrl+C again to end at once.');
+    say(`\n${tryingMocks ? 'Stopping after the journey in progress' : 'Pausing after the click in progress'}. Press Ctrl+C again to end at once.`);
   };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
@@ -181,20 +160,33 @@ export async function exploreCommand(options: ExploreCliOptions): Promise<number
       const planned = planJourneys(crawl);
       say();
       say(`Writing ${planned.length} ${planned.length === 1 ? 'journey' : 'journeys'} to ${shortPath(process.cwd(), paths.generated)}${seed.verifyNewJourneys ? '. Each new or changed one is replayed once from a fresh login first' : ''}.`);
+      const verify = makeVerifier({ workspace, session, runner, crawl });
       try {
         crawl.journeys = await writeJourneys({
           workspace,
           crawl,
           journeys: planned,
-          verify: seed.verifyNewJourneys ? makeVerifier({ workspace, session, runner, crawl }) : null,
+          verify: seed.verifyNewJourneys ? verify : null,
+          ...(mocks ? { replayed: (file, replay) => rememberReplay(paths, file, replay) } : {}),
           retire: crawl.status === 'finished' && crawl.area === null,
           log: (line) => say(line),
         });
         saveCrawl(files, crawl);
         say(`Journeys: ${journeyWords(crawl.journeys)}.`);
+        if (mocks) {
+          say();
+          tryingMocks = true;
+          await mocksAfterCrawl({ workspace, session, book: mocks, verify, crawl, stopRequested: () => stopRequested });
+          saveCrawl(files, crawl);
+          if (stopRequested) exitCode = 130;
+          else if (crawl.mocks?.loginFailed) exitCode = 1;
+        }
       } catch (error) {
         if (!stopRequested) throw error;
-        say('Writing journeys was stopped with Ctrl+C. The files written so far are kept; the next crawl writes the rest.');
+        if (tryingMocks) {
+          say('Trying mocks was stopped with Ctrl+C. "autoexplore explore --only-mocks" goes on with them.');
+          exitCode = 130;
+        } else say('Writing journeys was stopped with Ctrl+C. The files written so far are kept; the next crawl writes the rest.');
       }
     }
   } finally {

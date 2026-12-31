@@ -28,12 +28,14 @@ import {
   type InvalidField,
   type JourneyFile,
   type PageMark,
+  type Problem,
   type Purpose,
   type Step,
   type StepContext,
   type Workspace,
 } from '../core/index.js';
-import type { FailureInfo, JourneyResult, StepResult } from '../report/index.js';
+import type { MockBook, SessionMock } from '../mocks/index.js';
+import type { FailureInfo, JourneyResult, PlannedPlay, StepResult } from '../report/index.js';
 import type { CaptureJourney, VisualProvider } from '../visual/index.js';
 import { classify } from './classify.js';
 import type { Session } from './session.js';
@@ -73,6 +75,8 @@ export interface JourneyRunnerOptions {
   freshLogin: boolean;
   /** Skip the upload of visual checks for this run (`--no-visual`). */
   noVisual: boolean;
+  /** The workspace's mocks, for plays that name one (18.4). */
+  mocks?: MockBook;
   /** Folder of this run's report. Pictures and traces are saved under it. */
   reportFolder: string;
   log: (line: string) => void;
@@ -424,13 +428,14 @@ export class JourneyRunner {
   }
 
   /** Makes sure the session is in the state the journey starts from. Returns how. */
-  private async prepare(journey: JourneyFile, execution: Execution): Promise<JourneyResult['login']> {
+  private async prepare(journey: JourneyFile, execution: Execution, mock?: SessionMock): Promise<JourneyResult['login']> {
     const { session, workspace, freshLogin } = this.options;
     if (!journey.use.includes(LOGIN_FLOW)) {
-      await session.fresh();
+      await session.fresh(mock);
       return 'none';
     }
-    const reuse = workspace.config.run.reuseLogin && !freshLogin;
+    // A play with a mock never starts in a session that is there: its calls were answered already.
+    const reuse = mock === undefined && session.mock === undefined && workspace.config.run.reuseLogin && !freshLogin;
     if (reuse && session.loggedIn && session.hasPage) {
       if (existsSync(flowFile(workspace.paths, HOME_FLOW))) {
         try {
@@ -446,7 +451,7 @@ export class JourneyRunner {
         this.options.log(`  There is no journeys/${HOME_FLOW}.yaml, so the tool logs in again for every journey.`);
       }
     }
-    await session.fresh();
+    await session.fresh(mock);
     await execution.runFlow(LOGIN_FLOW);
     session.loggedIn = true;
     this.logins += 1;
@@ -455,10 +460,11 @@ export class JourneyRunner {
 
   /**
    * Runs shared flows outside any journey, for `doctor` and for commands that only need a
-   * logged-in page. With `fresh` the session starts from a new, empty browser context.
+   * logged-in page. With `fresh` the session starts from a new, empty browser context, in which
+   * `mock` answers its calls when one is given (18.5).
    */
-  async tryFlows(names: readonly string[], fresh: boolean): Promise<{ ok: true } | { ok: false; failure: FailureInfo }> {
-    return this.attempt(fresh, async (execution) => {
+  async tryFlows(names: readonly string[], fresh: boolean, mock?: SessionMock): Promise<{ ok: true } | { ok: false; failure: FailureInfo }> {
+    return this.attempt(fresh, mock, async (execution) => {
       for (const name of names) {
         await execution.runFlow(name);
         if (name === LOGIN_FLOW) {
@@ -474,14 +480,14 @@ export class JourneyRunner {
    * `open` that brings the recorder to the login page, for example.
    */
   async trySteps(file: JourneyFile, fresh: boolean): Promise<{ ok: true } | { ok: false; failure: FailureInfo }> {
-    return this.attempt(fresh, (execution) => execution.runSteps(file));
+    return this.attempt(fresh, undefined, (execution) => execution.runSteps(file));
   }
 
-  private async attempt(fresh: boolean, run: (execution: Execution) => Promise<void>): Promise<{ ok: true } | { ok: false; failure: FailureInfo }> {
+  private async attempt(fresh: boolean, mock: SessionMock | undefined, run: (execution: Execution) => Promise<void>): Promise<{ ok: true } | { ok: false; failure: FailureInfo }> {
     const { session, reportFolder } = this.options;
     const execution = new Execution(this.options, path.join(reportFolder, 'pictures', 'flows'));
     try {
-      if (fresh) await session.fresh();
+      if (fresh) await session.fresh(mock);
       await run(execution);
       return { ok: true };
     } catch (error) {
@@ -498,13 +504,40 @@ export class JourneyRunner {
     };
   }
 
-  async runJourney(ref: { id: string; file: string }): Promise<JourneyResult> {
+  /** Why a mock cannot be used, as the result of its play. The other plays of the journey are not touched. */
+  private mockError(base: JourneyResult, name: string, problems: readonly Problem[]): JourneyResult {
+    const { paths } = this.options.workspace;
+    return {
+      ...base,
+      status: 'failed',
+      failure: {
+        reason: 'Journey file error',
+        message: `The mock "${name}" cannot be used, so the journey was not played with it.`,
+        detail: problems.slice(0, 10).map((problem) => formatProblem(problem, path.relative(paths.root, problem.file))),
+        step: { file: paths.mocksFile, line: problems[0]?.line ?? 0, label: '' },
+      },
+    };
+  }
+
+  /** The failure of a play whose steps all passed although its mock was never asked for (18.4). */
+  private mockNotUsed(mock: SessionMock): StepFailure {
+    const missed = this.options.session.mockMissedByQuery;
+    return new StepFailure('mock not used', `The journey never made the call ${mock.main.api}, so the mock "${mock.name}" was not used.`, [
+      `Its address pattern is ${mock.main.pattern}.`,
+      missed === undefined
+        ? 'Take the mock out of the "run with:" line of this journey, or let "autoexplore explore --only-mocks" find the journeys it belongs to.'
+        : `The app called ${missed}?..., which the pattern matches only without its "?..." part. End the pattern with a * in the front end's constant file.`,
+    ]);
+  }
+
+  async runJourney(ref: PlannedPlay): Promise<JourneyResult> {
     const { workspace, session, reportFolder } = this.options;
     const started = Date.now();
     const base: JourneyResult = {
       id: ref.id,
       file: ref.file,
       title: ref.id,
+      ...(ref.mock !== undefined ? { mock: ref.mock } : {}),
       tags: [],
       status: 'passed',
       startedAt: new Date(started).toISOString(),
@@ -530,9 +563,16 @@ export class JourneyRunner {
       return this.fileError(base, `This file is a ${journey.kind === 'flow' ? 'shared flow' : 'guide'}, not a journey, so it cannot be run by itself.`, [], 1);
     }
 
+    let mock: SessionMock | undefined;
+    if (ref.mock !== undefined) {
+      const opened = this.options.mocks?.open(ref.mock);
+      if (!opened?.ok) return this.mockError(base, ref.mock, opened?.problems ?? []);
+      mock = opened.mock;
+    }
+
     const name = safeName(ref.id);
     const execution = new Execution(this.options, path.join(reportFolder, 'pictures', name));
-    execution.journey = { id: ref.id, file: ref.file, title: base.title, startedAt: base.startedAt };
+    execution.journey = { id: ref.id, file: ref.file, title: base.title, ...(mock ? { mock: mock.name } : {}), startedAt: base.startedAt };
     const errorsAtStart = session.appErrors.length;
     let tracing = false;
     let secretTyped = false;
@@ -540,7 +580,7 @@ export class JourneyRunner {
     let blocked = false;
 
     try {
-      base.login = await this.prepare(journey, execution);
+      base.login = await this.prepare(journey, execution, mock);
       secretTyped = typesSecret(journey, workspace);
       if (workspace.config.run.traceOnFailure && !secretTyped) {
         const { context } = session.current;
@@ -553,8 +593,10 @@ export class JourneyRunner {
         if (flow !== LOGIN_FLOW) await execution.runFlow(flow);
       }
       await execution.runSteps(journey);
+      if (mock && session.mockUsed === 0) throw new StopJourney(this.mockNotUsed(mock), undefined, ref.file, undefined);
     } catch (error) {
       const stop = error instanceof StopJourney ? error : new StopJourney(asStepFailure(error), undefined, ref.file, undefined);
+      if (mock && session.mockUsed === 0 && stop.failure.code !== 'mock not used') stop.failure.detail.push(`The call of the mock "${mock.name}" (${mock.main.api}) had not been made by then.`);
       blocked = stop.flow !== undefined;
       failure = await this.describeFailure(stop, execution, name);
     }
@@ -590,7 +632,8 @@ export class JourneyRunner {
     }
     session.extraPagesClosed = 0;
     // After a failure nothing about the page can be trusted: the next journey starts from a fresh login.
-    if (failure) await session.end();
+    // A session with a mock ends with its play: no other play may see its answers.
+    if (failure || mock) await session.end();
 
     return {
       ...base,

@@ -58,6 +58,7 @@ with the date. Never change a Decided item without asking the owner.
 | D-46 | The code is on GitHub at `github.com/Dhruval083/autoexplore`, branch `main`. Phase 3 was pushed there on 7 Dec 2026, before Phase 4 was copied to the laptop. Later pushes happen when the owner asks | The owner created the repository and asked for the push, 7 Dec 2026; it was done by a Haiku thread at medium effort (D-45). This settles the question D-26 left open. The laptop folder is now a git clone, so copies to it leave `.git/` alone |
 | D-47 | The bank app on localhost runs on a mock server: nothing leaves the laptop, and changes are not saved (deletes, transfers, profile edits, a new password). Its do-not-click list is the default one: Log out, `route: /auth/logout`, external links and links that open a new tab. Delete, Confirm, Submit, the Your details edits and Change password stay clickable | The owner's answers to Q-16 and Q-17, 8 Dec 2026: "everything it does stay local, no issue on executing delete steps", and a changed password or detail is not kept because the server runs on mock data. So these flows are journeys worth having, and journeys cannot change the data other journeys see (R-05). The list and what it leaves out are in `docs/SITE_NOTES.md` section 7 |
 | D-48 | Threads read `docs/ARCHITECTURE.md` by section instead of whole. Everyone reads sections 1, 2 and 4, then the sections that `CLAUDE.md` lists for the work. The whole file is read when a change crosses several parts, or when the right section is not clear | Owner, 30 Dec 2026. The file is about 120 KB and every thread read all of it at the start. The owner asked what happens if a thread misses a detail: that is why the last rule is there, and why a section is read whole and its pointers to other sections are followed |
+| D-49 | Mocks: AutoExplore answers chosen API calls in its own browser with the front-end team's own JSON files, so one page is checked with several answers (empty, zero, error, another layout). The mocks are listed by name in `mocks.yaml`, drafted from the team's tests by `autoexplore mocks`. The first run of any area, and any fresh run, always uses the app's own mock server, with no call answered by the tool; mocks come only afterwards, on journeys that make the call. `explore` finds by itself which journeys a mock belongs to and writes `run with:`. By default a mock is used on the shortest journey; `every journey` can be set for all mocks or for one. Each mock is played in its own run with its own Applitools name. A mock the API of which is an error is a normal journey. One mock at a time. No country logic. Part 1 (mocks on known journeys) is approved; exploring new screens under a mock and the explore of login mocks are ideas for later | Owner, 23 and 30 Dec 2026. The team already keeps these files and swaps answers in the browser with Playwright, so the mock server, which holds only one answer per call, stays as it is. The owner also decided to keep the server's default data positive |
 
 ## Proposed by the planner, accepted with the plan
 
@@ -1812,6 +1813,34 @@ Without the fix (`noteAreaAtHome` answering false), three unit tests, 5 of the h
 and AH fail: AH then makes 1 click and writes no journey, as on the owner's bank. With only
 the home screen's actions put back, the unit test of the dialog over home fails.
 
+### B-65 Mocks on known journeys: how Part 1 of D-49 is built (30 Dec 2026)
+
+The design is `docs/ARCHITECTURE.md`, section 18. The choices made while building:
+
+- **A module of its own, `src/mocks/`.** It imports only `core`; the runner and the explorer
+  import it. `typescript` became a dependency of the engine: `constant.ts` and the team's tests
+  are read with its parser, as text, and never run. It is loaded only when mocks are used.
+- **Answers through `context.route`, registered only in a session with a mock.** The fixed rule
+  of D-49 then holds by construction: a default session has no such route. Service workers are
+  blocked in a session with a mock only.
+- **One main API per mock.** The team's tests often replace several calls of which one is the
+  point. Matching a journey, and "was the mock used", look at that one.
+- **All default plays first, then the plays with a mock.** It follows the owner's rule for a
+  whole run, not only for one journey, and it keeps the reused login: a play with a mock always
+  needs its own fresh login.
+- **Calls come from the replay, not from the crawl**, because an app can keep an answer and not
+  ask again. The login's and the home page's calls are kept apart, otherwise a mock of a call
+  the home page makes would match every journey.
+- **The home page is a journey of no clicks** when a mock changes a call it makes. No other
+  journey pictures it.
+- **A mock that leads elsewhere gets a journey of its own**, `<name>-with-<mock>.yaml`, that
+  ends on the screen the mock leads to.
+- **`shortest journey` prefers one where the mock changes a text.** The texts of each picture
+  are compared as one hash with the default replay, with dates and times left out.
+- **What was tried is remembered** in `.autoexplore/mocks.json`, so that a new crawl tries
+  only what is new or changed. `--only-mocks` also tries again what failed or was not called,
+  because the app itself may have changed.
+
 ## Alternatives looked at and not chosen
 
 | Option | Why not |
@@ -1822,4 +1851,6 @@ the home screen's actions put back, the unit test of the dialog over home fails.
 | Gherkin / Cucumber | Sentences need hand-written step code; harder to generate and to keep in sync |
 | Crawl by URL list or sitemap | Routes are flat and many screens are reached only through cards and buttons |
 | Translation keys as targets | Not exposed in the DOM. Possible later if the app exposes its i18n instance in dev builds |
+| Switching the app's mock server to another answer for a call | The server holds one answer per call for everybody who uses it and covers only some calls; the team's own tests swap answers in the browser, with files that already exist (D-49) |
+| Writing the mocks into every journey by hand | The owner asked that the tool works out which journey needs which mock (D-49) |
 | Reset mock data before each journey | No reset mechanism is confirmed; deletes are soft (D-20) |

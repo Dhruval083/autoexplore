@@ -20,13 +20,14 @@ npx autoexplore run --all         # replays the five journeys
 npx autoexplore run journeys/manual/pay-and-transfer/paynow/mobile-happy.yaml
 npx autoexplore report            # opens the result page of the last run
 npx autoexplore explore --headless  # maps the sample bank by clicking: reports/coverage.md
+npx autoexplore mocks               # drafts mocks.yaml from the sample bank's dev-tests
 ```
 
 ## What is here
 
 | File or folder | What it is |
 |---|---|
-| `autoexplore.config.yaml` | Where the app is, which browser to use, timeouts. It names the sample bank's own loader under `busy indicators` |
+| `autoexplore.config.yaml` | Where the app is, which browser to use, timeouts. It names the sample bank's own loader under `busy indicators`, and the front end's tests under `mocks` (see below) |
 | `secrets.local.yaml` | The login. For the sample bank it is public and committed (`docs/DECISIONS.md`, B-10). For a real app this file is never committed |
 | `explore.seed.yaml`, `data-rules.yaml` | Starting hints for the explorer (entry points, what never to click, limits), read by `explore`; and sample values for filling forms, used from Phase 5 |
 | `fixtures/sample-upload.pdf` | The file `upload` steps attach |
@@ -37,6 +38,23 @@ npx autoexplore explore --headless  # maps the sample bank by clicking: reports/
 | `guides/` | Waypoint lists for `autoexplore guide`. Empty until that is built |
 | `reports/` | Made by `run`. One folder per run, and the test-id worklist. Not in git |
 | `.autoexplore/` | The tool's own state, which makes pause and resume work. Not in git |
+
+## Mocks
+
+The config has this block:
+
+```yaml
+mocks:
+  e2e folder: ../../apps/mock-bank/dev-tests
+  try mocks on: shortest journey
+```
+
+`npx autoexplore mocks` reads the tests in that folder and drafts `mocks.yaml` here. No
+`mocks.yaml` is shipped. The mocks change the Manage notifications page. After the draft, a
+crawl tries them: `npx autoexplore explore`. With generated journeys there already,
+`npx autoexplore explore --only-mocks` is enough. One test makes its data in code, so it is
+listed in `reports/mocks-not-drafted.md`. The steps are in `docs/CLI_COMMANDS.md`,
+section 3.13.
 
 ## The five journeys
 

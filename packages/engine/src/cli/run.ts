@@ -1,6 +1,6 @@
 // autoexplore run: replays journeys and reports pass or fail (docs/CLI_COMMANDS.md, section 3.5).
 import { formatDuration } from '../core/index.js';
-import type { JourneyResult } from '../report/index.js';
+import { playTitle, type JourneyResult } from '../report/index.js';
 import { runJourneys, summaryLine, type RunControl } from '../runner/index.js';
 import { headlessChoice, openWorkspace, say, shortPath, type CommonOptions } from './shared.js';
 
@@ -11,6 +11,8 @@ export interface RunCliOptions extends CommonOptions {
   resume?: boolean;
   /** False when --no-visual was given. */
   visual?: boolean;
+  /** False when --no-mocks was given. */
+  mocks?: boolean;
   freshLogin?: boolean;
 }
 
@@ -46,6 +48,7 @@ export async function runCommand(paths: string[], options: RunCliOptions): Promi
         resume: options.resume ?? false,
         freshLogin: options.freshLogin ?? false,
         noVisual: options.visual === false,
+        noMocks: options.mocks === false,
         ...(headless !== undefined ? { headless } : {}),
       },
       control,
@@ -53,7 +56,7 @@ export async function runCommand(paths: string[], options: RunCliOptions): Promi
         log: say,
         journeyFinished: (result, index, total) => {
           const count = `[${index + 1}/${total}]`;
-          say(`${count} ${SIGN[result.status]} ${result.title}  (${formatDuration(result.durationMs)}${result.login === 'fresh' ? ', logged in' : ''})`);
+          say(`${count} ${SIGN[result.status]} ${playTitle(result)}  (${formatDuration(result.durationMs)}${result.login === 'fresh' ? ', logged in' : ''})`);
           const failure = result.failure;
           if (failure) {
             say(`      ${failure.reason}: ${failure.message}`);

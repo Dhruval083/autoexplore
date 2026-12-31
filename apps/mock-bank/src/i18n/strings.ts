@@ -12,6 +12,7 @@ export const strings = {
   'common.save': ['Save', '保存'],
   'common.cancel': ['Cancel', '取消'],
   'common.close': ['Close', '关闭'],
+  'common.ok': ['OK', '好的'],
   'common.edit': ['Edit', '编辑'],
   'common.delete': ['Delete', '删除'],
   'common.select': ['Select', '请选择'],
@@ -244,11 +245,15 @@ export const strings = {
   'notify.section.bills': ['Bill payments', '账单缴付'],
   'notify.section.transfers': ['Fund transfers', '资金转账'],
   'notify.section.cards': ['Card transactions', '信用卡交易'],
+  'notify.section.statements': ['Statements', '结单'],
   'notify.channel': ['Send alerts by', '通知方式'],
   'notify.sms': ['SMS', '短信'],
   'notify.email': ['Email', '电邮'],
   'notify.push': ['Push notification', '推送通知'],
   'notify.threshold': ['Notify me for amounts above', '金额高于以下数额时通知我'],
+  'notify.none': ['You have no alerts to manage.', '您没有可管理的通知。'],
+  'notify.error.title': ['Something went wrong', '出现错误'],
+  'notify.error.text': ['Your notification settings cannot be shown now. Please try again later.', '目前无法显示您的通知设置，请稍后再试。'],
   'notify.saved': ['Your notification settings have been saved.', '您的通知设置已保存。'],
 
   // Change password

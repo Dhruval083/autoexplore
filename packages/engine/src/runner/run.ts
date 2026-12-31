@@ -3,8 +3,9 @@
 // (docs/ARCHITECTURE.md, sections 8 and 8.1).
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { collectJourneys, journeyRef, journeyTitles, readJourneyFile, SetupError, type Workspace } from '../core/index.js';
-import { exitCodeOf, totalsOf, writeRunReport, type JourneyResult, type ReportPaths, type RunRecord } from '../report/index.js';
+import { collectJourneys, journeyRef, journeyTitles, playsOf, readJourneyFile, SetupError, type Workspace } from '../core/index.js';
+import { loadMockBook, type MockBook } from '../mocks/index.js';
+import { exitCodeOf, totalsOf, writeRunReport, type JourneyResult, type PlannedPlay, type ReportPaths, type RunRecord } from '../report/index.js';
 import { sharedTestNames, sharedTestNamesWarning, visualProviderFor, type VisualProvider } from '../visual/index.js';
 import { JourneyRunner } from './executor.js';
 import { launchBrowser, Session } from './session.js';
@@ -24,6 +25,8 @@ export interface RunOptions {
   resume: boolean;
   freshLogin: boolean;
   noVisual: boolean;
+  /** Leave out every play with a mock (18.4). */
+  noMocks?: boolean;
   /** undefined: follow "show window" in the config. */
   headless?: boolean;
 }
@@ -59,13 +62,17 @@ function describeSelection(options: RunOptions, workspace: Workspace): string {
   return parts.join(' ');
 }
 
-/** Works out the list of journeys for a new run. The list is then fixed for the life of the run. */
-function plan(workspace: Workspace, options: RunOptions): Array<{ id: string; file: string }> {
+/**
+ * Works out the list of plays for a new run. The list is then fixed for the life of the run.
+ * Every journey is played with the app's own data first; the plays with a mock come after all
+ * of those (D-49, 18.4).
+ */
+export function planPlays(workspace: Workspace, options: RunOptions): PlannedPlay[] {
   const { paths } = workspace;
   if (options.failed) {
     const last = latestRun(paths);
     if (!last) throw new SetupError('There is no earlier run in this workspace, so there is nothing to run again.');
-    return last.plan.filter((entry) => last.results[entry.id]?.status !== 'passed');
+    return last.plan.filter((entry) => last.results[entry.id]?.status !== 'passed' && !(options.noMocks && entry.mock !== undefined));
   }
   if (options.selection.length === 0 && !options.all && !options.tag) {
     throw new SetupError('Say what to run: a journey file, a folder, --all, --tag <tag>, --failed or --resume.');
@@ -74,13 +81,21 @@ function plan(workspace: Workspace, options: RunOptions): Array<{ id: string; fi
   if (missing.length > 0) throw new SetupError(`Not found: ${missing.join(', ')}`);
 
   const explicitFiles = new Set(options.selection.map((entry) => journeyRef(paths, entry).file));
-  const planned: Array<{ id: string; file: string }> = [];
+  const planned: PlannedPlay[] = [];
+  const withMocks: PlannedPlay[] = [];
   for (const journey of journeys) {
     const parsed = readJourneyFile(journey.file).journey;
     // Shared flows and guides are not journeys. They are left out, unless one was named itself.
     if (parsed && parsed.kind !== 'journey' && !explicitFiles.has(journey.file)) continue;
     if (options.tag && !(parsed?.tags ?? []).includes(options.tag)) continue;
-    planned.push({ id: journey.id, file: journey.file });
+    const { withDefault, mocks } = playsOf(parsed);
+    if (withDefault) planned.push({ id: journey.id, file: journey.file });
+    if (!options.noMocks) for (const mock of mocks) withMocks.push({ id: `${journey.id}@${mock}`, file: journey.file, mock });
+  }
+  if (withMocks.length > 0) {
+    // A mock switched off in mocks.yaml is not played. One that is not there is, and says so.
+    const book = loadMockBook(workspace);
+    planned.push(...withMocks.filter((play) => !book.find(play.mock as string)?.skip));
   }
   if (planned.length === 0) {
     throw new SetupError(options.tag ? `No journey carries the tag "${options.tag}".` : 'No journeys were found to run.');
@@ -118,6 +133,7 @@ export async function runJourneys(workspace: Workspace, options: RunOptions, con
   if (options.resume) {
     run = unfinishedRun(workspace);
     if (options.headless !== undefined) run.headless = options.headless;
+    if (options.noMocks) run.plan = run.plan.filter((entry) => entry.mock === undefined || run.results[entry.id] !== undefined);
     hooks.log(`Continuing run ${run.id}: ${Object.keys(run.results).length} of ${run.plan.length} journeys already have a result.`);
   } else {
     const now = new Date();
@@ -132,11 +148,13 @@ export async function runJourneys(workspace: Workspace, options: RunOptions, con
       headless: options.headless ?? !config.browser.showWindow,
       freshLogin: options.freshLogin || !config.run.reuseLogin,
       selection: describeSelection(options, workspace),
-      plan: plan(workspace, options),
+      plan: planPlays(workspace, options),
       results: {},
       logins: 0,
     };
   }
+  // Read again for a run that goes on, which may have plays with a mock left.
+  const mocks: MockBook | undefined = run.plan.some((entry) => entry.mock !== undefined && !run.results[entry.id]) ? loadMockBook(workspace) : undefined;
   run.status = 'running';
   delete run.endedEarly;
   saveRun(paths, run);
@@ -152,15 +170,16 @@ export async function runJourneys(workspace: Workspace, options: RunOptions, con
   const visual =
     dependencies.visual ?? visualProviderFor({ config, workspaceRoot: paths.root, journeysRoot: paths.journeys, noVisual: options.noVisual, log: hooks.log });
   const runner = new JourneyRunner(
-    { workspace, session, visual, freshLogin: run.freshLogin, noVisual: options.noVisual, reportFolder, log: hooks.log },
+    { workspace, session, visual, freshLogin: run.freshLogin, noVisual: options.noVisual, ...(mocks ? { mocks } : {}), reportFolder, log: hooks.log },
     run.logins,
   );
 
   const total = run.plan.length;
   let blockedInARow = 0;
+  let blockedMock: string | undefined;
   try {
     for (let index = 0; index < total; index += 1) {
-      const entry = run.plan[index] as { id: string; file: string };
+      const entry = run.plan[index] as PlannedPlay;
       if (run.results[entry.id]) continue;
       if (control.stop) {
         run.status = 'stopped';
@@ -182,7 +201,10 @@ export async function runJourneys(workspace: Workspace, options: RunOptions, con
       saveRun(paths, run);
       hooks.journeyFinished?.(result, index, total);
 
-      blockedInARow = result.status === 'blocked' ? blockedInARow + 1 : 0;
+      // One mock that breaks a shared flow does so on every journey it is played with, so its plays count once.
+      if (result.status !== 'blocked') blockedInARow = 0;
+      else if (blockedInARow === 0 || entry.mock === undefined || entry.mock !== blockedMock) blockedInARow += 1;
+      blockedMock = result.status === 'blocked' ? entry.mock : undefined;
       if (blockedInARow >= FLOW_FAILURES_BEFORE_STOP) {
         run.endedEarly = `A shared flow failed ${FLOW_FAILURES_BEFORE_STOP} times in a row, so the run stopped instead of failing every journey one by one. Fix the flow, then run "autoexplore run --failed".`;
         for (const rest of run.plan.slice(index + 1)) {
@@ -192,6 +214,7 @@ export async function runJourneys(workspace: Workspace, options: RunOptions, con
             id: rest.id,
             file: rest.file,
             title,
+            ...(rest.mock !== undefined ? { mock: rest.mock } : {}),
             tags: [],
             status: 'skipped',
             startedAt: new Date().toISOString(),

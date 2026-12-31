@@ -20,6 +20,9 @@ run:
   one at a time: yes
   reuse login across journeys: yes
   save a trace on failure: yes
+mocks:                       # other answers for chosen API calls (docs/ARCHITECTURE.md, section 18)
+  e2e folder: ../../apps/mock-bank/dev-tests   # the front end's tests; "autoexplore mocks" drafts mocks.yaml from them
+  try mocks on: shortest journey             # or: every journey
 applitools:
   enabled: no
   mode: ultrafast grid

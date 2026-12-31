@@ -13,6 +13,7 @@ gets stuck, and then only reads reports.
 | When | What a person does | How often | Rough time (estimate) |
 |---|---|---|---|
 | Before the first crawl | Fill in a few settings, record the login once, check the starting hints | Once per app | 1 to 2 hours |
+| Only if you use mocks | Point the config at the front end's e2e folder, run `autoexplore mocks`, read and correct `mocks.yaml` | Once per app, again when the front end's tests change | 15 to 30 minutes the first time |
 | While the explorer crawls | Fill in a form by hand when the explorer cannot get past it | Once per stuck form, never twice for the same form | 1 to 3 minutes per form |
 | After a crawl | Read the coverage report, pass the test-id list to the developers, spot-check some journeys | After each crawl | 30 to 60 minutes |
 | Regression runs | Start the run, read the report, decide what each failure means | Each run | 10 minutes plus the time to look at failures |
@@ -43,6 +44,7 @@ gets stuck, and then only reads reports.
 | What must never be clicked | `explore.seed.yaml`, `do not click` | Log out |
 | Dropdowns that are only lists of data | `explore.seed.yaml`, `pick one at random` | From, To, Payee, Pay from |
 | One sample file for upload fields | `fixtures/sample-upload.pdf` | any small PDF |
+| Where the front end's own tests are (only for mocks) | `autoexplore.config.yaml`, `mocks: e2e folder` | `../front-end/e2e` |
 | The app's own loading spinner, if it has one the tool does not recognise | `autoexplore.config.yaml`, `busy indicators` | found with `probe` |
 | Applitools key, server address and proxy, and the application name of each area | `.env` next to the config (never committed) and `autoexplore.config.yaml`, `applitools` | see 3.3 |
 
@@ -72,6 +74,18 @@ Only `autoexplore run` uploads. Names follow the team's standard (ARCHITECTURE 1
 | 4 | Check | `autoexplore doctor`: check 12 shows where the key came from and whether the connection works |
 | 5 | Try one journey | `autoexplore run <one journey file>`, then again: the first run saves the baselines, the second compares with them. The report's "Visual differences" section links to each test |
 
+### 3.4 Switching on mocks (only if you want them)
+
+Mocks check a page with other answers, such as an empty list or an error. The steps in full
+are in `CLI_COMMANDS.md`, section 3.13.
+
+| # | Step | What the person does |
+|---|---|---|
+| 1 | The folder | Write the front end's e2e folder under `mocks: e2e folder` in the config |
+| 2 | The draft | Run `autoexplore mocks` |
+| 3 | Review | Read `mocks.yaml`: rename, correct, or switch a mock off with `skip: yes`. Read `reports/mocks-not-drafted.md`; write a mock by hand only for a case that matters (save its answer as a JSON file in the front end's folder) |
+| 4 | Try them | `autoexplore explore --only-mocks`, or a normal `explore` |
+
 ## 4. While the explorer is crawling
 
 The only thing the explorer asks of a person during a crawl is help with a form it cannot
@@ -99,6 +113,7 @@ The explorer does not need help for anything else. It skips white pages, error s
 | Fields that accept bad input | Coverage report, findings | Tell the developers if the mock should have rejected the input | No negative journey is written for a field that accepts everything |
 | Elements that need a test id | `reports/testid-worklist.md` | Give the list to the developers | Each test id added makes journeys more stable |
 | A sample of the journeys | `journeys/generated/` | Open a few and check they read sensibly. Reword names freely | The files are meant to be read and edited by people |
+| Mocks (only if you use them) | Coverage report, "Mocks"; journeys named `-with-<mock>` | Read why a mock is not used and correct it in `mocks.yaml`. Check that each `-with-` journey ends where you expect | A mock no journey uses checks nothing |
 
 ## 6. Regression runs: reading the report
 
@@ -112,6 +127,7 @@ control center. The work for a person is in reading the result.
 | Healed | The step passed, but only through a fallback target | Nothing urgent. Tidy up when convenient, usually with `retarget` |
 | Healed by text | The element was found only by its visible text | Ask the developers for a test id on that element |
 | Blank page | A page in the journey came up white | Check whether its mock data was removed |
+| Mock not used | The steps passed, but the app never made the mock's call | Take the mock out of the journey's `run with:` line, correct the address pattern, or run `explore --only-mocks` |
 | Visual difference | The steps passed but a picture differs from the saved one | Open it in Applitools. Accept the new look, or report a bug. The journey still counts as passed |
 | Shared flow failed | Login or go-home did not work | Fix that first; record the flow again if the login page changed |
 
@@ -124,6 +140,7 @@ control center. The work for a person is in reading the result.
 | One journey needs redoing by hand | Record it again under the same name; the manual one then wins | `autoexplore record --name <path>` |
 | A new feature was added | Crawl again; new journeys are added, old ones kept | `autoexplore explore` |
 | The login page changed | Record the login again | `autoexplore record --flow common/login` |
+| The front end's tests or mock files changed | Draft the new mocks, review them, try them | `autoexplore mocks`, then `autoexplore explore --only-mocks` |
 | A value in one journey should be different | Open the journey file and change the value after `with:` | a text editor, then `autoexplore lint` |
 
 ## 8. While the tool is being built: what is expected from the owner

@@ -18,6 +18,9 @@ import { TestNames } from '../src/visual/applitools/names.js';
 
 // ---------------------------------------------------------------- a crawl kept in memory
 
+/** A replay that saw no call of an API: what a verifier answers beside pass or fail. */
+const NO_REPLAY = { login: [], own: [], looks: [] };
+
 const click = (label: string, target: string, on: string): PathStep => ({ label, targets: [target], on });
 const fill = (label: string, target: string, value: string, on: string): PathStep => ({ command: 'fill', label, targets: [target], details: { with: value }, on });
 
@@ -248,10 +251,12 @@ describe('writing journey files', () => {
     const ws = workspace();
     const crawl = sampleCrawl();
     const calls: string[] = [];
-    const verify: Verifier = async (journey) => {
+    const verify: Verifier = async (replayed) => {
+      // The writer hands over the whole planned journey.
+      const journey = replayed as PlannedJourney;
       calls.push(journey.title);
-      if (journey.ends === 'commit' && journey.variant === 'main') return { ok: false, reason: 'Element not found at "Save": no element matches testid=save.' };
-      return { ok: true, ignores: new Map(journey.checkpoints.map((checkpoint): [number, string[]] => [checkpoint.step, checkpoint.state === 's5' ? ['testid=reference'] : []])) };
+      if (journey.ends === 'commit' && journey.variant === 'main') return { ok: false, at: 0, reason: 'Element not found at "Save": no element matches testid=save.', replay: NO_REPLAY };
+      return { ok: true, ignores: new Map(journey.checkpoints.map((checkpoint): [number, string[]] => [checkpoint.step, checkpoint.state === 's5' ? ['testid=reference'] : []])), replay: NO_REPLAY };
     };
     const first = await write(ws, crawl, { verify });
     expect(calls).toHaveLength(4);
@@ -345,8 +350,8 @@ describe('B-49 B-50 writing journey files', () => {
     crawl.states['s6']!.error = ERROR_MARK;
     const calls: string[] = [];
     const verify: Verifier = async (journey) => {
-      calls.push(journey.title);
-      return { ok: true, ignores: new Map() };
+      calls.push((journey as PlannedJourney).title);
+      return { ok: true, ignores: new Map(), replay: NO_REPLAY };
     };
     const outcomes = await write(ws, crawl, { verify });
     const details = outcomes.find((outcome) => outcome.file.includes('payee-details'))!;
@@ -688,7 +693,9 @@ describe('B-52 replaying a filled snapshot', () => {
       return [];
     });
     const queue = [...seen];
-    const session = { current: { page: { evaluate: async () => queue.shift() ?? [] } } } as unknown as Session;
+    // The page is asked for its marks, and once more for the text of its look (the mocks compare those).
+    const evaluate = async (script: unknown): Promise<unknown> => (String(script).includes('__autoexploreRegion') ? 'the page' : (queue.shift() ?? []));
+    const session = { calls: [], current: { page: { evaluate } } } as unknown as Session;
     const runner = { tryFlows: async () => ({ ok: true }), trySteps: async () => ({ ok: true }) } as unknown as JourneyRunner;
     const workspace = { values: { mask: (text: string) => text }, paths: { journeys: '/tmp/autoexplore-verify-none' } } as unknown as Workspace;
     const result = await makeVerifier({ workspace, session, runner, crawl })(family!);

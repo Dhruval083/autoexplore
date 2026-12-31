@@ -16,6 +16,8 @@ export const CONFIG_FILE = 'autoexplore.config.yaml';
 export const SECRETS_FILE = 'secrets.local.yaml';
 export const SEED_FILE = 'explore.seed.yaml';
 export const DATA_RULES_FILE = 'data-rules.yaml';
+/** The mocks, by name (docs/ARCHITECTURE.md, section 18). */
+export const MOCKS_FILE = 'mocks.yaml';
 export const DEFAULT_UPLOAD_FILE = 'fixtures/sample-upload.pdf';
 
 export interface WorkspacePaths {
@@ -24,6 +26,7 @@ export interface WorkspacePaths {
   secretsFile: string;
   seedFile: string;
   dataRulesFile: string;
+  mocksFile: string;
   journeys: string;
   common: string;
   generated: string;
@@ -43,6 +46,7 @@ export function workspacePaths(root: string): WorkspacePaths {
     secretsFile: path.join(folder, SECRETS_FILE),
     seedFile: path.join(folder, SEED_FILE),
     dataRulesFile: path.join(folder, DATA_RULES_FILE),
+    mocksFile: path.join(folder, MOCKS_FILE),
     journeys,
     common: path.join(journeys, 'common'),
     generated: path.join(journeys, 'generated'),

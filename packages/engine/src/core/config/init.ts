@@ -31,6 +31,11 @@ run:
   one at a time: yes
   reuse login across journeys: yes   # no = a fresh login for every journey, same as --fresh-login
   save a trace on failure: yes       # a trace can hold page content; it stays in reports/, out of git
+mocks:                       # other answers for chosen API calls; docs/ARCHITECTURE.md, section 18
+  e2e folder: ''             # the front end's e2e folder, like ../front-end/e2e, or a full path. Empty: no mocks
+  constants file: constant.ts      # in that folder: the API addresses and response codes
+  try mocks on: shortest journey   # or: every journey (that makes the mock's call)
+  budget: 30 minutes         # how long one "autoexplore explore" may try mocks
 applitools:                  # only "autoexplore run" uploads; docs/ARCHITECTURE.md, section 12
   enabled: no
   mode: ultrafast grid       # or: classic (picture taken on the laptop)

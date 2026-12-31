@@ -221,6 +221,8 @@ export interface CrawlState {
   stuck: StuckForm[];
   /** What the last journey writing did, for the coverage report (7.14). */
   journeys?: JourneyOutcome[];
+  /** What the last mock pass did, for the coverage report (18.5). */
+  mocks?: MockReport;
   counters: { actions: number; freshLogins: number; travels: number; order: number };
   /**
    * The log line of the last action, saved with the state. A crawl stopped after the state was
@@ -253,6 +255,25 @@ export interface JourneyOutcome {
   ends?: 'leaf' | 'commit';
   /** The screens it checks, in order, as kind and route: `page /payNow`, `dialog /paymentTransfer`. */
   screens?: string[];
+}
+
+/** What became of one mock of mocks.yaml (docs/ARCHITECTURE.md, 18.5). */
+export interface MockRow {
+  mock: string;
+  /** The journeys that are played with it, relative to the workspace. */
+  journeys: string[];
+  /** Why no journey is. */
+  why?: string;
+  note?: string;
+}
+
+export interface MockReport {
+  at: string;
+  rows: MockRow[];
+  /** Set when the pass ended before every mock was tried. */
+  cut?: string;
+  /** Set when that was because the login failed with the app's own data. */
+  loginFailed?: true;
 }
 
 export const SHELL_SCREEN = 'shell';

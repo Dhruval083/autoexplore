@@ -32,7 +32,9 @@ README be rewritten in their order for first-time users. The same day the owner 
 that went back from the review screen and never confirmed: B-52 cuts ways back out of
 journeys, takes every journey through a form on to the end of its flow, and snapshots each
 filled form. Then the owner asked for the Applitools batch name and tags as settings (B-53), and for phones and tablets in `browsers`, with `init` writing their browser list and their login and way home (B-54). On 14 Dec 2026 the owner met a terms page whose Accept turns on only after a box is scrolled to its end: B-55 adds `scroll to the bottom`, written by the recorder and the explorer. The same day the owner's "billing organisation" field (a dropdown that opens a dialog with a search box and groups) failed on replay, because the press that opened the dialog was never written: B-56 makes `select` pick in such a dialog (`search:`), and the recorder writes one `select` for it. On 16 Dec 2026 the owner asked for reports in git without their pictures: B-57 changes the `.gitignore` that `init` writes. The same day two of the owner's journeys shared a title, and so their Applitools baselines: B-58 names a new journey with no form after the first screen it opens, keeps titles unique, and warns about shared titles. The owner then asked for a run's Applitools batches to be split by application: B-59 adds `batch per application`. On 18 Dec 2026 the owner asked for a batch per area instead: B-60 turns that setting into `batch split: no, area or application`. The same day the owner met a page whose Continue turns on only after three documents were opened, each title a link with no address that opens a PDF in a new tab: B-61 counts such links as links (record, replay, explore), notes a tab closed by replay on its step, keeps it open while recording, and lets explore open the documents before Continue; the sample bank has such a page under Wealth. The same day `doctor` failed when the bank's login page loaded slowly: B-62 makes "The app answers" wait up to `first visit to an area` and ask twice, and tries the login once more, with that longer wait, when it stopped before the password was typed. The owner fixed the Services page that explore left after one tile by raising `settle quiet time` and using `busy indicators`, and asked for no other wait. The same evening explore on the bank's bonds page clicked the first tab's cards but never the tabs, which sit above the page's `<main>`: B-63 makes explore read the page's own part around `<main>` and counts the chosen tab in a state, and the sample bank gets a Bond portfolio page built that way. On 30 Dec 2026 `explore --area "Accounts"` on the bank stopped after one click, because the page after login is the Accounts page and an area crawl left the home page alone: B-64 makes the home page the area's start page when the area's menu item leads there, with its journeys under `accounts/`. After those, the owner reruns step 4 again, then steps 5 to 7, then Phase 6. The "back and continue" observation
-that was on hold is this case (B-52).** Push nothing to GitHub until the owner asks.** The owner approved the plan on 7 Dec
+that was on hold is this case (B-52). On 30 Dec 2026 mocks, Part 1 of D-49, were built (B-65:
+`autoexplore mocks`, `mocks.yaml`, `run with:`; `docs/ARCHITECTURE.md` 18); checks are
+running.** Push nothing to GitHub until the owner asks.** The owner approved the plan on 7 Dec
 2026 after reviewing every document.
 `docs/PLAN.md` shows the current phase. Do not start a phase before the one before it meets
 its exit checks.
@@ -42,9 +44,9 @@ Choices made while building are recorded there as B-01 onward.
 What exists today: the sample bank ("Demo Bank") with its answer key; the engine's `core`,
 `runner`, `recorder`, `explorer` (it maps the app by clicking, fills forms by the data rules,
 writes the positive journeys it found to `journeys/generated/`, and asks a person about a
-form the rules cannot pass), `report`, `visual` (local screenshots) and `cli` modules; the
-commands `autoexplore init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report`,
-`record`, `probe` and `explore` (with `--when-stuck ask` and `--resolve`); and the sample
+form the rules cannot pass), `report`, `visual` (local screenshots), `mocks` and `cli` modules;
+the commands `autoexplore init`, `doctor`, `run`, `lint`, `retarget`, `commands`, `report`,
+`record`, `probe`, `explore` (with `--when-stuck ask` and `--resolve`) and `mocks`; and the sample
 workspace with five hand-written journeys. The modules `guide` and `server` are still empty.
 
 ## Read these before doing anything
@@ -79,6 +81,7 @@ workspace with five hand-written journeys. The modules `guide` and `server` are 
    | Config, seed, data rules, secrets, workspaces and what `init` writes (`src/core/config/`) | 5, 15 and 17 |
    | The explorer: crawling, forms, generated journeys, error screens, the coverage report (`src/explorer/`) | 6, 7 and 11 |
    | The runner, pause and resume (`src/runner/`) | 6, 8 and 17 |
+   | Mocks: `mocks.yaml`, `run with:`, `autoexplore mocks`, trying mocks (`src/mocks/`, `src/explorer/mocks/`) | 5, 8, 15, 17 and 18, and 7.11 and 7.14 for the explorer's part |
    | The recorder (`src/recorder/`) | 6, 9 and 17, and 7.14: the crawl uses the recorder's listener when it asks a person |
    | `probe` and `doctor` | 6, 14 and 17 |
    | Guided flows (`src/guide/`) | 7 and 10 |
@@ -241,10 +244,12 @@ npx autoexplore record --flow common/login            record the login flow, fro
 npx autoexplore probe --manual         you click to a page and press Enter; it writes how the page
                                        is built to reports/probe/, with no page text or values
 npx autoexplore probe --after <journey> [--popups] [--only <kind>]
-npx autoexplore explore [--headless]   crawl the app by clicking; writes reports/coverage.md and
-                                       reports/testid-worklist.md (Phase 4: no journeys yet)
+npx autoexplore explore [--headless]   crawl the app by clicking and write journeys/generated/,
+                                       reports/coverage.md and reports/testid-worklist.md
 npx autoexplore explore --resume       continue a crawl that was paused (Ctrl+C), stopped or killed
 npx autoexplore explore --area "Pay & transfer" --budget 30m
+npx autoexplore mocks [folder...]      draft mocks.yaml from the front end's tests; only adds
+npx autoexplore explore --only-mocks   no crawl: try the mocks on the journeys that are there
 ```
 
 `VITE_DEFAULT_LANGUAGE=zh npm run mock` starts the sample bank in Chinese.

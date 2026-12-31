@@ -19,7 +19,9 @@ export type FailureCode =
   /** A shared flow named under `use:` failed. */
   | 'flow failed'
   /** The journey file itself has a mistake. */
-  | 'file error';
+  | 'file error'
+  /** Every step passed, but the call the play's mock answers was never made (18.4). */
+  | 'mock not used';
 
 export class StepFailure extends Error {
   readonly code: FailureCode;
