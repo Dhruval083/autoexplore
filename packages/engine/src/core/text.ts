@@ -106,3 +106,6 @@ export const GENERATED_ID_PATTERNS: readonly RegExp[] = [
 export function looksGeneratedId(value: string): boolean {
   return GENERATED_ID_PATTERNS.some((pattern) => pattern.test(value));
 }
+
+/** Dates and times as pages write them: `31/12/2026`, `2026-12-31`, `31 Dec 2026`, `09:05`. */
+export const DATE_OR_TIME = /\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}|\d{1,2}:\d{2}(?::\d{2})?|\d{1,2}\s+\p{L}{3,9}\.?,?\s+\d{2,4}/gu;

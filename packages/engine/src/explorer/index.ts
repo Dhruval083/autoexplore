@@ -12,6 +12,7 @@ export * from './crawl.js';
 export * from './graph/fingerprint.js';
 export * from './graph/frontier.js';
 export * from './graph/model.js';
+export * from './graph/offers.js';
 export * from './graph/store.js';
 export * from './graph/update.js';
 export * from './journeys/index.js';

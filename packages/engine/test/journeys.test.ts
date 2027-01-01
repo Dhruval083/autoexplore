@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Workspace } from '../src/core/config/workspace.js';
-import { readJourneyFile, toWrittenSteps } from '../src/core/index.js';
+import { readJourneyFile, toWrittenSteps, type Seed } from '../src/core/index.js';
 import { parseJourneyText } from '../src/core/yaml/parse.js';
 import { emptyCrawl, SHELL_SCREEN, type Action, type CrawlState, type PathStep, type Screen } from '../src/explorer/graph/model.js';
 import { planJourneys, routeForStep, slug, type PlannedJourney } from '../src/explorer/journeys/plan.js';
@@ -19,7 +19,10 @@ import { TestNames } from '../src/visual/applitools/names.js';
 // ---------------------------------------------------------------- a crawl kept in memory
 
 /** A replay that saw no call of an API: what a verifier answers beside pass or fail. */
-const NO_REPLAY = { login: [], own: [], looks: [] };
+const NO_REPLAY = { login: [], own: [], looks: [], offers: {} };
+
+/** What a replay reads of the seed when it notes what a screen offers. */
+const SEED = { limits: { rowsPerList: 3 }, errorWords: [], doNotClick: [] } as unknown as Seed;
 
 const click = (label: string, target: string, on: string): PathStep => ({ label, targets: [target], on });
 const fill = (label: string, target: string, value: string, on: string): PathStep => ({ command: 'fill', label, targets: [target], details: { with: value }, on });
@@ -698,7 +701,7 @@ describe('B-52 replaying a filled snapshot', () => {
     const session = { calls: [], current: { page: { evaluate } } } as unknown as Session;
     const runner = { tryFlows: async () => ({ ok: true }), trySteps: async () => ({ ok: true }) } as unknown as JourneyRunner;
     const workspace = { values: { mask: (text: string) => text }, paths: { journeys: '/tmp/autoexplore-verify-none' } } as unknown as Workspace;
-    const result = await makeVerifier({ workspace, session, runner, crawl })(family!);
+    const result = await makeVerifier({ workspace, seed: SEED, session, runner, crawl })(family!);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const arrival = family!.checkpoints.find((checkpoint) => checkpoint.state === 's2' && !checkpoint.filled)!;

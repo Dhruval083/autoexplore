@@ -245,7 +245,7 @@ try {
     const labels = Object.values(docsScreen?.actions ?? {}).map((action) => `${action.kind}:${action.label}`);
     checks.push(['B-61 explorer: the documents page has a form action and no plain action for a title or the plain text', labels.some((label) => label.startsWith('form:')) && !labels.some((label) => TITLES.some((title) => label.includes(title)) || label.includes('Plain text')), `actions: ${labels.join(' | ')}`]);
 
-    crawl.journeys = await writeJourneys({ workspace, crawl, journeys: planJourneys(crawl), verify: makeVerifier({ workspace, session, runner, crawl }), retire: false, log: (line) => lines.push(line) });
+    crawl.journeys = await writeJourneys({ workspace, crawl, journeys: planJourneys(crawl), verify: makeVerifier({ workspace, seed, session, runner, crawl }), retire: false, log: (line) => lines.push(line) });
     const written = filesUnder(workspace.paths.generated).filter((file) => file.endsWith('.yaml')).map((file) => ({ file: path.relative(root, file).split(path.sep).join('/'), text: readFileSync(file, 'utf8') }));
     lines.push('--- c) journeys', ...written.map((entry) => entry.file));
     const journey = written.find((entry) => entry.text.includes('click: Continue') && TITLES.every((title) => entry.text.includes(`click: ${title}`)));

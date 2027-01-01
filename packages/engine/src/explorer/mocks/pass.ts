@@ -1,7 +1,8 @@
 // The mock pass (docs/ARCHITECTURE.md, 18.5): after the journeys were written with the app's
 // own data, each mock is tried on the journeys that make its call. A journey whose steps still
 // work gets the mock's name in its `run with:` line. When the mock leads somewhere else, a
-// journey of its own is written that ends there. Nothing under journeys/manual/ is changed.
+// journey of its own is written that ends there. Then what is new with it is explored (18.6).
+// Nothing under journeys/manual/ is changed.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -25,15 +26,25 @@ import {
 import { matchesButForQuery, type MockBook, type SessionMock } from '../../mocks/index.js';
 import type { Session } from '../../runner/index.js';
 import { routePattern } from '../graph/fingerprint.js';
-import type { CrawlState, MockReport, MockRow } from '../graph/model.js';
+import { cutWords, type CrawlState, type MockReport, type MockRow } from '../graph/model.js';
+import { placeOf, type Offers } from '../graph/offers.js';
 import type { Checkpoint } from '../journeys/plan.js';
 import { readTexts, textsOfVisit, type Replay, type Verifier } from '../journeys/verify.js';
-import { RETIRED } from '../journeys/write.js';
+import { ERRORS, RETIRED, UNVERIFIED } from '../journeys/write.js';
 import { readEnding, stepsToEnding } from './ending.js';
-import { loadMockState, mockStateFile, saveMockState, stepsKey, type KnownReplay, type MockState, type MockTrial } from './state.js';
+import { forgetMockCrawl, type MockExplorer } from './explore.js';
+import { thingsOf, writeFound } from './found.js';
+import { KnownApp, thingId } from './known.js';
+import { loadMockState, mockStateFile, saveMockState, stepsKey, type Explored, type KnownReplay, type MockState, type MockTrial } from './state.js';
 
 /** How many journeys a mock for the shortest one is tried on before the first that works is kept. */
 const MOST_TRIES = 3;
+/** Where a journey of the tool can stand: one that runs, one that did not pass, one that reaches an error screen. */
+const FOLDERS = ['', UNVERIFIED, ERRORS];
+/** What the journeys written for new things are, by an earlier or this try. */
+const foundFiles = (trial: MockTrial | undefined): string[] => Object.values(trial?.explored?.files ?? {});
+/** True when the journey can be played with the mock up to a screen, so that what is new on it can be explored. */
+const isPlayed = (trial: MockTrial): boolean => trial.outcome === 'same steps' || trial.outcome === 'no change' || trial.outcome === 'own journey';
 /** The journey of no clicks, in the folder of the home page's area. */
 const HOME_NAME = 'home-page.yaml';
 
@@ -46,7 +57,11 @@ export function rememberReplay(paths: WorkspacePaths, file: string, replay: Repl
   if (!journey) return;
   const stateFile = mockStateFile(paths.state);
   const state = loadMockState(stateFile);
-  state.replays[relativeTo(paths.generated, file)] = { steps: stepsKey(journey), ...replay };
+  const { offers, ...rest } = replay;
+  const app = new KnownApp(state.known);
+  app.add(offers);
+  state.known = app.offers();
+  state.replays[relativeTo(paths.generated, file)] = { steps: stepsKey(journey), ...rest, offered: true };
   saveMockState(stateFile, state);
 }
 
@@ -55,6 +70,8 @@ export interface MockPassOptions {
   session: Session;
   book: MockBook;
   verify: Verifier;
+  /** Explores what a mock brings. Null when `explore new things` is no. */
+  explore: MockExplorer | null;
   /** The crawl whose first visits the replays are compared with. */
   crawl: CrawlState;
   /** Which journeys to try mocks on, by file relative to journeys/generated/. Null: all of them. */
@@ -64,6 +81,8 @@ export interface MockPassOptions {
   budgetMs: number;
   /** Try again what failed the last time, although neither the mock nor the journey changed: the app may have. */
   again: boolean;
+  /** Forget what was tried and what the app showed: every mock is tried again (`--only-mocks --fresh`). */
+  fresh?: boolean;
   log: (line: string) => void;
   stopRequested: () => boolean;
 }
@@ -81,6 +100,9 @@ interface Known {
   /** It has no click of its own, so the calls of the login and the home page count as its own. */
   isHome: boolean;
 }
+
+/** A trial, with what the screens offered under the mock. */
+type Tried = MockTrial & { offers?: Offers };
 
 /** One mock under way. */
 interface Pending {
@@ -116,7 +138,19 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
   const started = Date.now();
   const stateFile = mockStateFile(paths.state);
   const state: MockState = loadMockState(stateFile);
-  const save = (): void => saveMockState(stateFile, state);
+  if (options.fresh) {
+    state.known = {};
+    state.replays = {};
+    // The files they name stay known, so that a journey found again keeps its name.
+    for (const kept of Object.values(state.trials)) for (const trial of Object.values(kept.on)) trial.steps = '';
+  }
+  /** What the app shows by itself. */
+  const app = new KnownApp(state.known);
+  app.addCrawl(crawl);
+  const save = (): void => {
+    state.known = app.offers();
+    saveMockState(stateFile, state);
+  };
   const absolute = (file: string): string => inFolder(paths.generated, file);
   const manualTwin = (file: string): boolean => existsSync(inFolder(paths.manual, file));
   const homeRoute = routePattern(config.app.homePage);
@@ -140,6 +174,11 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
     const text = formatJourney({ kind: 'journey', title: 'Home page', use: [LOGIN_FLOW], steps: homeSteps(workspace) });
     const journey = parseJourneyText(text, absolute(homeFile)).journey;
     if (journey) known.set(homeFile, read(homeFile, journey, true, false));
+  }
+  app.addRoute(homeRoute);
+  for (const journey of known.values()) {
+    if (!journey.runWith.includes(DEFAULT_DATA)) continue;
+    for (const step of journey.steps) if (step.command === 'on screen' && step.details['route'] !== undefined) app.addRoute(step.details['route']);
   }
   /** Names in the journeys people keep: a mock used there counts as used. */
   const manual = listYamlFiles(paths.manual).flatMap((file) => {
@@ -172,11 +211,14 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
   /** A journey of its own that no longer holds goes to _retired/, like a journey the app no longer has. */
   const retire = (file: string): void => {
     known.delete(file);
-    if (!existsSync(absolute(file))) return;
-    const to = inFolder(path.join(paths.generated, RETIRED), file);
-    mkdirSync(path.dirname(to), { recursive: true });
-    renameSync(absolute(file), to);
-    log(`  ${file} was moved to ${RETIRED}/`);
+    for (const folder of FOLDERS) {
+      const there = inFolder(path.join(paths.generated, folder), file);
+      if (!existsSync(there)) continue;
+      const to = inFolder(path.join(paths.generated, RETIRED), file);
+      mkdirSync(path.dirname(to), { recursive: true });
+      renameSync(there, to);
+      log(`  ${file} was moved to ${RETIRED}/`);
+    }
   };
 
   // ---- What was tried before ----
@@ -194,14 +236,17 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
     const trial = kept?.on[journey.file];
     if (!kept || !trial || outdated(mock, journey, trial)) return false;
     if (options.again && (trial.outcome === 'failed' || trial.outcome === 'not called')) return false;
+    // Tried before exploring was built, or while it was switched off.
+    if (options.explore && isPlayed(trial) && !trial.explored) return false;
     if (trial.outcome === 'own journey') return trial.file !== undefined && (known.has(trial.file) || manualTwin(trial.file));
     return trial.outcome !== 'same steps' || journey.runWith.includes(mock.name);
   };
   /** True when the journey's steps or the mock changed since the trial. */
   const outdated = (mock: SessionMock, journey: Known, trial: MockTrial): boolean => state.trials[mock.name]?.version !== mock.version || trial.steps !== journey.key;
-  /** Undoes what an earlier trial wrote. */
-  const undo = (mock: string, journey: Known | undefined, trial: MockTrial, keep?: string): void => {
-    if (trial.outcome === 'own journey' && trial.file !== undefined && trial.file !== keep) retire(trial.file);
+  /** Undoes what an earlier trial wrote, except what the trial after it goes on with. */
+  const undo = (mock: string, journey: Known | undefined, trial: MockTrial, next?: MockTrial): void => {
+    if (trial.outcome === 'own journey' && trial.file !== undefined && trial.file !== next?.file) retire(trial.file);
+    for (const file of foundFiles(trial)) if (!foundFiles(next).includes(file)) retire(file);
     if (journey?.runWith.includes(mock) && journey.written) setRunWith(journey, journey.runWith.filter((name) => name !== mock));
   };
 
@@ -221,6 +266,8 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
   }
   for (const [name, kept] of Object.entries(state.trials)) {
     if (!names.has(name)) {
+      for (const trial of Object.values(kept.on)) for (const file of foundFiles(trial)) retire(file);
+      forgetMockCrawl(paths.state, name);
       delete state.trials[name];
       continue;
     }
@@ -247,7 +294,7 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
     return Array.from(known.values()).some((journey) => {
       if (!journey.written || !journey.runWith.includes(mock.name)) return false;
       // Its own trial, or the trial that wrote it. None: a person wrote the line, or another machine did.
-      const [base] = Object.entries(trials).find(([file, trial]) => file === journey.file || trial.file === journey.file) ?? [];
+      const [base] = Object.entries(trials).find(([file, trial]) => file === journey.file || trial.file === journey.file || foundFiles(trial).includes(journey.file)) ?? [];
       const from = base === undefined ? undefined : known.get(base);
       return from === undefined || holds(mock, from);
     });
@@ -282,10 +329,10 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
   };
 
   /** What the journey does with the app's own data: from an earlier replay of the same steps, or from one now. */
-  const replayOf = async (journey: Known): Promise<KnownReplay | null> => {
+  const replayOf = async (journey: Known, offered = false): Promise<KnownReplay | null> => {
     const kept = state.replays[journey.file];
-    if (kept?.steps === journey.key) return kept;
-    log(`  Replaying ${journey.file} with the default data, to see its calls`);
+    if (kept?.steps === journey.key && (kept.offered || !offered)) return kept;
+    log(`  Replaying ${journey.file} with the default data, to see its calls${offered ? ' and what its screens offer' : ''}`);
     const result = await verify({ steps: journey.steps, checkpoints: checkpointsOf(journey.steps, journey.isHome ? homeState : '') });
     if (!result.ok) {
       if (options.stopRequested()) return null;
@@ -303,14 +350,16 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
         return step.command === 'snapshot' && ignore.length > 0 ? { ...step, ignore: [...ignore].sort() } : step;
       });
     }
-    const replay: KnownReplay = { steps: journey.key, ...result.replay };
+    const { offers, ...rest } = result.replay;
+    app.add(offers);
+    const replay: KnownReplay = { steps: journey.key, ...rest, offered: true };
     state.replays[journey.file] = replay;
     save();
     return replay;
   };
 
   /** Whether the journey's own steps make the mock's call, or only the login before them. */
-  const callOf = (entry: Pending, journey: Known, replay: Replay): 'own' | 'login' | null => {
+  const callOf = (entry: Pending, journey: Known, replay: KnownReplay): 'own' | 'login' | null => {
     const { matches } = entry.mock.main;
     const own = journey.isHome ? [...replay.login, ...replay.own] : replay.own;
     if (own.some(matches)) return 'own';
@@ -320,8 +369,8 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
     return null;
   };
 
-  /** Writes the journey that ends where the mock leads, once it was replayed. */
-  const ownJourney = async (mock: SessionMock, journey: Known, stoppedAt: number): Promise<Omit<MockTrial, 'steps'>> => {
+  /** Writes the journey that ends where the mock leads, once it was replayed. `renamed`: it stopped before a button that has other words now. */
+  const ownJourney = async (mock: SessionMock, journey: Known, stoppedAt: number, renamed: boolean): Promise<Omit<Tried, 'steps'>> => {
     const ending = await readEnding(session, homeRoute);
     if (!ending.ok) return { outcome: 'failed', why: `With it, ${ending.why} after step ${stoppedAt} of ${journey.file}.` };
     const marks = await readTexts(session).catch(() => null);
@@ -329,7 +378,8 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
     const text = (written: WrittenStep[]): string =>
       formatJourney({
         kind: 'journey',
-        title: journey.title,
+        // It does not go on to what the journey's own title says.
+        title: renamed ? ending.name : journey.title,
         about: `Written by autoexplore: with the mock ${mock.name}, ${journey.file} ends on this screen. To change it, copy it to the same place under journeys/manual/.`,
         ...(journey.tags.length > 0 ? { tags: journey.tags } : {}),
         use: [LOGIN_FLOW],
@@ -350,22 +400,22 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
     const written = steps.map((step, index) => (index === last && ignore.length > 0 ? { ...step, ignore } : step));
     put(absolute(file), text(written));
     known.set(file, read(file, readJourneyFile(absolute(file)).journey as JourneyFile, false, true));
-    return { outcome: 'own journey', file };
+    return { outcome: 'own journey', file, offers: result.replay.offers };
   };
 
-  const tryOn = async (mock: SessionMock, journey: Known, replay: KnownReplay): Promise<MockTrial> => {
+  const tryOn = async (mock: SessionMock, journey: Known, replay: KnownReplay): Promise<Tried> => {
     log(`  Trying ${mock.name} on ${journey.file}`);
-    const result = await verify({ steps: journey.steps, checkpoints: checkpointsOf(journey.steps, '') }, mock);
+    const result = await verify({ steps: journey.steps, checkpoints: checkpointsOf(journey.steps, ''), isLabel: (kind, label) => app.hasLabel(kind, label) }, mock);
     const used = session.mockUsed > 0;
     const steps = journey.key;
     if (result.ok) {
       if (!used) return { steps, outcome: 'not called', why: `${journey.file} did not make its call with it.` };
       const same = result.replay.looks.length === replay.looks.length && result.replay.looks.every((look, index) => look !== '' && look === replay.looks[index]);
-      return { steps, outcome: same ? 'no change' : 'same steps' };
+      return { steps, outcome: same ? 'no change' : 'same steps', offers: result.replay.offers };
     }
     if (!used) return { steps, outcome: 'failed', why: `${journey.file} stopped before its call was made: ${result.reason}` };
     if (result.at === 'login') return { steps, outcome: 'login', why: 'The login does not get through with it, so it belongs to the login. An explore for login mocks is not built yet.' };
-    return { steps, ...(await ownJourney(mock, journey, result.at)) };
+    return { steps, ...(await ownJourney(mock, journey, result.at, result.renamed === true)) };
   };
 
   const settle = async (entry: Pending, journey: Known, replay: KnownReplay, call: 'own' | 'login'): Promise<void> => {
@@ -374,10 +424,25 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
     let trial = trials[journey.file];
     if (!trial || !holds(mock, journey)) {
       const earlier = trial;
-      trial = await tryOn(mock, journey, replay);
+      // What is new can only be told once it is known what the journey's screens offer without the mock.
+      const plain = options.explore ? await replayOf(journey, true) : replay;
+      if (!plain) return;
+      const { offers, ...tried } = await tryOn(mock, journey, plain);
       // Ctrl+C can take the page away in the middle of it, so what went wrong tells nothing.
-      if (options.stopRequested() && trial.why !== undefined) return;
-      if (earlier) undo(mock.name, journey, earlier, trial.file);
+      if (options.stopRequested() && tried.why !== undefined) return;
+      trial = tried;
+      if (isPlayed(trial) && options.explore) {
+        const found = app.newIn(offers ?? {});
+        trial.explored = { at: new Date().toISOString(), fresh: found.map((thing) => thing.id), labels: found.map((thing) => thing.offer.label.trim() || thing.offer.kind), things: [], files: {}, notes: [] };
+        if (found.length > 0) {
+          trial.explored.open = true;
+          // A journey found again keeps its file. The files that are not are retired once it was explored to the end.
+          trial.explored.files = earlier?.explored?.files ?? {};
+          // A button with no text of its own changes no text, and is a change all the same.
+          if (trial.outcome === 'no change') trial.outcome = 'same steps';
+        }
+      } else if (isPlayed(trial) && earlier?.explored) trial.explored = earlier.explored;
+      if (earlier) undo(mock.name, journey, earlier, trial);
       const kept = state.trials[mock.name] as MockState['trials'][string];
       if (kept.version !== mock.version) {
         // The mock changed: what its other trials found is tried again when their turn comes.
@@ -387,6 +452,7 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
       trials[journey.file] = trial;
       save();
       log(`    ${wordsOf(trial, call, entry.scope)}`);
+      if (trial.explored?.open) log(`    new with it: ${labelsOf(trial.explored)}`);
     }
     entry.tries += 1;
     if (trial.why !== undefined) entry.whys.push(trial.why);
@@ -405,6 +471,7 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
     .filter((journey) => (journey.isHome ? options.home !== null : options.only === null || options.only(journey.file)))
     .filter((journey) => !manualTwin(journey.file))
     .sort((a, b) => a.steps.length - b.steps.length || a.file.localeCompare(b.file));
+  if (options.explore === null) log('  "explore new things" is no in the config: what is new with a mock is left alone.');
   for (const journey of inScope) {
     if (pending.every((entry) => entry.done) || !goOn()) break;
     const replay = await replayOf(journey);
@@ -420,6 +487,90 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
       }
       if (!goOn()) break;
       await settle(entry, journey, replay, call);
+    }
+  }
+
+  // ---- Exploring what is new ----
+
+  /** What was explored with the mock on its other journeys. */
+  const elsewhereOf = (mock: string, explored: Explored): Set<string> => new Set(Object.values(state.trials[mock]?.on ?? {}).flatMap((other) => (other.explored && other.explored !== explored ? other.explored.things : [])));
+  /**
+   * True while something new was not clicked yet, or a journey written for it is gone. Also when
+   * it was left to another journey with the mock, and that one is gone.
+   */
+  const isOpen = (mock: string, explored: Explored): boolean =>
+    explored.open === true ||
+    (explored.left ?? []).some((id) => !elsewhereOf(mock, explored).has(id)) ||
+    Object.values(explored.files).some((file) => !manualTwin(file) && !FOLDERS.some((folder) => existsSync(inFolder(path.join(paths.generated, folder), file))));
+
+  const exploreFrom = async (explore: MockExplorer, mock: SessionMock, journey: Known, trial: MockTrial, explored: Explored): Promise<void> => {
+    // The mock led elsewhere: what is new is on the way of the journey that ends there.
+    const from = trial.outcome === 'own journey' ? known.get(trial.file ?? '') : journey;
+    const elsewhere = elsewhereOf(mock.name, explored);
+    // The journey something was left to is gone: the crawl is started again, with that as new.
+    if ((explored.left ?? []).some((id) => !elsewhere.has(id))) explored.at = new Date().toISOString();
+    explored.left = explored.fresh.filter((id) => elsewhere.has(id));
+    const finish = (files: Record<string, string>): void => {
+      for (const file of foundFiles(trial)) if (!Object.values(files).includes(file)) retire(file);
+      explored.files = files;
+      delete explored.open;
+      save();
+    };
+    if (!from || explored.left.length === explored.fresh.length) return finish({});
+    log(`  Exploring what is new with ${mock.name} on ${from.file}: ${labelsOf(explored)}`);
+    const result = await explore({
+      mock,
+      steps: from.steps,
+      from: `${from.file} ${from.key} ${explored.at}`,
+      known: (screen, offer) => app.shows(placeOf(screen), offer) || elsewhere.has(thingId(placeOf(screen), offer)),
+      budgetMs: Math.max(0, options.budgetMs - (Date.now() - started)),
+      log,
+      stopRequested: options.stopRequested,
+    });
+    if (!result.ok) {
+      explored.notes = [workspace.values.mask(`What is new with it could not be explored: ${result.why}`)];
+      save();
+      log(`    ${explored.notes[0]}`);
+      return;
+    }
+    // The journeys found so far are written also when the time is up: the crawl goes on the next time.
+    const found = await writeFound({
+      paths,
+      crawl: result.crawl,
+      mock,
+      from,
+      fresh: explored.fresh,
+      files: explored.files,
+      verify,
+      mockUsed: () => session.mockUsed,
+      mask: (text) => workspace.values.mask(text),
+      log,
+      goOn: () => !options.stopRequested(),
+    });
+    for (const file of Object.values(found.files)) {
+      const parsed = existsSync(absolute(file)) ? readJourneyFile(absolute(file)).journey : undefined;
+      if (parsed) known.set(file, read(file, parsed, false, true));
+      else known.delete(file);
+    }
+    explored.notes = found.notes;
+    explored.things = thingsOf(result.crawl);
+    if (!result.cut && !found.cut) return finish(found.files);
+    explored.files = { ...explored.files, ...found.files };
+    explored.open = true;
+    save();
+    goOn();
+  };
+
+  const allTried = cut === null;
+  const tried = new Set(inScope);
+  for (const entry of options.explore ? book.mocks : []) {
+    const opened = entry.skip ? undefined : book.open(entry.name);
+    if (!opened?.ok) continue;
+    for (const [file, trial] of Object.entries(state.trials[entry.name]?.on ?? {})) {
+      const journey = known.get(file);
+      if (!journey || !tried.has(journey) || !trial.explored || !isOpen(entry.name, trial.explored) || outdated(opened.mock, journey, trial)) continue;
+      if (!goOn()) break;
+      await exploreFrom(options.explore as MockExplorer, opened.mock, journey, trial, trial.explored);
     }
   }
 
@@ -445,14 +596,31 @@ export async function tryMocks(options: MockPassOptions): Promise<MockReport> {
     if (!opened?.ok || (entry.tryOn ?? config.mocks.tryOn) !== 'shortest journey') continue;
     for (const [file, trial] of Object.entries(state.trials[entry.name]?.on ?? {})) {
       const journey = known.get(file);
-      if (journey && outdated(opened.mock, journey, trial) && usersOf(entry.name).length > 1) forget(opened.mock, journey, trial);
+      if (!journey || !outdated(opened.mock, journey, trial)) continue;
+      const own = [file, trial.file ?? file, ...foundFiles(trial)].map((one) => relativeTo(paths.root, absolute(one)));
+      if (usersOf(entry.name).some((user) => !own.includes(user))) forget(opened.mock, journey, trial);
     }
   }
   save();
-  for (const row of rows.values()) row.journeys = book.find(row.mock)?.skip ? [] : usersOf(row.mock).sort();
-  const report: MockReport = { at: new Date().toISOString(), rows: Array.from(rows.values()), ...(cut !== null ? { cut } : {}), ...(loginFailed ? { loginFailed } : {}) };
+  for (const row of rows.values()) {
+    if (book.find(row.mock)?.skip) continue;
+    row.journeys = usersOf(row.mock).sort();
+    const explored = Object.values(state.trials[row.mock]?.on ?? {}).flatMap((trial) => (trial.explored && trial.explored.fresh.length > 0 ? [trial.explored] : []));
+    if (explored.length === 0) continue;
+    const labels = Array.from(new Set(explored.map(labelsOf)));
+    row.note = [row.note ?? '', `New with it: ${workspace.values.mask(labels.join(', '))}.`].filter((text) => text !== '').join(' ');
+    row.found = Array.from(new Set(explored.flatMap((one) => one.notes)));
+    if (explored.some((one) => one.open)) row.found.push(`Not explored to the end${cut !== null ? `: ${cut}` : ''}. "autoexplore explore --only-mocks" goes on.`);
+  }
+  const report: MockReport = { at: new Date().toISOString(), rows: Array.from(rows.values()), ...(cut !== null ? { cut, ...(allTried ? { exploring: true as const } : {}) } : {}), ...(loginFailed ? { loginFailed } : {}) };
   if (report.rows.length > 0) log(mocksLine(report));
   return report;
+}
+
+/** `"Resume alerts", "Why paused?"`: five at most. */
+function labelsOf(explored: Explored): string {
+  const labels = Array.from(new Set(explored.labels));
+  return `${labels.slice(0, 5).map((label) => `"${label}"`).join(', ')}${labels.length > 5 ? ` and ${labels.length - 5} more` : ''}`;
 }
 
 function wordsOf(trial: MockTrial, call: 'own' | 'login', scope: MockScope): string {
@@ -467,5 +635,5 @@ export function mocksLine(report: MockReport): string {
   const used = report.rows.filter((row) => row.journeys.length > 0).length;
   const parts = [`${used} used by a journey`];
   if (report.rows.length > used) parts.push(`${report.rows.length - used} not used (the coverage report says why)`);
-  return `Mocks: ${parts.join(', ')}.${report.cut !== undefined ? ` Not every mock was tried, because ${report.cut}.` : ''}`;
+  return `Mocks: ${parts.join(', ')}.${report.cut !== undefined ? ` ${cutWords(report)}` : ''}`;
 }

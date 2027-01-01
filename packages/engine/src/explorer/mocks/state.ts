@@ -1,10 +1,12 @@
 // What the mock pass remembers from one explore to the next, in .autoexplore/mocks.json
-// (docs/ARCHITECTURE.md, 18.5): the calls each generated journey makes, and what came of
-// each mock on each journey. Machine state: a lost file only means that more is tried again.
+// (docs/ARCHITECTURE.md, 18.5 and 18.6): the calls each generated journey makes, what the app
+// shows by itself, and what came of each mock on each journey. Machine state: a lost file only
+// means that more is tried again.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { toWrittenSteps, type JourneyFile } from '../../core/index.js';
+import type { Offers } from '../graph/offers.js';
 import type { Replay } from '../journeys/verify.js';
 
 /** What came of one mock on one journey. */
@@ -30,16 +32,41 @@ export interface MockTrial {
   file?: string;
   /** Why it did not work out, masked. */
   why?: string;
+  /** What was new with the mock, and what came of exploring it. Missing when nothing looked for it. */
+  explored?: Explored;
 }
 
-/** A journey's replay with the app's own data. */
-export interface KnownReplay extends Replay {
+export interface Explored {
+  /** When the mock was tried: exploring goes on with the crawl started for this try only. */
+  at: string;
+  /** What the mock shows on the journey's own screens and the app does not: ids, and labels for people. */
+  fresh: string[];
+  labels: string[];
+  /** Of `fresh`: what another journey with the mock explored, so that this one did not. */
+  left?: string[];
+  /** Everything new met since then, by id, so that no other journey with the mock explores it again. */
+  things: string[];
+  /** The journeys written for it, by signature, relative to journeys/generated/. */
+  files: Record<string, string>;
+  /** What did not become a journey that runs. Page text, masked. */
+  notes: string[];
+  /** Set until everything new was clicked and every journey was written. */
+  open?: true;
+}
+
+/** A journey's replay with the app's own data. What its screens offer is kept in `known`. */
+export interface KnownReplay extends Omit<Replay, 'offers'> {
   /** The journey's steps when it was replayed. */
   steps: string;
+  /** Set once what its screens offer was added to `known`. */
+  offered?: true;
 }
 
 export interface MockState {
-  version: 1;
+  /** Version 1 (Part 1) knew nothing of what screens offer. */
+  version: 2;
+  /** What the app shows by itself: seen by crawls and by replays with its own data (18.6). */
+  known: Offers;
   /** By file, relative to journeys/generated/, with `/`. */
   replays: Record<string, KnownReplay>;
   /** By mock name: the mock's version, and its trials by journey file. */
@@ -51,11 +78,11 @@ export function mockStateFile(stateFolder: string): string {
 }
 
 export function loadMockState(file: string): MockState {
-  const empty: MockState = { version: 1, replays: {}, trials: {} };
+  const empty: MockState = { version: 2, known: {}, replays: {}, trials: {} };
   if (!existsSync(file)) return empty;
   try {
-    const data = JSON.parse(readFileSync(file, 'utf8')) as Partial<MockState>;
-    if (data.version === 1 && data.replays && data.trials) return { version: 1, replays: data.replays, trials: data.trials };
+    const data = JSON.parse(readFileSync(file, 'utf8')) as Omit<Partial<MockState>, 'version'> & { version?: number };
+    if ((data.version === 1 || data.version === 2) && data.replays && data.trials) return { version: 2, known: data.known ?? {}, replays: data.replays, trials: data.trials };
   } catch {
     // A damaged file is started again: the journeys are replayed once more.
   }

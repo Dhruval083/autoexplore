@@ -45,7 +45,7 @@ const headings: Record<SectionId, StringKey> = {
 interface SettingsAnswer {
   serviceResponse: {
     responseHeader: { responseContext: { responseCode: string; responseDescription: string } };
-    responseBody: { sections: Array<{ id: SectionId } & Setting> };
+    responseBody: { sections: Array<{ id: SectionId } & Setting>; paused?: boolean };
   };
 }
 
@@ -61,7 +61,9 @@ type Settings = Partial<Record<SectionId, Setting>>;
  *
  * This is the one page of the sample bank that loads its content from an API (a JSON file in
  * public/api/). With the answers in dev-tests/services/mocks/ it looks different: no section at
- * all, one more section, or an error dialog (docs/ARCHITECTURE.md, section 18).
+ * all, one more section, an error dialog, or a banner that the alerts are paused, with buttons
+ * that lead on to a dialog and a result (docs/ARCHITECTURE.md, section 18). What only those
+ * answers show is not in src/app/screens.ts: the bank never shows it by itself.
  */
 export default function NotificationsPage() {
   const { t } = useI18n();
@@ -70,20 +72,22 @@ export default function NotificationsPage() {
   const [saved, setSaved] = useState<Settings>({});
   const [settings, setSettings] = useState<Settings>({});
   const [done, setDone] = useState(false);
+  const [paused, setPaused] = useState<'no' | 'yes' | 'reminded' | 'asking' | 'resumed'>('no');
 
   useEffect(() => {
     let gone = false;
-    const load = async (): Promise<Settings> => {
+    const load = async (): Promise<{ settings: Settings; paused: boolean }> => {
       const response = await fetch(SETTINGS_API, { cache: 'no-store' });
       const { responseHeader, responseBody } = ((await response.json()) as SettingsAnswer).serviceResponse;
       if (!response.ok || responseHeader.responseContext.responseCode !== SUCCESS) throw new Error(responseHeader.responseContext.responseDescription);
-      return Object.fromEntries(responseBody.sections.map(({ id, channel, threshold }) => [id, { channel, threshold }]));
+      return { settings: Object.fromEntries(responseBody.sections.map(({ id, channel, threshold }) => [id, { channel, threshold }])), paused: responseBody.paused === true };
     };
     load().then(
       (answer) => {
         if (gone) return;
-        setSaved(answer);
-        setSettings(answer);
+        setSaved(answer.settings);
+        setSettings(answer.settings);
+        setPaused(answer.paused ? 'yes' : 'no');
         setLoaded('yes');
       },
       () => {
@@ -111,12 +115,41 @@ export default function NotificationsPage() {
     setDone(true);
   };
 
+  if (paused === 'resumed') {
+    return (
+      <>
+        <PageHeader crumbs={[{ label: t('nav.services'), to: '/servicesHome' }, { label: t('services.notifications') }]} title={t('services.notifications')} />
+        <Typography variant="body1" sx={{ mb: 3 }} data-testid="notify-resumed">
+          {t('notify.resumed.text')}
+        </Typography>
+        <Button variant="outlined" data-testid="notify-resumed-done" onClick={() => navigate('/servicesHome')}>
+          {t('notify.resumed.done')}
+        </Button>
+      </>
+    );
+  }
+
   return (
     <>
       <PageHeader crumbs={[{ label: t('nav.services'), to: '/servicesHome' }, { label: t('services.notifications') }]} title={t('services.notifications')} />
       {done && (
         <Alert severity="success" sx={{ mb: 2, maxWidth: 720 }} data-testid="notify-saved">
           {t('notify.saved')}
+        </Alert>
+      )}
+      {paused !== 'no' && (
+        <Alert severity="info" sx={{ mb: 2, maxWidth: 720 }} data-testid="notify-paused">
+          <Typography variant="body2" sx={{ mb: 1 }}>
+            {t(paused === 'reminded' ? 'notify.paused.reminded' : 'notify.paused.text')}
+          </Typography>
+          <Stack direction="row" spacing={1}>
+            <Button size="small" variant="outlined" data-testid="notify-resume" onClick={() => setPaused('asking')}>
+              {t('notify.paused.resume')}
+            </Button>
+            <Button size="small" data-testid="notify-later" onClick={() => setPaused('reminded')}>
+              {t('notify.paused.later')}
+            </Button>
+          </Stack>
         </Alert>
       )}
       <Box sx={{ maxWidth: 720 }}>
@@ -168,6 +201,20 @@ export default function NotificationsPage() {
           </Stack>
         )}
       </Box>
+      <Dialog open={paused === 'asking'} onClose={() => setPaused('yes')} aria-labelledby="notify-resume-title">
+        <DialogTitle id="notify-resume-title">{t('notify.resume.title')}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body1">{t('notify.resume.text')}</Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button data-testid="notify-resume-cancel" onClick={() => setPaused('yes')}>
+            {t('common.cancel')}
+          </Button>
+          <Button variant="contained" data-testid="notify-resume-yes" onClick={() => setPaused('resumed')}>
+            {t('notify.resume.yes')}
+          </Button>
+        </DialogActions>
+      </Dialog>
       <Dialog open={loaded === 'failed'} aria-labelledby="notify-error-title">
         <DialogTitle id="notify-error-title">{t('notify.error.title')}</DialogTitle>
         <DialogContent>

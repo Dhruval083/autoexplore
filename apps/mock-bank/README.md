@@ -30,8 +30,9 @@ B-56).
 The Manage notifications page (Services) is the one page that loads its content from an API.
 It reads the file `public/api/notifications/settings.json`, which is the default data. It is
 there so that mocks can be tried (`docs/ARCHITECTURE.md`, section 18). With the answers in
-`dev-tests/services/mocks/` the page looks different: no section at all, one more section, or
-an error dialog.
+`dev-tests/services/mocks/` the page looks different: no section at all, one more section, a
+notice that the alerts are paused (with a button "Resume alerts", a dialog and a result
+screen), or an error dialog.
 
 `dev-tests/` is a stand-in for a front end's own tests. `autoexplore mocks` reads it as text.
 It is never run, and it is not part of the build or the type check.

@@ -272,11 +272,11 @@ each new journey once from a fresh login before saving it. It moves only by clic
 | `--budget <time>` | Stop by itself after this long, such as `2h` or `45m`. Continue later with `--resume` |
 | `--max-journeys <n>` | Stop once this many journeys can be written, then write them. Good for a first try |
 | `--resume` | Continue a crawl that was paused (Ctrl+C), stopped at its budget, or interrupted |
-| `--fresh` | Forget the saved crawl and start over. The old one is kept in `.autoexplore/explore-previous/`. Journey files and `journeys/manual/` are not touched |
+| `--fresh` | Forget the saved crawl and start over. The old one is kept in `.autoexplore/explore-previous/`. Journey files and `journeys/manual/` are not touched. With `--only-mocks`: try every mock again |
 | `--when-stuck ask` | When a form cannot be passed, the terminal rings and the browser waits for you to fill it once. If nobody answers within `ask timeout` (5 minutes), the form is parked |
 | `--when-stuck park` | Park such forms in the stuck queue and go on. Always used with `--headless` |
 | `--resolve` | Later, go through the parked forms in a visible window, one by one; you fill each once. Give it alone. It writes no journeys |
-| `--only-mocks` | No crawl. Only try mocks on the journeys that are there: new or changed ones, and those that failed or were not called the last time (section 9). Goes with `--area` and `--budget` |
+| `--only-mocks` | No crawl. Only try mocks on the journeys that are there: new or changed ones, and those that failed or were not called the last time (section 9). Goes with `--area`, `--budget` and `--fresh` |
 | `--no-mocks` | Crawl and write journeys, and leave mocks out |
 | `--headless`, `--headed` | With or without a browser window (section 10) |
 
@@ -562,6 +562,18 @@ server.
    belongs to and writes their `run with:` lines.
 5. `npx autoexplore run`. In Jenkins, only `run`.
 
+**What a mock brings.** When a mock shows something new, such as a button "Resume alerts",
+`explore` clicks it and writes a journey for it, next to the journey it started from:
+`<name>-with-<mock>-resume-alerts.yaml`.
+
+- Those journeys take pictures only from the new button on.
+- Error popups under a mock are not clicked.
+- You have nothing extra to do. Look at the new files; to keep a change, copy the file to
+  `journeys/manual/`.
+- To switch this off, set `mocks: explore new things: no` in the config. (`skip: yes` on a mock
+  switches the whole mock off.)
+- The first `explore` after this update tries the mocks you already have once more.
+
 The first run of anything always uses the app's own mock server. In Applitools, the test name
 of a play with a mock ends with the mock's name. The full guide is in
 [`docs/CLI_COMMANDS.md`](docs/CLI_COMMANDS.md), section 3.13.
@@ -615,7 +627,8 @@ name. The "init writes" values are those of a new workspace.
 | `mocks: e2e folder` | A path from the workspace folder, or a full path (`''`) | The front end's test folder. Empty: no mocks |
 | `mocks: constants file` | A file name (`constant.ts`) | The file in that folder with the API addresses and response codes |
 | `mocks: try mocks on` | shortest journey, every journey (shortest journey) | Which journeys `explore` puts a mock on |
-| `mocks: budget` | A time (`30 minutes`) | How long one `explore` may try mocks |
+| `mocks: explore new things` | yes, no (yes) | `explore` clicks what is new with a mock and writes its journeys |
+| `mocks: budget` | A time (`30 minutes`) | How long one `explore` may try mocks and click what they bring |
 | `applitools: enabled` | yes, no (no) | Switches the Applitools upload on. Only `run` uploads |
 | `applitools: mode` | ultrafast grid, classic (ultrafast grid) | Where the picture is made (section 13) |
 | `applitools: browsers` | A list. Each entry is `<browser> <width> x <height>`, browser chrome, firefox, safari or edge (`chrome 1440 x 900`), or a phone or tablet and `portrait` or `landscape` (`iPhone XS portrait`, `iPad landscape`, `Pixel 5 portrait`; portrait when left out). `init` writes 12 entries (section 13); left out: `[chrome 1440 x 900]` | The browsers and devices the Ultrafast Grid draws each page in. Not used in classic |

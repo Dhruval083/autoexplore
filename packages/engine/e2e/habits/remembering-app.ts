@@ -189,7 +189,7 @@ try {
   checks.push(['no request left for another site', session.blockedRequests > 0, `${session.blockedRequests} stopped`]);
 
   const planned = planJourneys(crawl);
-  const outcomes = await writeJourneys({ workspace, crawl, journeys: planned, verify: makeVerifier({ workspace, session, runner, crawl }), retire: false, log: (line) => lines.push(line) });
+  const outcomes = await writeJourneys({ workspace, crawl, journeys: planned, verify: makeVerifier({ workspace, seed, session, runner, crawl }), retire: false, log: (line) => lines.push(line) });
   const failed = outcomes.filter((outcome) => outcome.status !== 'new');
   checks.push(['every journey passes its replay while the remembered tab flips', planned.length > 0 && failed.length === 0, `${planned.length} journeys; ${failed.map((outcome) => `${outcome.title}: ${outcome.status} ${outcome.reason ?? ''}`).join('; ') || 'all new and verified'}; ${memory.logins} logins`]);
   const written = readdirSync(workspace.paths.generated, { recursive: true }).filter((name) => String(name).endsWith('.yaml'));

@@ -55,6 +55,12 @@ export interface PlannedJourney {
   error?: { kind: ErrorKind; phrase: string; route: string };
 }
 
+/** A journey through something only a mock shows (18.6). */
+export interface FoundJourney extends PlannedJourney {
+  /** The new things it clicks, in order. In a journey of the app's own data: every action it does. */
+  did: Action[];
+}
+
 /** Lower case words joined by `-`. Text in brackets and characters other than letters and digits are dropped. */
 export function slug(text: string, words = 6): string {
   return text
@@ -154,9 +160,9 @@ export class StateTree {
     return (this.crawl.states[to]?.path ?? []).slice(start);
   }
 
-  /** The child the journey goes on to: one reached by a form or a main button first, then the first found. */
-  mainChild(stateId: string): string | undefined {
-    const children = [...(this.children.get(stateId) ?? [])];
+  /** The child the journey goes on to: one reached by a form or a main button first, then the first found. `clicked`: only one the crawl clicked to, not walked to (18.6). */
+  mainChild(stateId: string, clicked = false): string | undefined {
+    const children = (this.children.get(stateId) ?? []).filter((child) => !clicked || this.via.has(child));
     const weight = (child: string): number => {
       const action = this.via.get(child);
       return action?.form || action?.primary ? 0 : 1;
@@ -208,22 +214,29 @@ function isLeaf(crawl: CrawlState, tree: StateTree, state: State, committers: Se
   if (!screen || (screen.kind !== 'page' && screen.kind !== 'dialog')) return false;
   for (const action of shownIn(crawl, state)) {
     if (OPEN.has(action.status)) return false;
-    // A form not passed is no end, unless the screen is an error screen (B-49).
-    if (action.form && action.status !== 'done' && action.status !== 'error screen') return false;
+    // A form not passed is no end, unless the screen is an error screen (B-49) or the form is
+    // one the app shows without the mock too (18.6).
+    if (action.form && !['done', 'error screen', 'known'].includes(action.status)) return false;
   }
   return true;
 }
 
-/** Builds the steps of one journey from its hops: each hop's steps, then a check of where it led. */
-function stepsOf(crawl: CrawlState, hops: readonly Hop[], ignoreOf: (state: string) => string[]): { steps: WrittenStep[]; checkpoints: Checkpoint[] } {
+/**
+ * Builds the steps of one journey from its hops: each hop's steps, then a check of where it
+ * led. The first `unpictured` hops get no snapshot (18.6).
+ */
+function stepsOf(crawl: CrawlState, hops: readonly Hop[], ignoreOf: (state: string) => string[], unpictured: number): { steps: WrittenStep[]; checkpoints: Checkpoint[] } {
   const steps: WrittenStep[] = [];
   const checkpoints: Checkpoint[] = [];
+  let pictured = false;
   const snapshot = (state: string, filled?: string): void => {
+    if (!pictured) return;
     const ignore = ignoreOf(state);
     checkpoints.push({ step: steps.length, state, ...(filled !== undefined ? { filled: true as const } : {}) });
     steps.push({ command: 'snapshot', name: filled ?? '', targets: [], details: {}, ...(ignore.length > 0 ? { ignore } : {}) });
   };
-  for (const hop of hops) {
+  for (const [index, hop] of hops.entries()) {
+    pictured = index >= unpictured;
     const written = hop.steps.map(pathToStep);
     const press = written[written.length - 1];
     if (press?.command === 'click' && written.slice(0, -1).some(givesValue)) {
@@ -345,6 +358,22 @@ export function datedIgnores(crawl: CrawlState, state: string): string[] {
  * through a form goes on to the end of its flow, and a way back is cut out of it (B-52).
  */
 export function planJourneys(crawl: CrawlState): PlannedJourney[] {
+  return planned(crawl, false).map(({ did, ...journey }) => {
+    void did;
+    return journey;
+  });
+}
+
+/**
+ * The journeys of a crawl under a mock (18.6): those that click something new, with pictures
+ * from there on. Each new thing gets one, also when it changes nothing the crawl can tell apart
+ * or leads to a screen that looks like another one, unless it is a way back.
+ */
+export function planFound(crawl: CrawlState): FoundJourney[] {
+  return planned(crawl, true);
+}
+
+function planned(crawl: CrawlState, onlyFound: boolean): FoundJourney[] {
   const tree = new StateTree(crawl);
   const screenOf = (state: string): string | undefined => crawl.states[state]?.screen;
   const hopsTo = (state: string): Hop[] => {
@@ -361,7 +390,7 @@ export function planJourneys(crawl: CrawlState): PlannedJourney[] {
   const downFrom = (hops: Hop[], start: string): void => {
     let current = start;
     for (let guard = 0; guard < 50; guard += 1) {
-      const next = tree.mainChild(current);
+      const next = tree.mainChild(current, onlyFound);
       if (next === undefined || hops.some((hop) => hop.to === next || hop.from === next)) break;
       hops.push({ from: current, to: next, steps: tree.edge(current, next), action: tree.via.get(next) });
       current = next;
@@ -434,14 +463,18 @@ export function planJourneys(crawl: CrawlState): PlannedJourney[] {
     return result;
   };
 
-  const make = (planned: Hop[], ends: PlannedJourney['ends'] | 'by its end', goOn: boolean): PlannedJourney | null => {
-    const hops = withoutWaysBack(goOn ? onToTheEnd(planned) : planned);
+  const make = (moves: Hop[], ends: PlannedJourney['ends'] | 'by its end', goOn: boolean): FoundJourney | null => {
+    const hops = withoutWaysBack(goOn ? onToTheEnd(moves) : moves);
     if (hops === null) return null;
     const last = hops[hops.length - 1];
     if (!last || hops.every((hop) => hop.steps.length === 0)) return null;
+    // The hops of a walk have no action: the crawl did not choose them (18.6).
+    const did = hops.flatMap((hop) => (hop.action ? [hop.action] : []));
+    if (onlyFound && did.length === 0) return null;
+    const unpictured = onlyFound ? hops.findIndex((hop) => hop.action !== undefined) : 0;
     // A leaf reached by a commit (Save on an edit dialog, to a state seen first then) ends with that commit.
     const committed = last.action !== undefined && commitsBy(last.action, crawl.screens[screenOf(last.from) ?? '']);
-    const { steps, checkpoints } = stepsOf(crawl, hops, (state) => datedIgnores(crawl, state));
+    const { steps, checkpoints } = stepsOf(crawl, hops, (state) => datedIgnores(crawl, state), unpictured);
     const error = errorOnWay(crawl, hops);
     return {
       signature: signatureOf(crawl, hops),
@@ -451,12 +484,13 @@ export function planJourneys(crawl: CrawlState): PlannedJourney[] {
       ends: ends === 'by its end' ? (committed ? 'commit' : 'leaf') : ends,
       endState: last.to,
       ...(error ? { error } : {}),
+      did,
     };
   };
 
   const commits = commitsOf(crawl, tree);
   const committers = new Set(commits.map((commit) => commit.action.from as string));
-  const journeys: PlannedJourney[] = [];
+  const journeys: FoundJourney[] = [];
 
   const states = Object.values(crawl.states).sort((a, b) => a.order - b.order);
   for (const state of states) {
@@ -476,6 +510,27 @@ export function planJourneys(crawl: CrawlState): PlannedJourney[] {
     if (elsewhere) downFrom(hops, to);
     const journey = make(hops, 'commit', elsewhere);
     if (journey) journeys.push(journey);
+  }
+
+  if (onlyFound) {
+    // Each new thing that is in no journey yet, unless it is a way back. A page whose form could
+    // not be passed ends its journey too: under a mock nobody is asked to pass it later.
+    const covered = new Set(journeys.flatMap((journey) => journey.did));
+    const depth = (action: Action): number => crawl.states[action.from ?? '']?.path.length ?? 0;
+    // The furthest first: a journey that goes on covers the new things on its way.
+    const left = Object.values(crawl.screens)
+      .flatMap((screen) => Object.values(screen.actions).map((action) => ({ screen, action })))
+      .sort((a, b) => depth(b.action) - depth(a.action) || a.action.order - b.action.order);
+    for (const { screen, action } of left) {
+      const { from, to } = action;
+      if (action.status !== 'done' || from === undefined || to === undefined || covered.has(action)) continue;
+      if (!crawl.states[from] || !crawl.states[to] || (to !== from && tree.chain(from).includes(to))) continue;
+      const steps = action.form?.steps ?? [{ label: action.label, targets: action.targets, on: screen.name }];
+      const journey = make([...hopsTo(from), { from, to, steps, action }], 'by its end', false);
+      if (!journey) continue;
+      journeys.push(journey);
+      for (const each of journey.did) covered.add(each);
+    }
   }
 
   // One journey per signature: the first one planned.

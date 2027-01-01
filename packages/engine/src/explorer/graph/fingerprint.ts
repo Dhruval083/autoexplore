@@ -61,7 +61,15 @@ export function routePattern(path: string): string {
   return safePath(path.split(/[?#]/)[0]!.replace(/\/+$/, '') || '/');
 }
 
-export function observe(look: PageLook, writeFallbacks: 'when weak' | 'always'): Observation {
+/** The end of a dialog's screen id that stands for its heading, in a crawl under a mock. */
+export const HEADING_MARK = /~[0-9a-f]{8}$/;
+
+/**
+ * `heading`: the words of a dialog's heading, given only by a crawl under a mock (18.6). There
+ * two dialogs built alike are two screens, so that the Confirm of each is clicked. Its state is
+ * its own, so the text in the identity meets no crawl in another language.
+ */
+export function observe(look: PageLook, writeFallbacks: 'when weak' | 'always', heading?: string): Observation {
   const unnamed = new Map<string, number>();
   const items: FoundItem[] = look.items.map((item) => {
     const targets = targetsToWrite(item.description, writeFallbacks);
@@ -122,12 +130,13 @@ export function observe(look: PageLook, writeFallbacks: 'when weak' | 'always'):
   // text, and states without an error keep the ids they had before B-49.
   const error = look.error ?? null;
   const errorPart = error ? `|error:${error.kind}` : '';
-  const stateId = `s-${hash(`${route}|${look.overlay ?? 'page'}${errorPart}|${entries.join('\n')}`, 12)}`;
+  const headingPart = heading !== undefined && look.overlay === 'dialog' ? `~${hash(heading, 8)}` : '';
+  const stateId = `s-${hash(`${route}|${look.overlay ?? 'page'}${errorPart}${headingPart}|${entries.join('\n')}`, 12)}`;
   let screenId: string;
   let screenKind: ScreenKind;
   if (look.overlay) {
     const inside = Array.from(new Set(content.map((item) => `${item.kind}:${keyOf(item)}`))).sort();
-    screenId = `${look.overlay}:${route}:${hash(inside.join('\n'), 8)}${error && look.overlay === 'dialog' ? ':error' : ''}`;
+    screenId = `${look.overlay}:${route}:${hash(inside.join('\n'), 8)}${error && look.overlay === 'dialog' ? ':error' : ''}${headingPart}`;
     screenKind = look.overlay;
   } else {
     screenId = `page:${route}`;

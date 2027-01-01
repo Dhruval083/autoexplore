@@ -35,6 +35,7 @@ mocks:                       # other answers for chosen API calls; docs/ARCHITEC
   e2e folder: ''             # the front end's e2e folder, like ../front-end/e2e, or a full path. Empty: no mocks
   constants file: constant.ts      # in that folder: the API addresses and response codes
   try mocks on: shortest journey   # or: every journey (that makes the mock's call)
+  explore new things: yes    # click the new buttons a mock brings and write their journeys. no: leave them
   budget: 30 minutes         # how long one "autoexplore explore" may try mocks
 applitools:                  # only "autoexplore run" uploads; docs/ARCHITECTURE.md, section 12
   enabled: no

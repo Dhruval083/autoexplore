@@ -144,7 +144,7 @@ async function crawlArea(area: string, check: (crawl: CrawlState, log: string[],
     const files = crawlFiles(workspace.paths.state);
     const crawl = emptyCrawl(area);
     await crawlApp({ workspace, seed, rules, session, runner, files, crawl, budgetMs: 3 * 60_000, maxJourneys: null, whenStuck: 'park', helper: null, log: (line) => log.push(line), stopRequested: () => false });
-    crawl.journeys = await writeJourneys({ workspace, crawl, journeys: planJourneys(crawl), verify: makeVerifier({ workspace, session, runner, crawl }), retire: false, log: (line) => log.push(line) });
+    crawl.journeys = await writeJourneys({ workspace, crawl, journeys: planJourneys(crawl), verify: makeVerifier({ workspace, seed, session, runner, crawl }), retire: false, log: (line) => log.push(line) });
     const written = filesUnder(workspace.paths.generated)
       .filter((file) => file.endsWith('.yaml'))
       .map((file) => path.relative(root, file).split(path.sep).join('/'));

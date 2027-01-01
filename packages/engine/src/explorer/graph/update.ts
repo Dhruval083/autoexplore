@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import type { DoNotClick } from '../../core/index.js';
 import { verdictFor } from '../actions/rules.js';
 import type { Observation } from './fingerprint.js';
+import type { Offer } from './offers.js';
 import { SHELL_SCREEN, samePath, type Action, type CrawlState, type PathStep, type Screen, type State } from './model.js';
 
 export interface UpdateOptions {
@@ -17,6 +18,8 @@ export interface UpdateOptions {
   loginRoute: string;
   /** The seed's entry points: the top menu items that name an area. Empty: every top menu item does. */
   entryPoints: readonly string[];
+  /** In a crawl under a mock: true for what the app shows there by itself, which is never tried (18.6). */
+  known?: (screen: Screen, offer: Offer) => boolean;
 }
 
 export interface StateNote {
@@ -218,7 +221,9 @@ export function recordState(crawl: CrawlState, observation: Observation, title: 
   // An error screen is a dead end: what it shows is recorded, never tried (7.15, B-49). The
   // home page after login never is one: an error there is listed, and the crawl goes on.
   const onError = (observation.error ?? null) !== null && !isHome;
-  const statusFor = (item: Item): Action['status'] => {
+  const here: Screen = screen;
+  const statusFor = (item: Item, offer: Offer): Action['status'] => {
+    if (options.known?.(item.region === 'shell' ? shell : here, offer)) return 'known';
     if (item.region === 'shell') return options.area !== null && plain(item.label) !== plain(options.area) ? 'outside area' : 'untried';
     if (onError) return 'error screen';
     if (deep) return 'too deep';
@@ -247,7 +252,7 @@ export function recordState(crawl: CrawlState, observation: Observation, title: 
         continue;
       }
       screen.form ??= { fields: {}, disabled: [] };
-      const action = addAction(crawl, owner, { key: form.key, label: item.label, kind: 'form', targets: item.targets }, statusFor(item), state.id);
+      const action = addAction(crawl, owner, { key: form.key, label: item.label, kind: 'form', targets: item.targets }, statusFor(item, { key: form.key, kind: 'form', label: item.label }), state.id);
       action.form ??= { fields: Array.from(new Set(form.fields.map((field) => field.key))) };
       if (action.status === 'too deep' && !deep) action.status = 'untried';
       continue;
@@ -269,7 +274,7 @@ export function recordState(crawl: CrawlState, observation: Observation, title: 
     // action, and its journey would miss them (B-61).
     if (documentsRegion !== null && item.region === documentsRegion && leadsNowhere(item)) continue;
 
-    const action = addAction(crawl, owner, { key: item.key, label: item.label, kind: item.kind, targets: item.targets }, statusFor(item), state.id);
+    const action = addAction(crawl, owner, { key: item.key, label: item.label, kind: item.kind, targets: item.targets }, statusFor(item, item), state.id);
     if (item.primary && item.region !== 'shell') action.primary = true;
     // Met again closer to home: what was too deep is worth trying now.
     if (action.status === 'too deep' && !deep) action.status = 'untried';

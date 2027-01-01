@@ -38,7 +38,9 @@ export interface Config {
     constantsFile: string;
     /** Which journeys a mock is used on, unless its own `try on` says otherwise. */
     tryOn: MockScope;
-    /** How long one explore may try mocks. */
+    /** Click the new buttons a mock brings and write their journeys (18.6). */
+    exploreNew: boolean;
+    /** How long one explore may try mocks and explore what they bring. */
     budgetMs: number;
   };
   /** Visual checks in Applitools, to the team's standard (docs/ARCHITECTURE.md, section 12; DECISIONS B-46). */
@@ -326,6 +328,7 @@ const schema = z.strictObject({
       'e2e folder': optionalText.default(''),
       'constants file': z.string().trim().min(1).default('constant.ts'),
       'try mocks on': oneOf(MOCK_SCOPES).default('shortest journey'),
+      'explore new things': yesNo.default(true),
       budget: duration.default(30 * 60_000),
     })
     .prefault({}),
@@ -364,7 +367,7 @@ const KNOWN_KEYS = [
   'browser', 'use', 'show window', 'window size', 'block other sites', 'allow sites', 'test id attributes',
   'targets', 'write fallbacks', 'timeouts', 'step', 'first visit to an area', 'settle quiet time',
   'busy indicators', 'run', 'one at a time', 'reuse login across journeys', 'save a trace on failure',
-  'mocks', 'e2e folder', 'constants file', 'try mocks on', 'budget',
+  'mocks', 'e2e folder', 'constants file', 'try mocks on', 'explore new things', 'budget',
   'applitools', 'enabled', 'mode', 'browsers', 'server url', 'team', 'platform', 'app name', 'app names', 'test names',
   'environment name', 'branch', 'batch name', 'batch split', 'tags', 'match level', 'accessibility', 'save new tests', 'at once',
 ];
@@ -435,6 +438,7 @@ export function parseConfig(yaml: YamlFile): LoadedConfig {
       e2eFolder: data.mocks['e2e folder'],
       constantsFile: data.mocks['constants file'],
       tryOn: data.mocks['try mocks on'],
+      exploreNew: data.mocks['explore new things'],
       budgetMs: data.mocks.budget,
     },
     applitools: {

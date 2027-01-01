@@ -247,7 +247,7 @@ try {
 
   // The journeys.
   const planned = planJourneys(crawl);
-  const outcomes = await writeJourneys({ workspace, crawl, journeys: planned, verify: makeVerifier({ workspace, session, runner, crawl }), retire: false, log: (line) => lines.push(line) });
+  const outcomes = await writeJourneys({ workspace, crawl, journeys: planned, verify: makeVerifier({ workspace, seed, session, runner, crawl }), retire: false, log: (line) => lines.push(line) });
   const generated = readdirSync(workspace.paths.generated, { recursive: true }).map(String).filter((name) => name.endsWith('.yaml')).map((name) => name.split(path.sep).join('/'));
   lines.push(`files: ${generated.join(', ')}`);
   const errored = outcomes.filter((outcome) => outcome.status === 'error screen');

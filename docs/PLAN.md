@@ -13,8 +13,8 @@ recorded once and not explored (B-49), and the owner asked for journey names wit
 and the README was rewritten for first-time users. Journeys that went back from the review
 screen and never confirmed are fixed (B-52: ways back cut out, every form journey goes on to
 the end of its flow, filled forms are photographed); the owner then reruns step 4 again.
-On 30 Dec 2026 Part 1 of mocks was built (B-65, D-49); its checks are running (see "Mocks"
-below).**
+On 30 Dec 2026 Part 1 of mocks was built (B-65, D-49), and on 31 Dec 2026, after the
+owner's test, Part 2 (B-66, see "Mocks" below), which now waits for the owner's test.**
 Each later phase starts only when the one before it meets its exit criteria.
 
 Sizes are relative (S, M, L, XL), not dates.
@@ -428,13 +428,14 @@ bank app runs on a mock server that keeps no change. It is in `docs/SITE_NOTES.m
 First round, 8 Dec 2026: four problems and the office proxy's pop-up, all fixed in B-42
 (`docs/SITE_NOTES.md` section 6b). The owner reruns step 4 of section 8.2 with `--fresh`.
 
-### Mocks on known journeys (B-65, Part 1 of D-49): built, checks running, 30 Dec 2026
+### Mocks (D-49): Part 1 (B-65) built, 30 Dec 2026; Part 2 (B-66) built, 31 Dec 2026
 
 A page can look different depending on what its API answers. The front end team already keeps
 such answers as JSON files next to its own tests. AutoExplore answers chosen calls with them,
 in its own browser only (`docs/ARCHITECTURE.md`, section 18).
 
-Part 1, the approved part, uses mocks on journeys the tool already knows:
+Part 1 uses mocks on journeys the tool already knows. All checks and the full end-to-end run
+passed on 30 Dec 2026, and the owner tested it:
 
 - `mocks.yaml` lists the mocks by name, and `autoexplore mocks` drafts it from the team's
   tests.
@@ -445,10 +446,18 @@ Part 1, the approved part, uses mocks on journeys the tool already knows:
 - The sample bank's Manage notifications page loads from an API file, and
   `apps/mock-bank/dev-tests/` stands in for a front end's tests.
 
-Ideas, not approved to start:
+Part 2, approved on 31 Dec 2026, explores the new buttons and screens a mock brings
+(`docs/ARCHITECTURE.md`, section 18.6):
 
-- Exploring the new buttons and screens that a mock brings.
-- An explore of its own for login mocks.
+- After a mock was tried on a journey, what is new on its screens is clicked and followed, and
+  only that. Each new way becomes a journey with the mock's name.
+- `mocks: explore new things: no` switches it off; `explore --only-mocks --fresh` tries every
+  mock again.
+- Exit: on the sample bank a mock brings a button, a dialog and a result screen; `explore`
+  writes their journeys and `run` passes them; a mock that brings nothing new adds nothing; the
+  crawl with the app's own data is not changed in any way.
+
+An idea, not approved to start: an explore of its own for login mocks.
 
 ### Phase 6: negative journeys (M)
 

@@ -362,7 +362,7 @@ try {
     const forms = Object.values(crawl.screens).flatMap((screen) => Object.values(screen.actions).filter((action) => action.form).map((action) => ({ route: screen.route, status: action.status })));
     checks.push(['B-55 explorer: the terms gate and the form are form actions that were passed', ['/terms', '/form'].every((route) => forms.some((form) => form.route === route && form.status === 'done')), `forms: ${forms.map((form) => `${form.route}=${form.status}`).join(' ')}`]);
 
-    crawl.journeys = await writeJourneys({ workspace, crawl, journeys: planJourneys(crawl), verify: makeVerifier({ workspace, session, runner, crawl }), retire: false, log: (line) => lines.push(line) });
+    crawl.journeys = await writeJourneys({ workspace, crawl, journeys: planJourneys(crawl), verify: makeVerifier({ workspace, seed, session, runner, crawl }), retire: false, log: (line) => lines.push(line) });
     const written = filesUnder(workspace.paths.generated).filter((file) => file.endsWith('.yaml')).map((file) => ({ file: path.relative(root, file).split(path.sep).join('/'), text: readFileSync(file, 'utf8') }));
     lines.push('--- c) journeys', ...written.map((entry) => entry.file));
     const gate = written.find((entry) => /route: \/terms/.test(entry.text) && entry.text.includes('click: Accept'));

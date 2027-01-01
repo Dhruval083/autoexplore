@@ -5,10 +5,13 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { SessionMock } from '../../mocks/index.js';
-import { asPageScript, formatJourney, isNavigationNoise, LOGIN_FLOW, parseJourneyText, type JourneyFile, type Workspace, type WrittenStep } from '../../core/index.js';
+import { asPageScript, DATE_OR_TIME, formatJourney, isNavigationNoise, LOGIN_FLOW, parseJourneyText, type JourneyFile, type Seed, type Workspace, type WrittenStep } from '../../core/index.js';
 import type { JourneyRunner, Session } from '../../runner/index.js';
 import { discoverMain } from '../actions/inpage.js';
+import { observe } from '../graph/fingerprint.js';
 import type { CrawlState } from '../graph/model.js';
+import { offersOn, wordsOf, type Offers } from '../graph/offers.js';
+import { lookAt } from '../look.js';
 import { textsMain, type TextMark } from './inpage.js';
 import type { PlannedJourney } from './plan.js';
 
@@ -45,7 +48,7 @@ export function textsOfVisit(marks: readonly TextMark[]): { texts: Record<string
   return { texts, dated: marks.filter((mark) => mark.dated).map((mark) => mark.target).sort() };
 }
 
-/** What a replay saw, for the mocks (docs/ARCHITECTURE.md, 18.5). */
+/** What a replay saw, for the mocks (docs/ARCHITECTURE.md, 18.5 and 18.6). */
 export interface Replay {
   /** The API calls made until the login had finished, the home page's among them. */
   login: string[];
@@ -53,20 +56,33 @@ export interface Replay {
   own: string[];
   /** At each snapshot reached: one hash of the texts on the screen, without dates and times. */
   looks: string[];
+  /** What the screens offer to click: the page after the login, and each snapshot reached. */
+  offers: Offers;
 }
 
 export type VerifyResult =
   /** `ignores`: for each snapshot step, the targets whose text changed. */
   | { ok: true; ignores: Map<number, string[]>; replay: Replay }
-  /** `at`: the step that could not be done, by its place in `steps`, or the login. The page is left as it was then. */
-  | { ok: false; reason: string; at: 'login' | number; replay: Replay };
+  /**
+   * `at`: the step that could not be done, by its place in `steps`, or the login. The page is
+   * left as it was then. `renamed`: it was not done, because its button has other words now.
+   */
+  | { ok: false; reason: string; at: 'login' | number; renamed?: true; replay: Replay };
 
-export type ReplayedJourney = Pick<PlannedJourney, 'steps' | 'checkpoints'>;
+export interface ReplayedJourney extends Pick<PlannedJourney, 'steps' | 'checkpoints'> {
+  /**
+   * True for a label the app itself shows on such a kind of element. With it, a replay with a
+   * mock stops before a button that has other words now: "Block card" that became "Unblock card"
+   * does another thing, although it stands in the same place (18.6).
+   */
+  isLabel?: (kind: string, label: string) => boolean;
+}
+
+/** Things that do what their words say. A link, a card or a row can show data. */
+const DOES_WHAT_IT_SAYS = new Set(['button', 'icon button', 'tab', 'menu item']);
 
 /** Replays one journey from a fresh login, with the app's own data or with a mock. */
 export type Verifier = (journey: ReplayedJourney, mock?: SessionMock) => Promise<VerifyResult>;
-
-const DATE_OR_TIME = /\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}|\d{1,2}:\d{2}(?::\d{2})?|\d{1,2}\s+\p{L}{3,9}\.?,?\s+\d{2,4}/gu;
 
 /** One hash of every text the content of the screen shows. Dates and times differ from run to run, so they are left out. */
 async function lookOf(session: Session): Promise<string> {
@@ -78,8 +94,8 @@ async function lookOf(session: Session): Promise<string> {
   return createHash('sha1').update(text.replace(DATE_OR_TIME, '').replace(/\s+/g, ' ')).digest('hex').slice(0, 12);
 }
 
-export function makeVerifier(options: { workspace: Workspace; session: Session; runner: JourneyRunner; crawl: CrawlState }): Verifier {
-  const { workspace, session, runner, crawl } = options;
+export function makeVerifier(options: { workspace: Workspace; seed: Seed; session: Session; runner: JourneyRunner; crawl: CrawlState }): Verifier {
+  const { workspace, seed, session, runner, crawl } = options;
   const mask = (text: string): string => workspace.values.mask(text);
   let count = 0;
   const stepsFile = (steps: WrittenStep[]): JourneyFile => {
@@ -92,13 +108,46 @@ export function makeVerifier(options: { workspace: Workspace; session: Session; 
 
   const replay = async (journey: ReplayedJourney, mock?: SessionMock): Promise<VerifyResult> => {
     const looks: string[] = [];
+    const offers: Offers = {};
+    /** Notes what the screen offers. One that cannot be read is left out: nothing new is found on it. */
+    const noteOffers = async (): Promise<void> => {
+      const seen = await lookAt(session, seed).catch(() => null);
+      if (!seen) return;
+      const here = offersOn(observe(seen.look, workspace.config.targets.writeFallbacks), seen.title, seed.doNotClick);
+      for (const [place, found] of Object.entries(here)) offers[place] = [...(offers[place] ?? []), ...found];
+    };
     let loginCalls: number | null = null;
-    const seen = (): Replay => ({ login: Array.from(new Set(session.calls.slice(0, loginCalls ?? undefined))), own: loginCalls === null ? [] : Array.from(new Set(session.calls.slice(loginCalls))), looks });
+    const seen = (): Replay => ({ login: Array.from(new Set(session.calls.slice(0, loginCalls ?? undefined))), own: loginCalls === null ? [] : Array.from(new Set(session.calls.slice(loginCalls))), looks, offers });
     const login = await runner.tryFlows([LOGIN_FLOW], true, mock);
     if (!login.ok) return { ok: false, at: 'login', reason: mask(`The login failed. ${login.failure.reason}: ${login.failure.message}`), replay: seen() };
     loginCalls = session.calls.length;
+    await noteOffers();
+    /** The words of the button a step would click, when they are no longer those of the step. */
+    const otherWords = async (step: WrittenStep, isLabel: NonNullable<ReplayedJourney['isLabel']>): Promise<string | null> => {
+      const [target] = step.targets;
+      const now = await lookAt(session, seed).catch(() => null);
+      if (!now || target === undefined) return null;
+      const item = observe(now.look, workspace.config.targets.writeFallbacks).items.find((one) => one.targets.includes(target));
+      if (!item || !DOES_WHAT_IT_SAYS.has(item.kind) || wordsOf(item.label) === wordsOf(step.name)) return null;
+      return isLabel(item.kind, step.name) ? item.label : null;
+    };
     /** Runs the steps from one place in the journey to another. Answers why, and at which step, it stopped. */
-    const run = async (from: number, to?: number): Promise<VerifyResult | null> => {
+    const run = async (from: number, to = journey.steps.length): Promise<VerifyResult | null> => {
+      let start = from;
+      if (mock && journey.isLabel) {
+        for (let index = from; index < to; index += 1) {
+          const step = journey.steps[index] as WrittenStep;
+          if (step.command !== 'click') continue;
+          const failed = await runSteps(start, index);
+          if (failed) return failed;
+          start = index;
+          const words = await otherWords(step, journey.isLabel);
+          if (words !== null) return { ok: false, at: index, renamed: true, reason: mask(`"${step.name}" is "${words}" with it.`), replay: seen() };
+        }
+      }
+      return runSteps(start, to);
+    };
+    const runSteps = async (from: number, to: number): Promise<VerifyResult | null> => {
       const steps = journey.steps.slice(from, to);
       if (steps.length === 0) return null;
       const file = stepsFile(steps);
@@ -118,6 +167,7 @@ export function makeVerifier(options: { workspace: Workspace; session: Session; 
       if (failed) return failed;
       const marks = (await readTexts(session).catch(() => null)) ?? [];
       looks.push(await lookOf(session).catch(() => ''));
+      await noteOffers();
       let changed: string[];
       if (checkpoint.filled) {
         // The crawl saw this form empty, so its texts are not compared with that visit (B-52).

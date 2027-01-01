@@ -56,6 +56,10 @@ crawl tries them: `npx autoexplore explore`. With generated journeys there alrea
 listed in `reports/mocks-not-drafted.md`. The steps are in `docs/CLI_COMMANDS.md`,
 section 3.13.
 
+One mock, `notification-settings-paused`, shows that the alerts are paused, with a button
+"Resume alerts". `explore` clicks it, confirms in the dialog, and writes a journey named
+`...-with-notification-settings-paused-resume-alerts.yaml` (section 3.4).
+
 ## The five journeys
 
 | Journey | What it shows |

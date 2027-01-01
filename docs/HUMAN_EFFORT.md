@@ -86,6 +86,11 @@ are in `CLI_COMMANDS.md`, section 3.13.
 | 3 | Review | Read `mocks.yaml`: rename, correct, or switch a mock off with `skip: yes`. Read `reports/mocks-not-drafted.md`; write a mock by hand only for a case that matters (save its answer as a JSON file in the front end's folder) |
 | 4 | Try them | `autoexplore explore --only-mocks`, or a normal `explore` |
 
+Clicking what is new with a mock, such as a button "Resume alerts", needs nothing from a
+person: `explore` does it and writes the journeys. Error popups under a mock are not clicked.
+Those journeys take pictures only from the new button on. The first `explore` after the update
+that brought this (B-66) tries the mocks you already have once more, so it takes longer.
+
 ## 4. While the explorer is crawling
 
 The only thing the explorer asks of a person during a crawl is help with a form it cannot
@@ -113,7 +118,7 @@ The explorer does not need help for anything else. It skips white pages, error s
 | Fields that accept bad input | Coverage report, findings | Tell the developers if the mock should have rejected the input | No negative journey is written for a field that accepts everything |
 | Elements that need a test id | `reports/testid-worklist.md` | Give the list to the developers | Each test id added makes journeys more stable |
 | A sample of the journeys | `journeys/generated/` | Open a few and check they read sensibly. Reword names freely | The files are meant to be read and edited by people |
-| Mocks (only if you use them) | Coverage report, "Mocks"; journeys named `-with-<mock>` | Read why a mock is not used and correct it in `mocks.yaml`. Check that each `-with-` journey ends where you expect | A mock no journey uses checks nothing |
+| Mocks (only if you use them) | Coverage report, "Mocks"; journeys named `-with-<mock>` | Read why a mock is not used and correct it in `mocks.yaml`. Check that each `-with-` journey ends where you expect. Look at the journeys of new buttons too (`-with-<mock>-<button>`): to keep a change, copy the file to `journeys/manual/`. To leave a mock out, give it `skip: yes`; to stop the clicking of new things, set `mocks: explore new things: no` | A mock no journey uses checks nothing |
 
 ## 6. Regression runs: reading the report
 

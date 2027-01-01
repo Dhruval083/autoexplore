@@ -38,7 +38,9 @@ export type ActionStatus =
   /** A form that could not be passed: it is in the stuck queue (7.14). */
   | 'stuck'
   /** Shown only on error screens, or on states that turned into one: never tried (7.15, B-49). */
-  | 'error screen';
+  | 'error screen'
+  /** In a crawl under a mock: the app shows it by itself too, so it is never tried (18.6). */
+  | 'known';
 
 /** What a form action does besides pressing its main button (7.14). */
 export interface FormAction {
@@ -223,6 +225,8 @@ export interface CrawlState {
   journeys?: JourneyOutcome[];
   /** What the last mock pass did, for the coverage report (18.5). */
   mocks?: MockReport;
+  /** For a crawl under a mock: which mock and which journey it started from, each with its version (18.6). */
+  startedFrom?: string;
   counters: { actions: number; freshLogins: number; travels: number; order: number };
   /**
    * The log line of the last action, saved with the state. A crawl stopped after the state was
@@ -265,6 +269,8 @@ export interface MockRow {
   /** Why no journey is. */
   why?: string;
   note?: string;
+  /** What was new with it and did not become a journey (18.6). Page text, masked. */
+  found?: string[];
 }
 
 export interface MockReport {
@@ -272,8 +278,16 @@ export interface MockReport {
   rows: MockRow[];
   /** Set when the pass ended before every mock was tried. */
   cut?: string;
+  /** Set when every mock was tried by then, and only exploring what is new with them was left. */
+  exploring?: true;
   /** Set when that was because the login failed with the app's own data. */
   loginFailed?: true;
+}
+
+/** What a mock pass that was cut short left undone. Empty when it was not. */
+export function cutWords(report: MockReport): string {
+  if (report.cut === undefined) return '';
+  return `${report.exploring ? 'What is new with the mocks was not explored to the end' : 'Not every mock was tried'}, because ${report.cut}.`;
 }
 
 export const SHELL_SCREEN = 'shell';

@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { formatDuration } from '../core/index.js';
 import type { ChoiceDecision } from './forms/shapes.js';
-import { ERROR_KIND_WORDS, pathText, SHELL_SCREEN, type Action, type CrawlState, type PathStep, type Screen } from './graph/model.js';
+import { cutWords, ERROR_KIND_WORDS, pathText, SHELL_SCREEN, type Action, type CrawlState, type PathStep, type Screen } from './graph/model.js';
 
 const cell = (text: string): string => text.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim() || ' ';
 const row = (cells: string[]): string => `| ${cells.map(cell).join(' | ')} |`;
@@ -226,7 +226,12 @@ export function coverageMarkdown(crawl: CrawlState): string {
       const used = [...crawl.mocks.rows].sort((a, b) => Number(b.journeys.length > 0) - Number(a.journeys.length > 0));
       lines.push(...table(['Mock', 'Journeys', 'Worth knowing'], used.map((mock) => [mock.mock, mock.journeys.length > 0 ? mock.journeys.join(', ') : 'not used', [mock.why ?? '', mock.note ?? ''].filter((text) => text !== '').join(' ')])));
     }
-    if (crawl.mocks.cut !== undefined) lines.push('', `Not every mock was tried, because ${crawl.mocks.cut}. "autoexplore explore --only-mocks" goes on.`);
+    const found = crawl.mocks.rows.filter((mock) => (mock.found?.length ?? 0) > 0);
+    if (found.length > 0) {
+      lines.push('', 'What was new with a mock is clicked too, and gets journeys of its own, named after the mock and the new button. This did not become a journey that runs:', '');
+      lines.push(...table(['Mock', 'What happened'], found.flatMap((mock) => (mock.found ?? []).map((text) => [mock.mock, text]))));
+    }
+    if (crawl.mocks.cut !== undefined) lines.push('', `${cutWords(crawl.mocks)} "autoexplore explore --only-mocks" goes on.`);
   }
 
   lines.push('', '## Stuck queue', '', 'Forms the rules could not pass. A person fills each once: in ask mode during the crawl, or with "autoexplore explore --resolve". What they type is saved as a rule.', '');

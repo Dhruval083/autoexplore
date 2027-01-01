@@ -309,6 +309,20 @@ describe('B-54 phones and tablets in browsers', () => {
   });
 });
 
+describe('B-66 explore new things', () => {
+  it('B-66 is yes when left out, and "no" is read', () => {
+    expect(config(MINIMAL).config?.mocks.exploreNew).toBe(true);
+    expect(config(`${MINIMAL}mocks:\n  explore new things: no\n`).config?.mocks.exploreNew).toBe(false);
+  });
+
+  it('B-66 init writes the line, set to yes', () => {
+    const folder = tempFolder();
+    createWorkspace(folder);
+    expect(readFileSync(path.join(folder, 'autoexplore.config.yaml'), 'utf8')).toMatch(/^ {2}explore new things: yes /m);
+    expect(loadWorkspace(folder, {}).config.mocks.exploreNew).toBe(true);
+  });
+});
+
 describe('a workspace on disk', () => {
   it('is created by init with files that load and lint cleanly, and is never overwritten', () => {
     const folder = tempFolder();

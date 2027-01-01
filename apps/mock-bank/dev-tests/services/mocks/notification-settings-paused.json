@@ -1,0 +1,30 @@
+{
+  "serviceResponse": {
+    "responseHeader": {
+      "responseContext": {
+        "responseCode": "00000",
+        "responseDescription": "Success"
+      }
+    },
+    "responseBody": {
+      "sections": [
+        {
+          "id": "bills",
+          "channel": "SMS",
+          "threshold": "100"
+        },
+        {
+          "id": "transfers",
+          "channel": "SMS",
+          "threshold": "500"
+        },
+        {
+          "id": "cards",
+          "channel": "EMAIL",
+          "threshold": "100"
+        }
+      ],
+      "paused": true
+    }
+  }
+}

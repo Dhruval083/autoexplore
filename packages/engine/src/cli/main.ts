@@ -100,13 +100,13 @@ export async function main(argv: string[]): Promise<number> {
 
   withCommonOptions(program.command('explore').description('crawl the app by itself: click, fill forms by the data rules, and write the journeys it found'), true)
     .option('--resume', 'continue a crawl that was paused, stopped or interrupted')
-    .option('--fresh', 'forget the saved crawl and start over; the old one is kept in .autoexplore/explore-previous/')
+    .option('--fresh', 'forget the saved crawl and start over; the old one is kept in .autoexplore/explore-previous/. With --only-mocks: try every mock again')
     .option('--area <name>', 'crawl only one top menu item, one of the entry points in explore.seed.yaml')
     .option('--budget <time>', 'stop by itself after this long, such as 2h or 45m; it can be resumed')
     .option('--max-journeys <n>', 'stop the crawl once this many journeys can be written')
     .option('--when-stuck <what>', 'ask or park, for forms it cannot pass: ask shows them to you during the crawl')
     .option('--resolve', 'go through the stuck queue in a visible window: you fill each parked form once')
-    .option('--only-mocks', 'no crawl: only try mocks on the journeys that are there, those that are new, changed or failed the last time')
+    .option('--only-mocks', 'no crawl: only try mocks on the journeys that are there, those that are new, changed or failed the last time, and explore what is new with them')
     .option('--no-mocks', 'crawl and write journeys, and leave mocks out')
     .action(action((options: ExploreCliOptions) => exploreCommand(options), 0));
 

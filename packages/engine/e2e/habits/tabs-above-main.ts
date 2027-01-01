@@ -158,7 +158,7 @@ try {
     checks.push(['B-63 tabs: the crawl clicks all three tabs', clicked.length === 3, `clicked: ${clicked.join(' | ') || '(none)'}; statuses: ${bondActions.map((action) => `${action.label}=${action.status}`).join(' ')}`]);
     checks.push(['B-63 tabs: the crawl reaches /done by the Subscribe tab', routes.has('/done'), `routes ${Array.from(routes).sort().join(' ')}`]);
 
-    crawl.journeys = await writeJourneys({ workspace, crawl, journeys: planJourneys(crawl), verify: makeVerifier({ workspace, session, runner, crawl }), retire: false, log: (line) => lines.push(line) });
+    crawl.journeys = await writeJourneys({ workspace, crawl, journeys: planJourneys(crawl), verify: makeVerifier({ workspace, seed, session, runner, crawl }), retire: false, log: (line) => lines.push(line) });
     const written = filesUnder(workspace.paths.generated)
       .filter((file) => file.endsWith('.yaml'))
       .map((file) => ({ file: path.relative(root, file).split(path.sep).join('/'), text: readFileSync(file, 'utf8') }));

@@ -312,7 +312,7 @@ describe('B-65 the mock pass, with a stand-in for the browser', () => {
   const LOANS = 'http://localhost:3000/loans';
   const STEPS = 'steps:\n  - click: Next\n    target: testid=next\n  - snapshot\n';
   const journey = (runWith?: string): string => `journey: A\nuse: common/login\n${runWith ? `run with: [${runWith}]\n` : ''}\n${STEPS}`;
-  const worked = (own: string[]): VerifyResult => ({ ok: true, ignores: new Map(), replay: { login: [], own, looks: ['same'] } });
+  const worked = (own: string[]): VerifyResult => ({ ok: true, ignores: new Map(), replay: { login: [], own, looks: ['same'], offers: {} } });
 
   /** Runs the pass. `verify` is asked with the mock's name, or undefined for the default data. */
   async function pass(ws: Workspace, verify: (mock: string | undefined) => VerifyResult, extra: { again?: boolean; used?: number; stopped?: () => boolean; book?: MockBook } = {}) {
@@ -326,7 +326,8 @@ describe('B-65 the mock pass, with a stand-in for the browser', () => {
       session: { mockUsed: extra.used ?? 0 } as Session,
       book: extra.book ?? loadMockBook(ws),
       verify: verifier,
-      crawl: { states: {} } as unknown as CrawlState,
+      crawl: { states: {}, screens: {} } as unknown as CrawlState,
+      explore: null,
       only: null,
       home: null,
       budgetMs: 60_000,
@@ -344,7 +345,7 @@ describe('B-65 the mock pass, with a stand-in for the browser', () => {
     const opened = loadMockBook(ws).open('empty');
     if (!opened.ok) throw new Error('the mock did not open');
     const trials = Object.fromEntries(Object.entries(on).map(([file, trial]) => [file, { steps: 'the steps before', ...trial }]));
-    saveMockState(mockStateFile(ws.paths.state), { version: 1, replays: {}, trials: { empty: { version: opened.mock.version, on: trials } } });
+    saveMockState(mockStateFile(ws.paths.state), { version: 2, known: {}, replays: {}, trials: { empty: { version: opened.mock.version, on: trials } } });
   }
 
   it.each(['shortest journey', 'every journey'])('B-65 %s: a journey that changed and no longer makes the call loses the journey written for it', async (scope) => {
@@ -386,7 +387,7 @@ describe('B-65 the mock pass, with a stand-in for the browser', () => {
   it('B-65 a login that fails with the default data ends the pass at once', async () => {
     const ws = mockWorkspace();
     for (const name of ['a', 'b', 'c']) write(ws, `cards/${name}.yaml`, journey());
-    const { report, asked } = await pass(ws, () => ({ ok: false, at: 'login', reason: 'The login failed.', replay: { login: [], own: [], looks: [] } }));
+    const { report, asked } = await pass(ws, () => ({ ok: false, at: 'login', reason: 'The login failed.', replay: { login: [], own: [], looks: [], offers: {} } }));
     expect(asked).toEqual([undefined]);
     expect(report.loginFailed).toBe(true);
     expect(report.cut).toBe("the login failed with the app's own data");
@@ -399,7 +400,7 @@ describe('B-65 the mock pass, with a stand-in for the browser', () => {
     const verify = (mock: string | undefined): VerifyResult => {
       if (mock === undefined) return worked([CARDS]);
       stopped = true;
-      return { ok: false, at: 0, reason: 'The page was closed.', replay: { login: [], own: [], looks: [] } };
+      return { ok: false, at: 0, reason: 'The page was closed.', replay: { login: [], own: [], looks: [], offers: {} } };
     };
     const { asked, state } = await pass(ws, verify, { stopped: () => stopped });
     expect(asked).toEqual([undefined, 'empty']);
@@ -411,7 +412,7 @@ describe('B-65 the mock pass, with a stand-in for the browser', () => {
     write(ws, 'cards/a.yaml', journey());
     // "not called": the steps work, but the call is not made. "failed": they stop before it.
     const verify = (mock: string | undefined): VerifyResult =>
-      mock === undefined || outcome === 'not called' ? worked([CARDS]) : { ok: false, at: 0, reason: 'No such button.', replay: { login: [], own: [], looks: [] } };
+      mock === undefined || outcome === 'not called' ? worked([CARDS]) : { ok: false, at: 0, reason: 'No such button.', replay: { login: [], own: [], looks: [], offers: {} } };
     expect((await pass(ws, verify)).state.trials['empty']!.on['cards/a.yaml']!.outcome).toBe(outcome);
     expect((await pass(ws, verify)).asked).toEqual([]);
     expect((await pass(ws, verify, { again: true })).asked).toEqual(['empty']);
@@ -430,13 +431,13 @@ describe('B-65 what the mock pass remembers', () => {
   it('B-65 a missing or damaged file starts empty, and a saved one comes back', () => {
     const folder = tempFolder();
     const file = mockStateFile(folder);
-    const empty = { version: 1, replays: {}, trials: {} };
+    const empty = { version: 2, known: {}, replays: {}, trials: {} };
     expect(loadMockState(file)).toEqual(empty);
-    for (const text of ['{', 'null', '{"version": 2, "replays": {}, "trials": {}}']) {
+    for (const text of ['{', 'null', '{"version": 3, "replays": {}, "trials": {}}']) {
       writeFileSync(file, text, 'utf8');
       expect(loadMockState(file)).toEqual(empty);
     }
-    const state = { version: 1 as const, replays: {}, trials: { empty: { version: 'v', on: { 'a.yaml': { steps: 's', outcome: 'same steps' as const } } } } };
+    const state = { version: 2 as const, known: {}, replays: {}, trials: { empty: { version: 'v', on: { 'a.yaml': { steps: 's', outcome: 'same steps' as const } } } } };
     saveMockState(file, state);
     expect(loadMockState(file)).toEqual(state);
   });

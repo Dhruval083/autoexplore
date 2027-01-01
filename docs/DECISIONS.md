@@ -58,7 +58,7 @@ with the date. Never change a Decided item without asking the owner.
 | D-46 | The code is on GitHub at `github.com/Dhruval083/autoexplore`, branch `main`. Phase 3 was pushed there on 7 Dec 2026, before Phase 4 was copied to the laptop. Later pushes happen when the owner asks | The owner created the repository and asked for the push, 7 Dec 2026; it was done by a Haiku thread at medium effort (D-45). This settles the question D-26 left open. The laptop folder is now a git clone, so copies to it leave `.git/` alone |
 | D-47 | The bank app on localhost runs on a mock server: nothing leaves the laptop, and changes are not saved (deletes, transfers, profile edits, a new password). Its do-not-click list is the default one: Log out, `route: /auth/logout`, external links and links that open a new tab. Delete, Confirm, Submit, the Your details edits and Change password stay clickable | The owner's answers to Q-16 and Q-17, 8 Dec 2026: "everything it does stay local, no issue on executing delete steps", and a changed password or detail is not kept because the server runs on mock data. So these flows are journeys worth having, and journeys cannot change the data other journeys see (R-05). The list and what it leaves out are in `docs/SITE_NOTES.md` section 7 |
 | D-48 | Threads read `docs/ARCHITECTURE.md` by section instead of whole. Everyone reads sections 1, 2 and 4, then the sections that `CLAUDE.md` lists for the work. The whole file is read when a change crosses several parts, or when the right section is not clear | Owner, 30 Dec 2026. The file is about 120 KB and every thread read all of it at the start. The owner asked what happens if a thread misses a detail: that is why the last rule is there, and why a section is read whole and its pointers to other sections are followed |
-| D-49 | Mocks: AutoExplore answers chosen API calls in its own browser with the front-end team's own JSON files, so one page is checked with several answers (empty, zero, error, another layout). The mocks are listed by name in `mocks.yaml`, drafted from the team's tests by `autoexplore mocks`. The first run of any area, and any fresh run, always uses the app's own mock server, with no call answered by the tool; mocks come only afterwards, on journeys that make the call. `explore` finds by itself which journeys a mock belongs to and writes `run with:`. By default a mock is used on the shortest journey; `every journey` can be set for all mocks or for one. Each mock is played in its own run with its own Applitools name. A mock the API of which is an error is a normal journey. One mock at a time. No country logic. Part 1 (mocks on known journeys) is approved; exploring new screens under a mock and the explore of login mocks are ideas for later | Owner, 23 and 30 Dec 2026. The team already keeps these files and swaps answers in the browser with Playwright, so the mock server, which holds only one answer per call, stays as it is. The owner also decided to keep the server's default data positive |
+| D-49 | Mocks: AutoExplore answers chosen API calls in its own browser with the front-end team's own JSON files, so one page is checked with several answers (empty, zero, error, another layout). The mocks are listed by name in `mocks.yaml`, drafted from the team's tests by `autoexplore mocks`. The first run of any area, and any fresh run, always uses the app's own mock server, with no call answered by the tool; mocks come only afterwards, on journeys that make the call. `explore` finds by itself which journeys a mock belongs to and writes `run with:`. By default a mock is used on the shortest journey; `every journey` can be set for all mocks or for one. Each mock is played in its own run with its own Applitools name. A mock the API of which is an error is a normal journey. One mock at a time. No country logic. Part 1 (mocks on known journeys, B-65) was approved on 30 Dec 2026 and Part 2 (exploring the new buttons and screens a mock brings, B-66) on 31 Dec 2026; the explore of login mocks is an idea for later | Owner, 23, 30 and 31 Dec 2026. The team already keeps these files and swaps answers in the browser with Playwright, so the mock server, which holds only one answer per call, stays as it is. The owner also decided to keep the server's default data positive |
 
 ## Proposed by the planner, accepted with the plan
 
@@ -1840,6 +1840,38 @@ The design is `docs/ARCHITECTURE.md`, section 18. The choices made while buildin
 - **What was tried is remembered** in `.autoexplore/mocks.json`, so that a new crawl tries
   only what is new or changed. `--only-mocks` also tries again what failed or was not called,
   because the app itself may have changed.
+
+### B-66 Exploring what a mock brings: how Part 2 of D-49 is built (31 Dec 2026)
+
+The owner approved Part 2 on 31 Dec 2026, after testing Part 1. The design is
+`docs/ARCHITECTURE.md`, section 18.6. The choices made:
+
+- **The same crawl, with a state of its own.** `crawlApp` gets a mock, a journey to start from
+  and a way to tell what is known. A second crawler would have to learn every fix of the first
+  (B-39 to B-64) again.
+- **"New" is judged per screen by key, kind and words**, against what the default replay, the
+  saved crawl and the other replays showed. The key alone is not enough: "Unblock card" often
+  stands exactly where "Block card" stood. Words alone are not enough: amounts and names differ
+  with every mock, so numbers and dates are left out and rows of a list count as one.
+- **Only what is new is clicked.** Crawling the whole area again under each mock would cost
+  the crawl's time once per mock.
+- **It starts from the journeys a mock is tried on.** `shortest journey` keeps it cheap;
+  `try on: every journey` makes it look on every page that makes the call.
+- **Pictures only from the new button onward.** The screens before it already have a picture
+  with the same mock, and each picture is a paid check.
+- **All mocks are tried first, then explored.** One mock that brings a large new area would
+  otherwise use up the budget before the others were tried once.
+- **A button with other words ends the try.** "Block card" and "Unblock card" stand in the same
+  place with the same test id, so the journey "block the card" would go on under the mock and
+  unblock it, under the wrong name. It ends on the screen before; "Unblock card" gets its own.
+- **A dialog that a new button opens is always new, and is told by its heading.** The crawl of
+  the app's own data knows dialogs by their build only (B-40), which holds in every language.
+  Under a mock a Confirm that was wrongly taken for a known one would never be clicked, and
+  nobody would notice.
+- **Buttons on an error popup are left alone** (the owner's answer, 31 Dec 2026): they mostly go
+  back or show the same popup, and there will be many error mocks.
+- **An error screen that comes after the new button goes to `_errors/`**, unlike the error a mock
+  itself shows: it means that the app's own data has no answer for the new call.
 
 ## Alternatives looked at and not chosen
 

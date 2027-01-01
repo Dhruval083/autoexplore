@@ -18,7 +18,7 @@ is compared with the lists below.
 | White-page journeys (reach the page and record it) | 12 |
 | Negative cases on single fields (bad value × screen) | 62 |
 | Rules across fields | 17 |
-| Different test ids in the source | 84 |
+| Different test ids in the source | 91 |
 
 Login: username `demo.user`, password `Demo@1234`. These are sample values, not secrets.
 
@@ -274,7 +274,14 @@ times: a duplicate test id, on purpose. The empty test id is on a layout box of 
 | `nav-pay` | 1 | components/shell/AppShell.tsx |
 | `nav-profile` | 1 | components/shell/AppShell.tsx |
 | `notify-error-ok` | 1 | pages/services/NotificationsPage.tsx |
+| `notify-later` | 1 | pages/services/NotificationsPage.tsx |
 | `notify-none` | 1 | pages/services/NotificationsPage.tsx |
+| `notify-paused` | 1 | pages/services/NotificationsPage.tsx |
+| `notify-resume` | 1 | pages/services/NotificationsPage.tsx |
+| `notify-resume-cancel` | 1 | pages/services/NotificationsPage.tsx |
+| `notify-resume-yes` | 1 | pages/services/NotificationsPage.tsx |
+| `notify-resumed` | 1 | pages/services/NotificationsPage.tsx |
+| `notify-resumed-done` | 1 | pages/services/NotificationsPage.tsx |
 | `notify-save` | 1 | pages/services/NotificationsPage.tsx |
 | `notify-saved` | 1 | pages/services/NotificationsPage.tsx |
 | `other-amount` | 1 | pages/pay/TransferOtherPage.tsx |

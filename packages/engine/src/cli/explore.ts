@@ -160,7 +160,7 @@ export async function exploreCommand(options: ExploreCliOptions): Promise<number
       const planned = planJourneys(crawl);
       say();
       say(`Writing ${planned.length} ${planned.length === 1 ? 'journey' : 'journeys'} to ${shortPath(process.cwd(), paths.generated)}${seed.verifyNewJourneys ? '. Each new or changed one is replayed once from a fresh login first' : ''}.`);
-      const verify = makeVerifier({ workspace, session, runner, crawl });
+      const verify = makeVerifier({ workspace, seed, session, runner, crawl });
       try {
         crawl.journeys = await writeJourneys({
           workspace,
@@ -176,7 +176,7 @@ export async function exploreCommand(options: ExploreCliOptions): Promise<number
         if (mocks) {
           say();
           tryingMocks = true;
-          await mocksAfterCrawl({ workspace, session, book: mocks, verify, crawl, stopRequested: () => stopRequested });
+          await mocksAfterCrawl({ workspace, seed, rules, session, runner, book: mocks, verify, crawl, stopRequested: () => stopRequested });
           saveCrawl(files, crawl);
           if (stopRequested) exitCode = 130;
           else if (crawl.mocks?.loginFailed) exitCode = 1;

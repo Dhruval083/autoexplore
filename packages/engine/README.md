@@ -29,7 +29,7 @@ The tool itself, as one package with ten modules under `src/`. Code arrives phas
 | `src/core/settle/` | Waiting until the page is ready, and blank page detection |
 | `src/core/config/` | The settings file, `${...}` values and secrets, workspace folders, `init` |
 | `src/mocks/` | Mocks (docs/ARCHITECTURE.md, section 18). `file.ts` reads `mocks.yaml`, `constants.ts` reads `constant.ts`, `book.ts` puts a mock together, `answer.ts` makes the body of an answer, `glob.ts` matches address patterns, `draft/` drafts from the team's tests. It imports only `core` |
-| `src/explorer/mocks/` | The mock pass of `explore`: `pass.ts` tries each mock on the journeys that make its call, `ending.ts` plans the journey to where a mock leads, `state.ts` remembers what was tried |
+| `src/explorer/mocks/` | The mock pass of `explore`: `pass.ts` tries each mock on the journeys that make its call, `ending.ts` plans the journey to where a mock leads, `state.ts` remembers what was tried. For what a mock brings (B-66): `known.ts` says what is new, `explore.ts` crawls it, `found.ts` writes its journeys |
 | `src/recorder/` | `inpage.ts` hears what the person does and sends one message per action. `steps.ts` turns the messages into steps (plain logic, unit tested). `session.ts` connects the two. `save.ts` writes the file |
 | `src/runner/probe.ts`, `probe-report.ts` | `probe`: opening the popups, and the text report with its numbered lines |
 | `src/explorer/` | The crawl (docs/ARCHITECTURE.md, 7.13). `actions/inpage.ts` lists what can be clicked on a screen, `actions/rules.ts` applies the do-not-click list, `graph/` holds the screen graph (fingerprints, recording what was seen, the next action, the saved state), `crawl.ts` is the loop, `coverage.ts` writes the reports |

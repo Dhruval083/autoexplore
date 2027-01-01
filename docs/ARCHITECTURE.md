@@ -148,7 +148,7 @@ AutoExplore/
           actions/        page script that finds what can be clicked; do-not-click rules
           forms/          field detection, value ladder, validity check, stuck queue (stuck.ts) (Phase 5)
           journeys/       path to YAML, naming, negative variants, verification (Phase 5)
-          mocks/          tries mocks on journeys after the default pass (18.5)
+          mocks/          tries mocks on journeys after the default pass, and explores what they bring (18.5, 18.6)
         recorder/         page listener, step builder, the recording session
         guide/            waypoint compiler
         report/           HTML report, coverage, test-id worklist, JUnit
@@ -707,7 +707,9 @@ made here are listed in `docs/DECISIONS.md` as B-33.
 | `explorer/graph/fingerprint.ts` | State and screen identity from what the page script found (6.4) |
 | `explorer/graph/store.ts` | Saves the crawl state after every action and reads it back (atomic write) |
 | `explorer/graph/frontier.ts` | Picks the next action and the state to do it from |
-| `explorer/crawl.ts` | The loop of 7.2: travel, click, look, record |
+| `explorer/graph/offers.ts` | What a screen offers to click, as plain data, read from a crawl state (18.6) |
+| `explorer/look.ts` | What the page shows now, read by the page script |
+| `explorer/crawl.ts` | The loop of 7.2: travel, click, look, record. Also the crawl under a mock (18.6) |
 | `explorer/coverage.ts` | Writes `reports/coverage.md` and `reports/testid-worklist.md` from the crawl state |
 | `core/config/seed.ts` | Reads and checks `explore.seed.yaml` |
 | `cli/explore.ts` | The `explore` command |
@@ -1691,6 +1693,7 @@ mocks:                       # other answers for chosen API calls: section 18
   e2e folder: ''             # the front end's e2e folder, from this folder or absolute. Empty: no mocks
   constants file: constant.ts      # in that folder: API_ROUTE, RESPONSE_MAPPING, RESPONSE_MESSAGE
   try mocks on: shortest journey   # or: every journey (that makes the mock's call)
+  explore new things: yes          # click the new buttons a mock brings and write their journeys (18.6). no: leave them
   budget: 30 minutes         # how long one explore may try mocks
 applitools:                  # names and sources: section 12 and DECISIONS B-46
   enabled: no
@@ -1810,7 +1813,7 @@ secret without the secret landing in a journey: `use: ${login.password}`.
 Nothing in the design needs a person or a screen: explorer and runner have a headless mode
 from the start (14.1), the runner has exit codes and machine-readable results, and the control
 center is optional. To add CI later: JUnit output, and optional sharding of the journey list
-across machines. Mocks run there as on the laptop (18.6).
+across machines. Mocks run there as on the laptop (18.7).
 
 ## 17. Security and privacy
 
@@ -1853,9 +1856,9 @@ data and tries mocks after that. `run` plays every journey with the default data
 mocks after them. A session without a mock registers no answer at all (`Session.fresh`), and a
 regression test counts the calls that reach the server.
 
-Part 1, described here, uses mocks on journeys the tool already knows. Two more parts were
-agreed as ideas and are not built: exploring the new buttons and screens a mock brings, and an
-explore of its own for login mocks.
+Part 1 uses mocks on journeys the tool already knows (18.1 to 18.5, B-65). Part 2 explores the
+new buttons and screens a mock brings (18.6, B-66). A third part is an idea, not approved and
+not built: an explore of its own for login mocks.
 
 ### 18.1 The files
 
@@ -1866,11 +1869,12 @@ explore of its own for login mocks.
   <area>/*.spec.ts                the team's tests, from which `autoexplore mocks` drafts
   <area>/mocks/*.json             the answers
 <workspace>/
-  autoexplore.config.yaml         mocks: e2e folder, try mocks on, budget (section 15)
+  autoexplore.config.yaml         mocks: e2e folder, try mocks on, budget, explore new things (section 15)
   mocks.yaml                      the mocks, by name. Written by `autoexplore mocks`, edited by people
   journeys/generated/**           a journey says which mocks it is played with: `run with:`
   reports/mocks-not-drafted.md    tests whose data is made in code, with file, line and title
   .autoexplore/mocks.json         machine state: the calls each journey makes, and what was tried
+  .autoexplore/explore-mocks/     machine state: the crawl under each mock (18.6)
 ```
 
 `mocks.yaml`, one entry per mock:
@@ -1983,7 +1987,8 @@ no crawl. `--no-mocks` leaves it out.
    `try on:` of the mock wins over `try mocks on:` of the config.
 3. **The try**: a fresh login with the mock, then the journey's steps.
    - All steps work: the mock's name goes into the journey's `run with:` line.
-   - A step cannot be done after the mock's call was answered: the mock leads somewhere else. A
+   - A step cannot be done after the mock's call was answered, or its button has other words now
+     (18.6): the mock leads somewhere else. A
      journey of its own is written next to the first, `<name>-with-<mock>.yaml`, with the steps
      that worked, a check of the screen it ends on, a snapshot, and `run with: [<mock>]`. It is
      replayed once with the mock before it is trusted. It is a normal journey, not one of
@@ -1991,7 +1996,8 @@ no crawl. `--no-mocks` leaves it out.
    - The login itself fails: the mock belongs to the login. It is listed and not used.
    - The page turns white, or the main API is not called: listed with the reason.
 4. **What was tried is remembered** with a hash of the mock (its APIs and JSON) and of the
-   journey's steps. Only new or changed pairs are tried again. `--only-mocks` also tries again what
+   journey's steps. Only new or changed pairs are tried again, and once more those tried before
+   exploring was built or while it was switched off (18.6). `--only-mocks` also tries again what
    failed or was not called the last time, because the app itself may have changed. When a
    journey's steps change, its own-journey twins are tried anew, and retired when they no longer
    hold or the journey no longer makes the call. A name in `run with:` that `mocks.yaml` no
@@ -2009,7 +2015,101 @@ A mock can change which item sits at a place. A step with a position target
 (`main > card[2]`) then acts on whatever is there now. The remedy is the same as elsewhere: a
 test id.
 
-### 18.6 In CI
+### 18.6 Exploring what a mock brings
+
+A mock can show things the app's own data never shows: with `card-blocked` the card's page has
+a button "Unblock card", and behind it a dialog and a result screen. After a mock was tried on
+a journey (18.5), `explore` clicks what is new there, and only that, and writes a journey for
+each new way it finds. The fixed rule holds: this comes after the crawl and the journeys with
+the app's own data, and it is part of the same mock pass.
+
+**What is new.** Each replay notes, for every screen it checks, what can be clicked there: the
+element's key (7.13), its kind and its words. The replay with the default data, the saved crawl
+and the other replays together say what the app shows by itself (`explorer/mocks/known.ts`).
+Under the mock an element is new when that screen never showed it:
+
+- Its key is not known there, and no element of the same kind has the same words. An element
+  that only moved, because the mock put something above it, is not new. A test id or a link
+  address says what the thing is, so there an unknown key is enough.
+- Or its place or test id is known but it now has other words: "Block card" became "Unblock
+  card". A link to the same address is the same link, whatever it says.
+- Numbers, amounts and dates do not count as words, so a card with another balance is not new.
+  Any item of a list stands for the list, as in the crawl (7.7), also when one card or row is
+  left of it.
+- A form is new when its set of fields is, or when its main button has other words.
+- A button that has other words in the same place also ends the try of 18.5: the journey that
+  clicks "Block card" stops before "Unblock card" and ends on that screen, and "Unblock card" is
+  explored from there. The journey that ends there is titled after that screen. This goes for a
+  `click` on a button, icon button, tab or menu item whose old words are a label the app itself
+  shows; links, cards and rows can show data, so other words on them are no other thing.
+- On a screen the app never shows by itself, everything is new. A dialog is told by its
+  heading too, and one that a new button opens always counts as new: "Unblock card?" has the
+  Confirm and Cancel of "Block card?". A page that a default journey
+  checks by its address, but of which nothing else is remembered on this machine, counts as
+  known, with nothing new on it.
+- A mock that shows nothing new costs nothing more: the try itself has told so.
+
+**The crawl under the mock** (`explorer/mocks/explore.ts`) starts once every mock was tried, so
+that a large new area never keeps the others waiting. It is the crawl of section 7 with a
+state of its own and three differences:
+
+1. Every login is made with the mock.
+2. It starts with the journey: its steps are done one by one, and each screen on the way is
+   recorded. The new things found on these screens are where the crawl starts from. What the
+   journey itself clicks is not new, except a form the mock changed. Unlike in the crawl of the app's own data, the heading of
+   a dialog is part of its identity (6.4), so the Confirm of two dialogs built alike is
+   clicked in both.
+3. What is known is recorded with the status `known` and never clicked, the top menu
+   included. So a new button that leads to a page the app shows anyway ends there.
+
+The first new thing is clicked after a fresh login, by the shortest way to it, as its journey
+will do it: what the walk itself did (a saved setting) must not show.
+
+Everything else is as in section 7: forms are filled by the data rules, the do-not-click list
+holds, a page further on that is new is explored in full, Go back and Cancel are tried and
+not kept. Nothing on an error screen or error popup is clicked (7.15): the journey of 18.5
+ends on it (the owner's choice, 31 Dec 2026).
+Nobody is asked to fill a form under a mock: one that cannot be passed is listed.
+
+**The journeys.** One for each end the new things lead to, as in 7.14. A new button also gets
+one when it changes nothing the tool can tell apart (a text on the same page), when it leads to
+a screen that looks like another one, or when the form it leads to cannot be passed. Only a way back gets none: Cancel, Close, a button that
+leads to a screen the journey already showed.
+
+- The file stands next to the journey it started from:
+  `<name>-with-<mock>-<the new button>.yaml`, such as `main-with-card-blocked-unblock-card.yaml`,
+  with `run with: [card-blocked]`. The title is the screen the button is on and the button:
+  "Card details, Unblock card".
+- It holds all steps from the login on, but pictures only the screens from the new button
+  onward. The screens before it are pictured by the journey it started from, under the same mock.
+- Each is replayed once with the mock before it is trusted. One that fails goes to
+  `_unverified/`. One that runs into an error screen after the new button goes to `_errors/`
+  without a replay:
+  the mock did not ask for that error, the app's own data lacks an answer. `run` skips both.
+- A journey keeps its file name when the exploring is done again, and a file whose steps are
+  the same is left as it is (`explorer/mocks/found.ts`).
+- A replay is compared with the crawl's first visit to find what changes from run to run, as in
+  7.14, but only where the journey comes to the screen the way that visit did. A screen it
+  comes back to after doing something says so in other words, and the picture is for those.
+
+**What is remembered** (`.autoexplore/mocks.json`): for each mock and journey, the new things
+that were explored, the files, and the forms that could not be passed. A new thing met again
+on another journey with the same mock is not explored twice, unless that journey is gone (a
+dialog that a new button opens is always looked through). When the mock or the journey
+changes, it is explored again and files that no longer hold are retired. The crawl's state is in
+`.autoexplore/explore-mocks/<mock>/`: when the budget ends in the middle, the journeys found so
+far are written and the next `explore --only-mocks` goes on where it stopped.
+
+- The time counts towards `mocks: budget`. When it is used up, the journeys found so far are
+  still written.
+- `mocks: explore new things: no` in the config switches this part off.
+- `explore --only-mocks --fresh` forgets what was tried and tries every mock again. It is for
+  the day the app itself has changed while mocks and journeys have not.
+
+The coverage report's "Mocks" section adds, per mock, what was found, forms that could not be
+passed and white pages.
+
+### 18.7 In CI
 
 The job starts the front end and its mock server and runs `autoexplore run`, as on the laptop.
 `mocks.yaml` and the `run with:` lines are committed, and the front end's e2e folder is found

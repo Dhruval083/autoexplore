@@ -429,13 +429,13 @@ describe('B-65 drafting mocks from the sample tests', () => {
     return { e2e, workspace: workspaceFor(e2e) };
   }
 
-  it('B-65 drafts the three answers and lists the one made in code', () => {
+  it('B-65 drafts the four answers and lists the one made in code', () => {
     const { workspace } = sample();
     const result = draftMocks(workspace, []);
     expect(result.files).toBe(1);
-    expect(result.found).toBe(3);
-    expect(result.added.map((mock) => mock.name)).toEqual(['notification-settings-empty', 'notification-settings-statements', 'notification-settings-general-exception']);
-    expect(result.added[2]!.apis).toEqual([
+    expect(result.found).toBe(4);
+    expect(result.added.map((mock) => mock.name)).toEqual(['notification-settings-empty', 'notification-settings-statements', 'notification-settings-paused', 'notification-settings-general-exception']);
+    expect(result.added[3]!.apis).toEqual([
       {
         api: 'NOTIFICATION_SETTINGS',
         file: 'services/mocks/notification-settings.json',
@@ -458,7 +458,7 @@ describe('B-65 drafting mocks from the sample tests', () => {
     draftMocks(workspace, []);
     const text = readFileSync(workspace.paths.mocksFile, 'utf8');
     const again = draftMocks(workspace, []);
-    expect([again.found, again.added.length]).toEqual([3, 0]);
+    expect([again.found, again.added.length]).toEqual([4, 0]);
     expect(readFileSync(workspace.paths.mocksFile, 'utf8')).toBe(text);
   });
 
@@ -513,7 +513,7 @@ describe('B-65 drafting mocks from the sample tests', () => {
     ].join('\n');
     writeFileSync(workspace.paths.mocksFile, byHand, 'utf8');
     const result = draftMocks(workspace, []);
-    expect(result.added.map((mock) => mock.name)).toEqual(['notification-settings-statements']);
+    expect(result.added.map((mock) => mock.name)).toEqual(['notification-settings-statements', 'notification-settings-paused']);
     expect(readFileSync(workspace.paths.mocksFile, 'utf8').startsWith(byHand)).toBe(true);
   });
 
@@ -521,7 +521,7 @@ describe('B-65 drafting mocks from the sample tests', () => {
     const { workspace } = sample();
     expect(() => draftMocks(workspace, ['payments'])).toThrow(/There is no folder "payments".*services/s);
     expect(() => draftMocks(workspace, ['..'])).toThrow(SetupError);
-    expect(draftMocks(workspace, ['services']).added).toHaveLength(3);
+    expect(draftMocks(workspace, ['services']).added).toHaveLength(4);
   });
 
   it('B-65 a mocks.yaml with a mistake is left alone', () => {

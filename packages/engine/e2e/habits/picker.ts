@@ -478,7 +478,7 @@ try {
     const choices = Object.values(crawl.screens).filter((screen) => screen.route === '/pay').flatMap((screen) => screen.form?.choices ?? []);
     checks.push(['B-56 explorer: it counted the 5 options of the To dialog, those in shut groups too', choices.some((choice) => choice.label === 'To' && choice.options === 5), `choices: ${choices.map((choice) => `${choice.label}=${choice.options}`).join(', ') || '(none)'}`]);
 
-    crawl.journeys = await writeJourneys({ workspace, crawl, journeys: planJourneys(crawl), verify: makeVerifier({ workspace, session, runner, crawl }), retire: false, log: (line) => lines.push(line) });
+    crawl.journeys = await writeJourneys({ workspace, crawl, journeys: planJourneys(crawl), verify: makeVerifier({ workspace, seed, session, runner, crawl }), retire: false, log: (line) => lines.push(line) });
     const written = filesUnder(workspace.paths.generated).filter((file) => file.endsWith('.yaml')).map((file) => ({ file: path.relative(root, file).split(path.sep).join('/'), text: readFileSync(file, 'utf8') }));
     lines.push('--- c) journeys', ...written.map((entry) => entry.file));
     const form = written.find((entry) => /route: \/pay/.test(entry.text) && entry.text.includes('click: Next'));

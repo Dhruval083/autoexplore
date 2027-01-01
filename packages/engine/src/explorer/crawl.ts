@@ -24,6 +24,7 @@ import {
   type WrittenStep,
 } from '../core/index.js';
 import type { ElementHandle, JSHandle } from 'playwright';
+import type { SessionMock } from '../mocks/index.js';
 import type { JourneyRunner, Session } from '../runner/index.js';
 import { discoverMain, type PageLook } from './actions/inpage.js';
 import { forbiddenRoute, verdictFor } from './actions/rules.js';
@@ -34,10 +35,28 @@ import { mergePersonSteps, rulesFromAnswer, type PersonHelper } from './forms/st
 import { observe, routePattern, whiteScreenId, type Observation } from './graph/fingerprint.js';
 import { openActions, pickNext } from './graph/frontier.js';
 import { ERROR_KIND_WORDS, SHELL_SCREEN, pathText, samePath, usableState, type Action, type CrawlState, type ErrorMark, type PathStep, type Screen, type State } from './graph/model.js';
+import { wordsOf, type Offer } from './graph/offers.js';
 import { appendLog, repairLog, saveCrawl, type CrawlFiles } from './graph/store.js';
 import { areaOf, noteAreaAtHome, recordState, type StateNote, type UpdateOptions } from './graph/update.js';
 import { planJourneys } from './journeys/plan.js';
 import { readTexts, textsOfVisit } from './journeys/verify.js';
+import { lookAt, type Seen } from './look.js';
+
+/** Steps done together on a walk, checks among them, and those of them that a way repeats: its clicks and values. */
+export interface WalkMove {
+  run: WrittenStep[];
+  path: PathStep[];
+}
+
+/** What makes a crawl one of a mock (docs/ARCHITECTURE.md, 18.6). */
+export interface UnderMock {
+  /** Every login is made with it. */
+  mock: SessionMock;
+  /** The journey the crawl starts with: done once after the first login, each screen on it recorded. */
+  walk: readonly WalkMove[];
+  /** True for what the app shows by itself: recorded, never clicked. */
+  known: (screen: Screen, offer: Offer) => boolean;
+}
 
 export interface CrawlOptions {
   workspace: Workspace;
@@ -61,6 +80,8 @@ export interface CrawlOptions {
   helper?: PersonHelper | null;
   /** Instead of crawling, go through the stuck queue and ask a person for each form (--resolve). */
   resolve?: boolean;
+  /** Set for a crawl of what a mock brings. */
+  under?: UnderMock;
 }
 
 type FlowFailure = Extract<Awaited<ReturnType<JourneyRunner['tryFlows']>>, { ok: false }>['failure'];
@@ -86,7 +107,6 @@ const firstLine = (error: unknown): string => (error instanceof Error ? error.me
 /** Errors that end the crawl: the login failed, or the browser is gone. Every other error stops only the action it happened in (B-45). */
 const endsTheCrawl = (error: unknown): boolean => error instanceof LoginFailed || /has been closed|Browser closed|browser has disconnected/i.test(firstLine(error));
 
-type Discover = { __autoexploreDiscover?: (rowsPerList?: number, errorWords?: readonly string[]) => PageLook | null };
 type Form = { __autoexploreForm?: () => FormLook | null };
 
 /** A step of a path as the runner takes it. A step without a command is a click. */
@@ -95,13 +115,18 @@ export function writtenStep(step: PathStep): WrittenStep {
 }
 
 /** A step the crawl did, as a path keeps it. */
-function pathStep(step: WrittenStep, on: string): PathStep {
+export function pathStep(step: WrittenStep, on: string): PathStep {
   const details = Object.keys(step.details).length > 0 ? { details: { ...step.details } } : {};
   return { ...(step.command !== 'click' ? { command: step.command } : {}), label: step.name, targets: step.targets, ...details, on };
 }
 
+/** The journey a crawl under a mock starts with could not be done. */
+export class WalkFailed extends Error {}
+
 export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
-  const { workspace, seed, session, runner, files, crawl, log } = options;
+  const { workspace, seed, session, runner, files, crawl, log, under } = options;
+  /** True while the journey a crawl under a mock starts with is still to be done. */
+  let walking = under !== undefined && crawl.counters.actions === 0;
   /** The data rules. A person's answer adds rules while the crawl runs. */
   let rules = options.rules;
   const { config } = workspace;
@@ -112,6 +137,9 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     homeRoute: routePattern(config.app.homePage),
     loginRoute: routePattern(config.app.loginPage),
     entryPoints: seed.entryPoints,
+    // A dialog or menu that a new button opened is new, however much it looks like one of the
+    // app's own: "Unblock card?" has the Confirm and Cancel of "Block card?".
+    ...(under ? { known: (screen: Screen, offer: Offer): boolean => (walking || (screen.kind !== 'dialog' && screen.kind !== 'menu')) && under.known(screen, offer) } : {}),
   };
   const origin = new URL(config.app.baseUrl).origin;
   const startedAt = Date.now();
@@ -301,33 +329,16 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     },
   };
 
-  /** What the page shows now. Retried while the page is still being replaced. */
-  async function lookAtPage(): Promise<{ look: PageLook; title: string }> {
-    for (let attempt = 0; ; attempt += 1) {
-      const { page, inpage } = session.current;
-      try {
-        const screen = await inpage.call('screen');
-        const discover = ({ rows, words }: { rows: number; words: string[] }): PageLook | null => (window as unknown as Discover).__autoexploreDiscover?.(rows, words) ?? null;
-        const settings = { rows: seed.limits.rowsPerList, words: seed.errorWords };
-        let look = await page.evaluate(discover, settings);
-        if (look === null) {
-          await page.evaluate(DISCOVER);
-          look = await page.evaluate(discover, settings);
-        }
-        if (look === null) throw new Error('The explorer page script could not be loaded into the page.');
-        return { look, title: screen.title };
-      } catch (error) {
-        if (attempt >= 4 || !isNavigationNoise(error)) throw error;
-        await sleep(400);
-      }
-    }
-  }
+  /** What the page shows now. */
+  const lookAtPage = (): Promise<Seen> => lookAt(session, seed);
+  /** Its state and screen. Under a mock the heading of a dialog tells it from one built alike. */
+  const observed = (seen: Seen): Observation => observe(seen.look, config.targets.writeFallbacks, under ? wordsOf(seen.title) : undefined);
 
   /** Records what the page shows, reached by `reachedBy` (its own way when new) and, this time, by `actual`. */
-  async function observeHere(reachedBy: PathStep[], seen?: { look: PageLook; title: string }, actual: PathStep[] = reachedBy): Promise<{ observation: Observation; note: StateNote }> {
-    const { look, title } = seen ?? (await lookAtPage());
-    const observation = observe(look, config.targets.writeFallbacks);
-    const note = recordState(crawl, observation, title, reachedBy, update);
+  async function observeHere(reachedBy: PathStep[], seen?: Seen, actual: PathStep[] = reachedBy): Promise<{ observation: Observation; note: StateNote }> {
+    const shown = seen ?? (await lookAtPage());
+    const observation = observed(shown);
+    const note = recordState(crawl, observation, shown.title, reachedBy, update);
     current = note.state.id;
     here = actual;
     if (note.newState) {
@@ -400,11 +411,37 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
   async function freshLogin(): Promise<void> {
     crawl.counters.freshLogins += 1;
     current = null;
-    const result = await runner.tryFlows([LOGIN_FLOW], true);
+    const result = await runner.tryFlows([LOGIN_FLOW], true, under?.mock);
     if (!result.ok) throw new LoginFailed(result.failure);
     loggedIn = true;
     const { note } = await observeHere([], await lookForMenu());
     crawl.home ??= note.state.id;
+  }
+
+  /**
+   * Does the journey a crawl under a mock starts with, and records each screen on it. What the
+   * journey itself clicks is not new, whatever words the mock gave it.
+   */
+  async function walk(moves: readonly WalkMove[]): Promise<void> {
+    const way: PathStep[] = [];
+    for (const move of moves) {
+      const last = move.path[move.path.length - 1];
+      const screen = crawl.screens[crawl.states[current ?? '']?.screen ?? ''];
+      for (const owner of [screen, crawl.screens[SHELL_SCREEN]]) {
+        for (const action of Object.values(owner?.actions ?? {})) {
+          if (!action.form && action.status === 'untried' && last !== undefined && action.targets.some((target) => last.targets.includes(target))) action.status = 'known';
+        }
+      }
+      const done = await runner.trySteps(stepsFile(move.run), false);
+      if (!done.ok) throw new WalkFailed(mask(`${done.failure.reason}: ${done.failure.message}`));
+      way.push(...move.path);
+      await observeHere([...way]);
+    }
+    if (way.length === 0) return;
+    // What the journey did can still show (a saved setting), so the first click is made after a
+    // fresh login too, by the shortest way to it, as the journey written for it will.
+    loggedIn = false;
+    current = null;
   }
 
   /** Set once the crawl waited for the top menu in this run, so an app with none costs the wait once. */
@@ -417,7 +454,7 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
    * time, once per run. The menu is the header's items named in "entry points" (or the
    * area); with no entry points, any header, nav or footer item that stays in the app.
    */
-  async function lookForMenu(): Promise<{ look: PageLook; title: string }> {
+  async function lookForMenu(): Promise<Seen> {
     let seen = await lookAtPage();
     const known = Object.keys(crawl.screens[SHELL_SCREEN]?.actions ?? {}).length > 0;
     if (known || menuWaited) return seen;
@@ -483,7 +520,7 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
   async function sideStep(expected: readonly string[]): Promise<{ state: string; click: PathStep } | null> {
     let seen: Observation;
     try {
-      seen = observe((await lookAtPage()).look, config.targets.writeFallbacks);
+      seen = observed(await lookAtPage());
     } catch {
       return null;
     }
@@ -500,7 +537,7 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       const click: PathStep = { label: way.label, targets: way.targets, on: screen.name };
       const clicked = await runner.trySteps(stepsFile([writtenStep(click)]), false);
       if (!clicked.ok) continue;
-      const now = observe((await lookAtPage()).look, config.targets.writeFallbacks).stateId;
+      const now = observed(await lookAtPage()).stateId;
       if (wanted.has(now)) return { state: now, click };
     }
     return null;
@@ -597,12 +634,12 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
   }
 
   /** After a main button changed nothing: looks again for a moment. What the page shows once it changed, or null. */
-  async function lateChange(stateBefore: string): Promise<{ look: PageLook; title: string } | null> {
+  async function lateChange(stateBefore: string): Promise<Seen | null> {
     const until = Date.now() + LATE_CHANGE_MS;
     while (Date.now() < until) {
       await sleep(250);
       const seen = await lookAtPage();
-      if (observe(seen.look, config.targets.writeFallbacks).stateId !== stateBefore) return seen;
+      if (observed(seen).stateId !== stateBefore) return seen;
     }
     return null;
   }
@@ -679,7 +716,7 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
     }
     let seen = await lookAtPage();
     // A main button can open its dialog only once the app has answered (a one-time code after Confirm).
-    if (action.primary && observe(seen.look, config.targets.writeFallbacks).stateId === fromState.id) seen = (await lateChange(fromState.id)) ?? seen;
+    if (action.primary && observed(seen).stateId === fromState.id) seen = (await lateChange(fromState.id)) ?? seen;
     const { note } = await observeHere(reachedBy, seen, actual);
     action.status = 'done';
     action.to = note.state.id;
@@ -783,7 +820,7 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       return null;
     }
     const formBefore = await readForm();
-    const stateBefore = observe((await lookAtPage()).look, config.targets.writeFallbacks).stateId;
+    const stateBefore = observed(await lookAtPage()).stateId;
     const successBefore = alertsOf(formBefore, 'success');
     const answer = await helper.ask({
       screen: fromScreen.name,
@@ -794,7 +831,7 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       passed: async () => {
         const now = await lookAtPage().catch(() => null);
         if (!now || now.look.overlay === 'menu') return false;
-        if (observe(now.look, config.targets.writeFallbacks).stateId !== stateBefore) return true;
+        if (observed(now).stateId !== stateBefore) return true;
         return alertsOf(await readForm().catch(() => null), 'success') > successBefore;
       },
     });
@@ -900,7 +937,7 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       if (!form?.main) return stuck(action, fromState, fromScreen, filler, 'The main button is gone.');
       if (!form.main.enabled) return stuck(action, fromState, fromScreen, filler, 'The main button stayed disabled.');
       const seenBefore = await lookAtPage();
-      const stateBefore = observe(seenBefore.look, config.targets.writeFallbacks).stateId;
+      const stateBefore = observed(seenBefore).stateId;
       const count = (look: FormLook | null, severity: string): number => look?.alerts.filter((alert) => alert.severity === severity).length ?? 0;
       const press: WrittenStep = { command: 'click', name: form.main.description.label, targets: targetsToWrite(form.main.description, config.targets.writeFallbacks), details: {} };
       const fills = filler.steps();
@@ -914,7 +951,7 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
       if (!pressed.ok) return afterClick(pressed, fromState, [...fromState.path, ...done], action, [...cameBy, ...done]);
 
       let seenAfter = await lookAtPage();
-      let after = observe(seenAfter.look, config.targets.writeFallbacks);
+      let after = observed(seenAfter);
       let formAfter = await readForm();
       const answered = count(formAfter, 'error') > count(form, 'error') || count(formAfter, 'success') > count(form, 'success') || (formAfter?.fields.some((field) => field.invalid) ?? false);
       if (after.stateId === stateBefore && !answered) {
@@ -922,7 +959,7 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
         const later = await lateChange(stateBefore);
         if (later) {
           seenAfter = later;
-          after = observe(later.look, config.targets.writeFallbacks);
+          after = observed(later);
           formAfter = await readForm();
         }
       }
@@ -1000,6 +1037,8 @@ export async function crawlApp(options: CrawlOptions): Promise<CrawlState> {
   crawl.reason = '';
   save();
   await freshLogin();
+  if (under && walking) await walk(under.walk);
+  walking = false;
   save();
 
   for (;;) {

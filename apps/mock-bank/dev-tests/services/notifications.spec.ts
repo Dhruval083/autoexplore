@@ -4,6 +4,7 @@ import { API_ROUTE, RESPONSE_MAPPING, RESPONSE_MESSAGE } from '../constant';
 import { overrideResponseCodeAndMessage } from '../test.utils';
 import notificationSettings from './mocks/notification-settings.json';
 import notificationSettingsEmpty from './mocks/notification-settings-empty.json';
+import notificationSettingsPaused from './mocks/notification-settings-paused.json';
 import notificationSettingsStatements from './mocks/notification-settings-statements.json';
 import { servicesSetup } from './servicesSetup';
 
@@ -18,6 +19,14 @@ test.describe('Manage notifications', () => {
     await servicesSetup(page, { override: { [API_ROUTE.NOTIFICATION_SETTINGS]: notificationSettingsStatements } });
     await page.getByText('Manage notifications').click();
     await expect(page.getByText('Statements')).toBeVisible();
+  });
+
+  test('resumes paused alerts', async ({ page }) => {
+    await servicesSetup(page, { override: { [API_ROUTE.NOTIFICATION_SETTINGS]: notificationSettingsPaused } });
+    await page.getByText('Manage notifications').click();
+    await page.getByTestId('notify-resume').click();
+    await page.getByTestId('notify-resume-yes').click();
+    await expect(page.getByTestId('notify-resumed')).toBeVisible();
   });
 
   test('Details Error', async ({ page }) => {
